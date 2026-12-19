@@ -1,0 +1,229 @@
+import { describe, expect, it } from "vitest";
+import {
+  buildShoppingList,
+  calculateBmi,
+  calculateBmr,
+  calculateBodyFat,
+  calculateEnergyTargets,
+  calculateSubstitution,
+  calculateWhr,
+  calculateWhtr,
+  parseBiaCsv,
+  suggestSubstitutions,
+  summarizeMealPlan,
+  type FoodNutrientsRef,
+} from "../index";
+
+describe("Energy calculations (TMB / GET)", () => {
+  const male = { sex: "MALE" as const, weightKg: 80, heightCm: 180, ageYears: 30, leanMassKg: 65 };
+  const female = { sex: "FEMALE" as const, weightKg: 60, heightCm: 165, ageYears: 28, leanMassKg: 45 };
+
+  it("calculates Mifflin-St Jeor accurately", () => {
+    expect(calculateBmr("MIFFLIN_ST_JEOR", male)).toBeCloseTo(1780, 1);
+    expect(calculateBmr("MIFFLIN_ST_JEOR", female)).toBeCloseTo(1330.3, 1);
+  });
+
+  it("calculates Harris-Benedict 1919 and 1984 accurately", () => {
+    expect(calculateBmr("HARRIS_BENEDICT_1919", male)).toBeCloseTo(1864.5, 1);
+    expect(calculateBmr("HARRIS_BENEDICT_1984", male)).toBeCloseTo(1853.6, 1);
+    expect(calculateBmr("HARRIS_BENEDICT_1984", female)).toBeCloseTo(1392.3, 1);
+  });
+
+  it("calculates Cunningham, Tinsley, and FAO/OMS accurately", () => {
+    expect(calculateBmr("CUNNINGHAM", male)).toBeCloseTo(1930, 1);
+    expect(calculateBmr("TINSLEY_WEIGHT", male)).toBeCloseTo(1994, 1);
+    expect(calculateBmr("TINSLEY_LBM", male)).toBeCloseTo(1967.5, 1);
+    expect(calculateBmr("FAO_OMS", male)).toBeCloseTo(1790.9, 1);
+    expect(calculateBmr("FAO_OMS", female)).toBeCloseTo(1375.7, 1);
+  });
+
+  it("calculates TDEE and macro targets in g/kg and percent modes", () => {
+    const res = calculateEnergyTargets({
+      ...male,
+      formula: "MIFFLIN_ST_JEOR",
+      activityFactor: 1.55,
+      goalDeltaKcal: -400,
+      macroMode: "g_per_kg",
+      proteinGPerKg: 2.0,
+      fatGPerKg: 0.8,
+    });
+    expect(res.tdeeKcal).toBe(2759);
+    expect(res.targetKcal).toBe(2359);
+    expect(res.proteinG).toBe(160);
+    expect(res.fatG).toBe(64);
+    expect(res.carbsG).toBe(Math.round((2359 - 160 * 4 - 64 * 9) / 4));
+    expect(res.waterMl).toBe(2800);
+    expect(res.fiberG).toBe(33);
+  });
+});
+
+describe("Anthropometry & Skinfolds (Adults)", () => {
+  it("classifies BMI using OMS for adults and Lipschitz for >= 60", () => {
+    expect(calculateBmi(70, 175, 30)).toEqual({ bmi: 22.9, classification: "Eutrofia", standard: "OMS_ADULT" });
+    expect(calculateBmi(95, 175, 30).classification).toBe("Obesidade grau I");
+    expect(calculateBmi(66, 175, 65)).toEqual({
+      bmi: 21.6,
+      classification: "Baixo peso",
+      standard: "LIPSCHITZ_ELDERLY",
+    });
+    expect(calculateBmi(78, 175, 68).classification).toBe("Eutrofia");
+  });
+
+  it("calculates WHR and WHtR", () => {
+    expect(calculateWhr(96, 100, "MALE")).toEqual({ whr: 0.96, risk: "Alto" });
+    expect(calculateWhr(72, 98, "FEMALE")).toEqual({ whr: 0.73, risk: "Baixo" });
+    expect(calculateWhtr(92, 175)).toEqual({ whtr: 0.53, elevatedRisk: true });
+  });
+
+  it("computes Pollock 3, Pollock 7, Faulkner, Guedes, and Petroski body fat", () => {
+    const p3 = calculateBodyFat({
+      protocol: "POLLOCK_3",
+      sex: "MALE",
+      ageYears: 30,
+      weightKg: 80,
+      chestMm: 12,
+      abdominalMm: 18,
+      thighMm: 15,
+    });
+    expect(p3.sumSkinfoldsMm).toBe(45);
+    expect(p3.bodyFatPct).toBeGreaterThan(10);
+    expect(p3.bodyFatPct).toBeLessThan(18);
+    expect(p3.fatMassKg + p3.leanMassKg).toBeCloseTo(80, 1);
+
+    const p7 = calculateBodyFat({
+      protocol: "POLLOCK_7",
+      sex: "FEMALE",
+      ageYears: 28,
+      weightKg: 60,
+      chestMm: 10,
+      midaxillaryMm: 12,
+      tricepsMm: 16,
+      subscapularMm: 14,
+      abdominalMm: 18,
+      suprailiacMm: 15,
+      thighMm: 22,
+    });
+    expect(p7.bodyFatPct).toBeGreaterThan(18);
+    expect(p7.bodyFatPct).toBeLessThan(28);
+
+    const faulkner = calculateBodyFat({
+      protocol: "FAULKNER",
+      sex: "MALE",
+      ageYears: 25,
+      weightKg: 75,
+      tricepsMm: 10,
+      subscapularMm: 12,
+      suprailiacMm: 10,
+      abdominalMm: 14,
+    });
+    expect(faulkner.bodyFatPct).toBeCloseTo(46 * 0.153 + 5.783, 1);
+
+    const guedes = calculateBodyFat({
+      protocol: "GUEDES",
+      sex: "MALE",
+      ageYears: 30,
+      weightKg: 80,
+      tricepsMm: 12,
+      suprailiacMm: 16,
+      abdominalMm: 20,
+    });
+    expect(guedes.bodyFatPct).toBeGreaterThan(12);
+    expect(guedes.bodyFatPct).toBeLessThan(24);
+
+    const petroski = calculateBodyFat({
+      protocol: "PETROSKI",
+      sex: "FEMALE",
+      ageYears: 32,
+      weightKg: 62,
+      heightCm: 165,
+      midaxillaryMm: 12,
+      suprailiacMm: 16,
+      thighMm: 24,
+      calfMm: 14,
+    });
+    expect(petroski.bodyFatPct).toBeGreaterThan(15);
+    expect(petroski.bodyFatPct).toBeLessThan(35);
+  });
+});
+
+describe("Substitutions, Macro Summary & Shopping List", () => {
+  const rice: FoodNutrientsRef = {
+    id: "rice",
+    name: "Arroz, tipo 1, cozido",
+    category: "Cereais e derivados",
+    energyKcal: 128,
+    proteinG: 2.5,
+    carbsG: 28.1,
+    fatG: 0.2,
+    fiberG: 1.6,
+    measures: [{ id: "m1", label: "Colher de sopa cheia", grams: 25, isDefault: true }],
+  };
+  const potato: FoodNutrientsRef = {
+    id: "potato",
+    name: "Batata, inglesa, cozida",
+    category: "Verduras e tubérculos",
+    energyKcal: 52,
+    proteinG: 1.2,
+    carbsG: 11.9,
+    fatG: 0.1,
+    fiberG: 1.3,
+    measures: [{ id: "m2", label: "Unidade média", grams: 120, isDefault: true }],
+  };
+  const sweetPotato: FoodNutrientsRef = {
+    id: "sweet",
+    name: "Batata, doce, cozida",
+    category: "Verduras e tubérculos",
+    energyKcal: 77,
+    proteinG: 0.6,
+    carbsG: 18.4,
+    fatG: 0.1,
+    fiberG: 2.2,
+    measures: [{ id: "m3", label: "Fatia média", grams: 50, isDefault: true }],
+  };
+
+  it("calculates carb-equivalent substitution with household measure rounding", () => {
+    const sub = calculateSubstitution(rice, 100, sweetPotato, "carbs");
+    expect(sub).not.toBeNull();
+    // 28.1g carbs / 18.4g per 100g = 152.7g -> 3 slices of 50g = 150g
+    expect(sub!.exactGrams).toBeCloseTo(152.7, 1);
+    expect(sub!.measure?.quantity).toBe(3);
+    expect(sub!.grams).toBe(150);
+    expect(Math.abs(sub!.deltaPct)).toBeLessThan(5);
+
+    const list = suggestSubstitutions(rice, 100, [potato, sweetPotato], "carbs");
+    expect(list.length).toBe(2);
+  });
+
+  it("summarizes meal plans and builds categorized shopping list", () => {
+    const summary = summarizeMealPlan(
+      [{ name: "Almoço", items: [{ food: rice, grams: 150 }, { food: potato, grams: 100 }] }],
+      70,
+      { kcal: 1800, proteinG: 120, carbsG: 200, fatG: 50 },
+    );
+    expect(summary.total.energyKcal).toBeCloseTo(128 * 1.5 + 52, 1);
+    expect(summary.perKg?.kcal).toBeGreaterThan(0);
+
+    const shopping = buildShoppingList(
+      [{ name: "Almoço", items: [{ food: rice, grams: 150 }] }, { name: "Jantar", items: [{ food: rice, grams: 100 }] }],
+      7,
+    );
+    expect(shopping[0].items[0].totalGrams).toBe(1750);
+    expect(shopping[0].items[0].displayAmount).toBe("1,75 kg");
+  });
+});
+
+describe("Bioimpedance CSV Parser (InBody & Generic)", () => {
+  it("parses InBody LookinBody 120 CSV with segmental data", () => {
+    const csv = [
+      "Test Date;Weight (kg);Height (cm);SMM (kg);BFM (kg);PBF (%);TBW (L);VFL;BMR (kcal);Phase Angle;Right Arm;Left Arm;Trunk;Right Leg;Left Leg",
+      "2026-10-10;78,5;178;35,2;15,7;20,0;46,1;7;1720;6,4;3,5;3,4;26,2;9,8;9,7",
+    ].join("\n");
+    const parsed = parseBiaCsv(csv);
+    expect(parsed).toHaveLength(1);
+    expect(parsed[0].weightKg).toBe(78.5);
+    expect(parsed[0].skeletalMuscleKg).toBe(35.2);
+    expect(parsed[0].bodyFatPct).toBe(20);
+    expect(parsed[0].phaseAngleDeg).toBe(6.4);
+    expect(parsed[0].segmentalData?.trunkKg).toBe(26.2);
+  });
+});
