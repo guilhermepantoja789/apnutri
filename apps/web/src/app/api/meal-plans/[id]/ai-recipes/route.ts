@@ -1,0 +1,54 @@
+import { NextRequest, NextResponse } from "next/server";
+import { getSession } from "@/lib/session";
+import { prisma } from "@apnutri/db";
+import { generateRecipesForPlan, getAiConfigFromEnv } from "@apnutri/ai";
+
+export async function POST(_req: NextRequest, context: { params: Promise<{ id: string }> }) {
+  const session = await getSession();
+  if (!session || (session.user as { role?: string }).role !== "ADMIN") {
+    return NextResponse.json({ error: "Acesso restrito" }, { status: 403 });
+  }
+
+  const config = getAiConfigFromEnv();
+  if (!config) {
+    return NextResponse.json(
+      { error: "IA não configurada. Defina AI_API_KEY (ou GEMINI_API_KEY) no .env." },
+      { status: 400 },
+    );
+  }
+
+  const { id } = await context.params;
+  const plan = await prisma.mealPlan.findUnique({
+    where: { id },
+    include: {
+      patient: { include: { profile: true } },
+      meals: {
+        orderBy: { sortOrder: "asc" },
+        include: { items: { include: { food: true, measure: true } } },
+      },
+    },
+  });
+  if (!plan || plan.meals.length === 0) {
+    return NextResponse.json({ error: "Salve ao menos uma refeição antes de gerar receitas." }, { status: 400 });
+  }
+
+  const generated = await generateRecipesForPlan(
+    config,
+    plan.meals.map((m) => ({
+      name: m.name,
+      items: m.items.map((it) => ({
+        foodName: it.food.name,
+        grams: it.grams,
+        measureLabel: it.measure ? `${it.quantity} × ${it.measure.label}` : undefined,
+      })),
+    })),
+    [plan.patient?.profile?.allergies, plan.patient?.profile?.restrictions].filter(Boolean).join("; "),
+  );
+
+  await prisma.mealPlan.update({
+    where: { id },
+    data: { recipesJson: generated as object },
+  });
+
+  return NextResponse.json(generated);
+}

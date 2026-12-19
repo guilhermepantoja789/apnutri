@@ -1,0 +1,101 @@
+import { NextRequest, NextResponse } from "next/server";
+import { getSession } from "@/lib/session";
+import { prisma } from "@apnutri/db";
+import { getSettings } from "@/lib/settings";
+import { renderMealPlanPdfBuffer } from "@/lib/meal-plan-pdf";
+import { saveBufferUpload } from "@/lib/uploads";
+import { getConfigFromEnv, sendDocumentByLink, sendText } from "@apnutri/whatsapp";
+import { sendPushToUser } from "@/lib/push";
+import { emitWebhookEvent } from "@/lib/webhooks";
+
+export async function POST(_req: NextRequest, context: { params: Promise<{ id: string }> }) {
+  const session = await getSession();
+  if (!session || (session.user as { role?: string }).role !== "ADMIN") {
+    return NextResponse.json({ error: "Acesso restrito" }, { status: 403 });
+  }
+
+  const { id } = await context.params;
+  const plan = await prisma.mealPlan.findUnique({
+    where: { id },
+    include: {
+      patient: true,
+      meals: {
+        orderBy: { sortOrder: "asc" },
+        include: {
+          items: {
+            orderBy: { sortOrder: "asc" },
+            include: {
+              food: true,
+              measure: true,
+              substitutions: { include: { food: true, measure: true } },
+            },
+          },
+        },
+      },
+    },
+  });
+  if (!plan || !plan.patient) {
+    return NextResponse.json({ error: "Plano ou paciente não encontrado" }, { status: 404 });
+  }
+
+  const settings = await getSettings();
+  const pdfBuffer = await renderMealPlanPdfBuffer({
+    clinicName: settings.branding.clinicName,
+    tagline: settings.branding.tagline,
+    primaryColor: settings.branding.primaryColor,
+    accentColor: settings.branding.accentColor,
+    patientName: plan.patient.name,
+    title: plan.title,
+    notes: plan.notes,
+    createdAt: new Date(),
+    waterMl: plan.waterMl,
+    targetKcal: plan.targetKcal,
+    targetProteinG: plan.targetProteinG,
+    targetCarbsG: plan.targetCarbsG,
+    targetFatG: plan.targetFatG,
+    meals: plan.meals,
+  });
+
+  const filePath = await saveBufferUpload(pdfBuffer, "pdf", "plans");
+  await prisma.mealPlan.update({
+    where: { id },
+    data: { filePath, publishedAt: plan.publishedAt || new Date(), sentWhatsappAt: new Date() },
+  });
+
+  let whatsappSent = false;
+  const wa = getConfigFromEnv();
+  const appUrl = (process.env.APP_URL || "http://localhost:3000").replace(/\/$/, "");
+  if (wa && plan.patient.phone) {
+    try {
+      await sendDocumentByLink(
+        wa,
+        plan.patient.phone,
+        `${appUrl}${filePath}`,
+        `${plan.title.slice(0, 40)}.pdf`,
+        `Seu novo plano alimentar "${plan.title}" está disponível também no app (${appUrl}/conta/plano).`,
+      );
+      whatsappSent = true;
+    } catch {
+      await sendText(
+        wa,
+        plan.patient.phone,
+        `Seu plano alimentar "${plan.title}" foi publicado! Acesse no app: ${appUrl}/conta/plano`,
+      ).catch(() => null);
+    }
+  }
+
+  await sendPushToUser(
+    plan.patient.id,
+    "Novo plano alimentar",
+    `"${plan.title}" já está disponível com lista de substituições e compras.`,
+    "/conta/plano",
+  );
+  await emitWebhookEvent("mealplan.published", {
+    mealPlanId: plan.id,
+    patientId: plan.patient.id,
+    title: plan.title,
+    filePath,
+  });
+
+  return NextResponse.json({ ok: true, filePath, whatsappSent });
+}

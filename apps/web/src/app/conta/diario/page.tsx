@@ -1,0 +1,33 @@
+import { PatientShell } from "@/components/patient-shell";
+import { requirePatient } from "@/lib/session";
+import { prisma } from "@apnutri/db";
+import { PatientDiaryClient } from "./ui";
+
+export default async function DiarioPage() {
+  const session = await requirePatient();
+  const plan = await prisma.mealPlan.findFirst({
+    where: { patientId: session.user.id, publishedAt: { not: null } },
+    orderBy: { publishedAt: "desc" },
+    select: { targetKcal: true, targetProteinG: true, targetCarbsG: true, targetFatG: true, waterMl: true },
+  });
+
+  return (
+    <PatientShell>
+      <h1 className="font-heading text-4xl">Diário Alimentar & Água</h1>
+      <p className="mt-1 text-sm text-[var(--muted)]">
+        Registre refeições pela base TACO/IBGE, leia códigos de barras ou envie a foto do prato.
+      </p>
+      <div className="mt-6">
+        <PatientDiaryClient
+          targets={{
+            kcal: plan?.targetKcal || 1900,
+            proteinG: plan?.targetProteinG || 130,
+            carbsG: plan?.targetCarbsG || 210,
+            fatG: plan?.targetFatG || 55,
+            waterMl: plan?.waterMl || 2200,
+          }}
+        />
+      </div>
+    </PatientShell>
+  );
+}

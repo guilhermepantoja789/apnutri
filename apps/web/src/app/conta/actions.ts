@@ -1,0 +1,251 @@
+"use server";
+
+import {
+  AppointmentStatus,
+  BiologicalSex,
+  buildPixPayload,
+  getAvailableSlots,
+  newTxid,
+  PaymentStatus,
+  prisma,
+} from "@apnutri/db";
+import { requirePatient } from "@/lib/session";
+import { getSettings } from "@/lib/settings";
+import { calendarQueue, waitlistQueue } from "@/lib/queue";
+import { emitWebhookEvent } from "@/lib/webhooks";
+import { redirect } from "next/navigation";
+import { revalidatePath } from "next/cache";
+
+export async function bookAppointment(formData: FormData) {
+  const session = await requirePatient();
+  const typeId = String(formData.get("typeId"));
+  const start = new Date(String(formData.get("start")));
+  const type = await prisma.appointmentType.findUnique({ where: { id: typeId } });
+  if (!type) throw new Error("Tipo inválido");
+  const slots = await getAvailableSlots({ typeId, from: new Date(), days: 16 });
+  if (!slots.some((s) => s.start.getTime() === start.getTime())) throw new Error("Horário indisponível");
+  const end = new Date(start.getTime() + type.durationMin * 60_000);
+  const settings = await getSettings();
+  let pixPayload: string | null = null;
+  let pixTxid: string | null = null;
+  if (settings.pix.enabled && settings.pix.key && type.priceCents > 0) {
+    pixTxid = newTxid();
+    pixPayload = buildPixPayload({
+      key: settings.pix.key,
+      merchantName: settings.pix.merchantName,
+      merchantCity: settings.pix.merchantCity,
+      amount: type.priceCents / 100,
+      txid: pixTxid,
+    });
+  }
+  const appt = await prisma.appointment.create({
+    data: {
+      patientId: session.user.id,
+      typeId,
+      start,
+      end,
+      pixPayload,
+      pixTxid,
+      paymentStatus: type.priceCents > 0 ? PaymentStatus.PENDING : PaymentStatus.WAIVED,
+    },
+  });
+  await calendarQueue().add("upsert", { appointmentId: appt.id }).catch(() => null);
+  await emitWebhookEvent("appointment.created", { appointmentId: appt.id, patientId: session.user.id, start: appt.start });
+  redirect(`/conta/pagamentos?id=${appt.id}`);
+}
+
+export async function joinWaitlist(formData: FormData) {
+  const session = await requirePatient();
+  await prisma.waitlistEntry.create({
+    data: { patientId: session.user.id, typeId: String(formData.get("typeId")) },
+  });
+  revalidatePath("/conta/agenda");
+  redirect("/conta/espera");
+}
+
+export async function cancelAppointment(formData: FormData) {
+  const session = await requirePatient();
+  const id = String(formData.get("id"));
+  const appt = await prisma.appointment.findUnique({ where: { id } });
+  if (!appt || appt.patientId !== session.user.id) throw new Error("Consulta não encontrada");
+  await prisma.appointment.update({
+    where: { id },
+    data: { status: AppointmentStatus.CANCELLED, cancelledAt: new Date(), cancelReason: "paciente" },
+  });
+  await calendarQueue().add("upsert", { appointmentId: id }).catch(() => null);
+  await waitlistQueue().add("offer", { typeId: appt.typeId }).catch(() => null);
+  await emitWebhookEvent("appointment.cancelled", { appointmentId: id, patientId: session.user.id });
+  revalidatePath("/conta/consultas");
+}
+
+export async function saveAnamnesis(formData: FormData) {
+  const session = await requirePatient();
+  const formId = String(formData.get("formId"));
+  const form = await prisma.anamnesisForm.findUnique({ where: { id: formId } });
+  const questions = (form?.questions as { id: string }[]) || [];
+  const answers: Record<string, string> = {};
+  for (const q of questions) answers[q.id] = String(formData.get(q.id) || "");
+  await prisma.anamnesisResponse.create({ data: { formId, patientId: session.user.id, answers } });
+  revalidatePath("/conta/anamnese");
+}
+
+export async function saveFollowUp(formData: FormData) {
+  const session = await requirePatient();
+  const id = String(formData.get("id"));
+  const fu = await prisma.followUp.findUnique({ where: { id } });
+  if (!fu || fu.patientId !== session.user.id) return;
+  const questions = fu.questions as { id: string }[];
+  const answers: Record<string, string> = {};
+  for (const q of questions) answers[q.id] = String(formData.get(q.id) || "");
+  await prisma.followUp.update({ where: { id }, data: { answers, status: "completed", completedAt: new Date() } });
+  await emitWebhookEvent("followup.completed", { followUpId: id, patientId: session.user.id });
+  revalidatePath("/conta");
+}
+
+export async function updatePatientPreferences(formData: FormData) {
+  const session = await requirePatient();
+  const communityOptIn = formData.get("communityOptIn") === "on";
+  const communityAlias = String(formData.get("communityAlias") || "").trim().slice(0, 32) || null;
+  const sexRaw = String(formData.get("biologicalSex") || "");
+  const biologicalSex = sexRaw === "MALE" || sexRaw === "FEMALE" ? (sexRaw as BiologicalSex) : undefined;
+  const dobRaw = String(formData.get("dateOfBirth") || "");
+
+  if (dobRaw) {
+    const dt = new Date(dobRaw);
+    if (!Number.isNaN(dt.getTime())) {
+      await prisma.user.update({ where: { id: session.user.id }, data: { dateOfBirth: dt } });
+    }
+  }
+
+  await prisma.patientProfile.upsert({
+    where: { userId: session.user.id },
+    update: {
+      communityOptIn,
+      communityAlias,
+      ...(biologicalSex ? { biologicalSex } : {}),
+    },
+    create: {
+      userId: session.user.id,
+      communityOptIn,
+      communityAlias,
+      biologicalSex: biologicalSex || null,
+    },
+  });
+  revalidatePath("/conta/dados");
+  revalidatePath("/conta/comunidade");
+}
+
+export async function toggleFeedReaction(formData: FormData) {
+  const session = await requirePatient();
+  const postId = String(formData.get("postId"));
+  const existing = await prisma.feedReaction.findUnique({
+    where: { postId_userId: { postId, userId: session.user.id } },
+  });
+  if (existing) await prisma.feedReaction.delete({ where: { id: existing.id } });
+  else await prisma.feedReaction.create({ data: { postId, userId: session.user.id } });
+  revalidatePath("/conta/feed");
+}
+
+export async function toggleFeedBookmark(formData: FormData) {
+  const session = await requirePatient();
+  const postId = String(formData.get("postId"));
+  const existing = await prisma.feedBookmark.findUnique({
+    where: { postId_userId: { postId, userId: session.user.id } },
+  });
+  if (existing) await prisma.feedBookmark.delete({ where: { id: existing.id } });
+  else await prisma.feedBookmark.create({ data: { postId, userId: session.user.id } });
+  revalidatePath("/conta/feed");
+}
+
+export async function addFeedComment(formData: FormData) {
+  const session = await requirePatient();
+  const postId = String(formData.get("postId"));
+  const body = String(formData.get("body") || "").trim();
+  if (!body) return;
+  await prisma.feedComment.create({ data: { postId, userId: session.user.id, body } });
+  revalidatePath("/conta/feed");
+}
+
+export async function joinChallenge(formData: FormData) {
+  const session = await requirePatient();
+  const challengeId = String(formData.get("challengeId"));
+  await prisma.challengeParticipation.upsert({
+    where: { challengeId_patientId: { challengeId, patientId: session.user.id } },
+    update: {},
+    create: { challengeId, patientId: session.user.id, progress: 0, streakDays: 0 },
+  });
+  revalidatePath("/conta/comunidade");
+}
+
+export async function checkInChallenge(formData: FormData) {
+  const session = await requirePatient();
+  const challengeId = String(formData.get("challengeId"));
+  const increment = Number(formData.get("increment") || 1);
+  await prisma.challengeParticipation.upsert({
+    where: { challengeId_patientId: { challengeId, patientId: session.user.id } },
+    update: { progress: { increment }, streakDays: { increment: 1 } },
+    create: { challengeId, patientId: session.user.id, progress: increment, streakDays: 1 },
+  });
+  revalidatePath("/conta/comunidade");
+}
+
+export async function createCommunityPost(formData: FormData) {
+  const session = await requirePatient();
+  const profile = await prisma.patientProfile.findUnique({ where: { userId: session.user.id } });
+  if (!profile?.communityOptIn) throw new Error("Ative sua participação na comunidade em Meus dados (LGPD).");
+  const body = String(formData.get("body") || "").trim();
+  if (!body) return;
+  const challengeId = String(formData.get("challengeId") || "") || null;
+  await prisma.communityPost.create({
+    data: { patientId: session.user.id, challengeId, body },
+  });
+  revalidatePath("/conta/comunidade");
+}
+
+export async function toggleCommunityReaction(formData: FormData) {
+  const session = await requirePatient();
+  const postId = String(formData.get("postId"));
+  const existing = await prisma.communityReaction.findUnique({
+    where: { postId_userId: { postId, userId: session.user.id } },
+  });
+  if (existing) await prisma.communityReaction.delete({ where: { id: existing.id } });
+  else await prisma.communityReaction.create({ data: { postId, userId: session.user.id } });
+  revalidatePath("/conta/comunidade");
+}
+
+export async function exportMyData() {
+  const session = await requirePatient();
+  const data = await prisma.user.findUnique({
+    where: { id: session.user.id },
+    include: {
+      profile: true,
+      appointments: true,
+      anamnesis: true,
+      measurements: true,
+      energyCalculations: true,
+      mealPlans: { include: { meals: { include: { items: true } } } },
+      foodLogs: true,
+      hydrationLogs: true,
+      followUps: true,
+      communityPosts: true,
+    },
+  });
+  return JSON.stringify(data, null, 2);
+}
+
+export async function deleteMyAccount() {
+  const session = await requirePatient();
+  await prisma.$transaction([
+    prisma.session.deleteMany({ where: { userId: session.user.id } }),
+    prisma.user.update({
+      where: { id: session.user.id },
+      data: {
+        deletedAt: new Date(),
+        email: `deleted-${session.user.id}@invalid.local`,
+        phone: null,
+        name: "Conta excluída",
+      },
+    }),
+  ]);
+  redirect("/");
+}

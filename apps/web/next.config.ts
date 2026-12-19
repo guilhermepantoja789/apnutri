@@ -1,0 +1,29 @@
+import type { NextConfig } from "next";
+import withSerwistInit from "@serwist/next";
+
+const withSerwist = withSerwistInit({
+  swSrc: "src/app/sw.ts",
+  swDest: "public/sw.js",
+  disable: process.env.NODE_ENV === "development",
+});
+
+const nextConfig: NextConfig = {
+  transpilePackages: ["@apnutri/db", "@apnutri/flows", "@apnutri/whatsapp", "@apnutri/nutrition", "@apnutri/ai"],
+  serverExternalPackages: ["@prisma/client", "prisma", "bullmq", "ioredis", "googleapis", "@react-pdf/renderer"],
+  poweredByHeader: false,
+  async headers() {
+    return [
+      {
+        source: "/:path*",
+        headers: [
+          { key: "X-Frame-Options", value: "DENY" },
+          { key: "X-Content-Type-Options", value: "nosniff" },
+          { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+          { key: "Permissions-Policy", value: "camera=(self), microphone=(self), geolocation=()" },
+        ],
+      },
+    ];
+  },
+};
+
+export default withSerwist(nextConfig);

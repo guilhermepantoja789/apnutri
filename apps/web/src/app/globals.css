@@ -1,0 +1,90 @@
+@import "tailwindcss";
+
+@theme {
+  --font-heading: "Fraunces", serif;
+  --font-body: "Figtree", sans-serif;
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-paper: var(--paper);
+  --color-surface: var(--surface);
+  --color-brand: var(--brand);
+  --color-accent: var(--accent);
+}
+
+html,
+body {
+  background: var(--paper, #f6f1e7);
+  color: var(--ink, #1c2b24);
+  font-family: var(--font-body), sans-serif;
+}
+
+h1,
+h2,
+h3,
+.font-heading {
+  font-family: var(--font-heading), serif;
+  font-optical-sizing: auto;
+}
+
+.leaf-grid {
+  background-image:
+    radial-gradient(circle at 12% 8%, color-mix(in oklab, var(--brand) 18%, transparent), transparent 42%),
+    radial-gradient(circle at 88% 0%, color-mix(in oklab, var(--accent) 16%, transparent), transparent 38%);
+}
+
+.card {
+  background: var(--surface, #fffcf7);
+  border: 1px solid color-mix(in oklab, var(--ink) 8%, transparent);
+  border-radius: 1.25rem;
+  box-shadow: 0 12px 40px color-mix(in oklab, var(--ink) 6%, transparent);
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  border-radius: 999px;
+  padding: 0.75rem 1.25rem;
+  font-weight: 600;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.btn:active {
+  transform: translateY(1px);
+}
+
+.btn-primary {
+  background: var(--brand);
+  color: #fff;
+  box-shadow: 0 8px 20px color-mix(in oklab, var(--brand) 35%, transparent);
+}
+
+.btn-ghost {
+  background: color-mix(in oklab, var(--brand) 10%, transparent);
+  color: var(--brand);
+}
+
+.input {
+  width: 100%;
+  border-radius: 0.9rem;
+  border: 1px solid color-mix(in oklab, var(--ink) 12%, transparent);
+  background: #fff;
+  padding: 0.75rem 0.9rem;
+  outline: none;
+}
+
+.input:focus {
+  border-color: var(--brand);
+  box-shadow: 0 0 0 4px color-mix(in oklab, var(--brand) 18%, transparent);
+}
+
+.chat-bubble-in {
+  background: #fff;
+  border-radius: 1.1rem 1.1rem 1.1rem 0.3rem;
+}
+
+.chat-bubble-out {
+  background: color-mix(in oklab, var(--brand) 16%, #fff);
+  border-radius: 1.1rem 1.1rem 0.3rem 1.1rem;
+}
