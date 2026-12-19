@@ -1,0 +1,914 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  ADMIN
+  PATIENT
+}
+
+enum BiologicalSex {
+  MALE
+  FEMALE
+}
+
+enum AppointmentStatus {
+  SCHEDULED
+  CONFIRMED
+  COMPLETED
+  CANCELLED
+  NO_SHOW
+  RESCHEDULED
+}
+
+enum PaymentStatus {
+  PENDING
+  SUBMITTED
+  PAID
+  WAIVED
+  REJECTED
+}
+
+enum Modality {
+  PRESENTIAL
+  ONLINE
+}
+
+enum WaitlistStatus {
+  ACTIVE
+  OFFERED
+  BOOKED
+  EXPIRED
+  CANCELLED
+}
+
+enum Channel {
+  WHATSAPP
+  WEB
+}
+
+enum FlowSessionStatus {
+  ACTIVE
+  COMPLETED
+  ABANDONED
+}
+
+enum MessageDirection {
+  IN
+  OUT
+}
+
+enum FoodSource {
+  TACO
+  IBGE
+  OFF
+  USDA
+  CUSTOM
+}
+
+enum MeasurementSource {
+  MANUAL
+  INBODY_CSV
+  BIA_REPORT_AI
+  WITHINGS
+  WEB_BLUETOOTH
+}
+
+enum FoodLogSource {
+  PLAN
+  SEARCH
+  BARCODE
+  AI_PHOTO
+  RECALL_24H
+}
+
+enum ThreadMode {
+  BOT
+  HUMAN
+}
+
+enum DirectMessageType {
+  TEXT
+  IMAGE
+  AUDIO
+  MEAL_PHOTO
+}
+
+enum FeedPostKind {
+  TIP
+  RECIPE
+  VIDEO
+  NOTICE
+}
+
+enum ChallengeKind {
+  HYDRATION
+  ADHERENCE
+  RECIPE
+  CUSTOM
+}
+
+model User {
+  id               String    @id
+  name             String
+  email            String
+  emailVerified    Boolean   @default(false)
+  image            String?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+  role             Role      @default(PATIENT)
+  phone            String?   @unique
+  twoFactorEnabled Boolean   @default(false)
+  lgpdConsentAt    DateTime?
+  dateOfBirth      DateTime?
+  timezone         String    @default("America/Sao_Paulo")
+  deletedAt        DateTime?
+
+  sessions                Session[]
+  accounts                Account[]
+  twoFactors              TwoFactor[]
+  profile                 PatientProfile?
+  appointments            Appointment[]
+  waitlist                WaitlistEntry[]
+  anamnesis               AnamnesisResponse[]
+  notes                   ClinicalNote[]            @relation("PatientNotes")
+  authoredNotes           ClinicalNote[]            @relation("AuthorNotes")
+  measurements            Measurement[]
+  energyCalculations      EnergyCalculation[]
+  goals                   Goal[]
+  mealPlans               MealPlan[]
+  followUps               FollowUp[]
+  flowSessions            FlowSession[]
+  pushSubscriptions       PushSubscription[]
+  paymentProofs           PaymentProof[]
+  googleCalendar          GoogleCalendarConnection?
+  auditLogs               AuditLog[]
+  foodLogs                FoodLogEntry[]
+  hydrationLogs           HydrationLog[]
+  directThread            DirectThread?
+  directMessages          DirectMessage[]
+  feedPosts               FeedPost[]
+  feedReactions           FeedReaction[]
+  feedBookmarks           FeedBookmark[]
+  feedComments            FeedComment[]
+  challengeParticipations ChallengeParticipation[]
+  communityPosts          CommunityPost[]
+  communityReactions      CommunityReaction[]
+
+  @@unique([email])
+  @@index([role])
+  @@map("user")
+}
+
+model Session {
+  id        String   @id
+  expiresAt DateTime
+  token     String   @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  ipAddress String?
+  userAgent String?
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("session")
+}
+
+model Account {
+  id                    String    @id
+  accountId             String
+  providerId            String
+  issuer                String    @default("local:credential")
+  userId                String
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accessToken           String?
+  refreshToken          String?
+  idToken               String?
+  accessTokenExpiresAt  DateTime?
+  refreshTokenExpiresAt DateTime?
+  scope                 String?
+  password              String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  @@index([userId])
+  @@map("account")
+}
+
+model Verification {
+  id         String    @id
+  identifier String
+  value      String
+  expiresAt  DateTime
+  createdAt  DateTime? @default(now())
+  updatedAt  DateTime? @updatedAt
+
+  @@index([identifier])
+  @@map("verification")
+}
+
+model TwoFactor {
+  id          String @id
+  secret      String
+  backupCodes String
+  userId      String @unique
+  user        User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("twoFactor")
+}
+
+model PatientProfile {
+  id                   String         @id @default(cuid())
+  userId               String         @unique
+  user                 User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  biologicalSex        BiologicalSex?
+  activityLevel        String?        @default("moderate")
+  occupation           String?
+  emergencyName        String?
+  emergencyPhone       String?
+  allergies            String?
+  restrictions         String?
+  adminNotes           String?
+  communityOptIn       Boolean        @default(false)
+  communityAlias       String?
+  withingsUserId       String?
+  withingsAccessToken  String?
+  withingsRefreshToken String?
+  withingsTokenExpiry  DateTime?
+}
+
+model AppointmentType {
+  id           String          @id @default(cuid())
+  name         String
+  slug         String          @unique
+  description  String?
+  durationMin  Int
+  bufferMin    Int             @default(10)
+  priceCents   Int             @default(0)
+  modality     Modality        @default(PRESENTIAL)
+  color        String          @default("#3F6B4B")
+  active       Boolean         @default(true)
+  sortOrder    Int             @default(0)
+  appointments Appointment[]
+  waitlist     WaitlistEntry[]
+}
+
+model AvailabilityRule {
+  id       String @id @default(cuid())
+  weekday  Int
+  startMin Int
+  endMin   Int
+}
+
+model BlockedSlot {
+  id            String   @id @default(cuid())
+  start         DateTime
+  end           DateTime
+  reason        String?
+  googleEventId String?  @unique
+  source        String   @default("manual")
+}
+
+model Appointment {
+  id                 String            @id @default(cuid())
+  patientId          String
+  patient            User              @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  typeId             String
+  type               AppointmentType   @relation(fields: [typeId], references: [id])
+  start              DateTime
+  end                DateTime
+  status             AppointmentStatus @default(SCHEDULED)
+  paymentStatus      PaymentStatus     @default(PENDING)
+  location           String?
+  notes              String?
+  googleEventId      String?           @unique
+  pixPayload         String?
+  pixTxid            String?
+  confirmationStatus String            @default("pending")
+  cancelledAt        DateTime?
+  cancelReason       String?
+  reminder24hSentAt  DateTime?
+  reminder2hSentAt   DateTime?
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
+  proofs             PaymentProof[]
+  notesClinical      ClinicalNote[]
+  followUps          FollowUp[]
+  waitlistOffers     WaitlistEntry[]
+
+  @@index([start, end])
+  @@index([patientId, start])
+  @@index([status])
+}
+
+model PaymentProof {
+  id            String      @id @default(cuid())
+  appointmentId String
+  appointment   Appointment @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+  userId        String
+  user          User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  filePath      String
+  source        Channel     @default(WEB)
+  createdAt     DateTime    @default(now())
+}
+
+model WaitlistEntry {
+  id                 String          @id @default(cuid())
+  patientId          String
+  patient            User            @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  typeId             String
+  type               AppointmentType @relation(fields: [typeId], references: [id])
+  notes              String?
+  status             WaitlistStatus  @default(ACTIVE)
+  offerAppointmentId String?
+  offerAppointment   Appointment?    @relation(fields: [offerAppointmentId], references: [id])
+  offerExpiresAt     DateTime?
+  preferredPeriod    String?
+  createdAt          DateTime        @default(now())
+  updatedAt          DateTime        @updatedAt
+}
+
+model AnamnesisForm {
+  id          String              @id @default(cuid())
+  title       String
+  description String?
+  questions   Json
+  active      Boolean             @default(true)
+  createdAt   DateTime            @default(now())
+  responses   AnamnesisResponse[]
+}
+
+model AnamnesisResponse {
+  id          String        @id @default(cuid())
+  formId      String
+  form        AnamnesisForm @relation(fields: [formId], references: [id])
+  patientId   String
+  patient     User          @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  answers     Json
+  submittedAt DateTime      @default(now())
+}
+
+model ClinicalNote {
+  id            String       @id @default(cuid())
+  patientId     String
+  patient       User         @relation("PatientNotes", fields: [patientId], references: [id], onDelete: Cascade)
+  authorId      String
+  author        User         @relation("AuthorNotes", fields: [authorId], references: [id])
+  appointmentId String?
+  appointment   Appointment? @relation(fields: [appointmentId], references: [id])
+  body          String
+  private       Boolean      @default(true)
+  createdAt     DateTime     @default(now())
+}
+
+model Measurement {
+  id                 String              @id @default(cuid())
+  patientId          String
+  patient            User                @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  recordedAt         DateTime            @default(now())
+  source             MeasurementSource   @default(MANUAL)
+  deviceModel        String?
+  protocol           String?
+  weightKg           Float?
+  heightCm           Float?
+  waistCm            Float?
+  hipCm              Float?
+  neckCm             Float?
+  chestCm            Float?
+  armRelaxedCm       Float?
+  armFlexedCm        Float?
+  forearmCm          Float?
+  thighCm            Float?
+  calfCm             Float?
+  tricepsMm          Float?
+  bicepsMm           Float?
+  subscapularMm      Float?
+  suprailiacMm       Float?
+  abdominalMm        Float?
+  thighMm            Float?
+  chestMm            Float?
+  midaxillaryMm      Float?
+  calfMm             Float?
+  bodyFatPct         Float?
+  fatMassKg          Float?
+  leanMassKg         Float?
+  skeletalMuscleKg   Float?
+  totalBodyWaterL    Float?
+  visceralFatLevel   Float?
+  boneMassKg         Float?
+  bmrDeviceKcal      Float?
+  phaseAngleDeg      Float?
+  resistanceOhm      Float?
+  reactanceOhm       Float?
+  segmentalData      Json?
+  bmi                Float?
+  whr                Float?
+  whtr               Float?
+  reportFilePath     String?
+  notes              String?
+  energyCalculations EnergyCalculation[]
+
+  @@index([patientId, recordedAt])
+}
+
+model EnergyCalculation {
+  id             String       @id @default(cuid())
+  patientId      String
+  patient        User         @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  measurementId  String?
+  measurement    Measurement? @relation(fields: [measurementId], references: [id], onDelete: SetNull)
+  formula        String
+  activityFactor Float        @default(1.55)
+  injuryFactor   Float        @default(1.0)
+  goalDeltaKcal  Int          @default(0)
+  bmrKcal        Float
+  tdeeKcal       Float
+  targetKcal     Float
+  proteinG       Float
+  carbsG         Float
+  fatG           Float
+  fiberG         Float        @default(25)
+  waterMl        Int          @default(2000)
+  notes          String?
+  createdAt      DateTime     @default(now())
+  mealPlans      MealPlan[]
+
+  @@index([patientId, createdAt])
+}
+
+model Goal {
+  id        String    @id @default(cuid())
+  patientId String
+  patient   User      @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  title     String
+  target    String?
+  status    String    @default("active")
+  dueDate   DateTime?
+  createdAt DateTime  @default(now())
+}
+
+model SubstitutionGroup {
+  id           String @id @default(cuid())
+  slug         String @unique
+  name         String
+  primaryMacro String @default("kcal")
+  sortOrder    Int    @default(0)
+  foods        Food[]
+}
+
+model Food {
+  id                  String                 @id @default(cuid())
+  source              FoodSource
+  externalId          String?
+  barcode             String?                @unique
+  name                String
+  searchName          String
+  brand               String?
+  category            String
+  substitutionGroupId String?
+  substitutionGroup   SubstitutionGroup?     @relation(fields: [substitutionGroupId], references: [id], onDelete: SetNull)
+  canonicalId         String?
+  priority            Int                    @default(50)
+  energyKcal          Float
+  proteinG            Float
+  carbsG              Float
+  fatG                Float
+  fiberG              Float                  @default(0)
+  sodiumMg            Float?
+  saturatedFatG       Float?
+  sugarG              Float?
+  micronutrients      Json?
+  verified            Boolean                @default(true)
+  active              Boolean                @default(true)
+  createdById         String?
+  measures            HouseholdMeasure[]
+  aliases             FoodAlias[]
+  mealItems           MealItem[]
+  substitutions       MealItemSubstitution[]
+  foodLogs            FoodLogEntry[]
+  createdAt           DateTime               @default(now())
+  updatedAt           DateTime               @updatedAt
+
+  @@unique([source, externalId])
+  @@index([searchName])
+  @@index([category])
+  @@index([priority])
+  @@index([substitutionGroupId])
+}
+
+model HouseholdMeasure {
+  id            String                 @id @default(cuid())
+  foodId        String
+  food          Food                   @relation(fields: [foodId], references: [id], onDelete: Cascade)
+  label         String
+  grams         Float
+  isDefault     Boolean                @default(false)
+  source        String                 @default("IBGE")
+  mealItems     MealItem[]
+  substitutions MealItemSubstitution[]
+  foodLogs      FoodLogEntry[]
+
+  @@index([foodId])
+}
+
+model FoodAlias {
+  id     String @id @default(cuid())
+  foodId String
+  food   Food   @relation(fields: [foodId], references: [id], onDelete: Cascade)
+  term   String
+
+  @@index([term])
+  @@index([foodId])
+}
+
+model MealPlan {
+  id             String             @id @default(cuid())
+  patientId      String?
+  patient        User?              @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  calculationId  String?
+  calculation    EnergyCalculation? @relation(fields: [calculationId], references: [id], onDelete: SetNull)
+  title          String
+  notes          String?
+  bodyMd         String?
+  recipesJson    Json?
+  filePath       String?
+  isTemplate     Boolean            @default(false)
+  targetKcal     Float?
+  targetProteinG Float?
+  targetCarbsG   Float?
+  targetFatG     Float?
+  targetFiberG   Float?
+  waterMl        Int?
+  meals          Meal[]
+  publishedAt    DateTime?
+  sentWhatsappAt DateTime?
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+
+  @@index([patientId, createdAt])
+  @@index([isTemplate])
+}
+
+model Meal {
+  id         String     @id @default(cuid())
+  mealPlanId String
+  mealPlan   MealPlan   @relation(fields: [mealPlanId], references: [id], onDelete: Cascade)
+  name       String
+  time       String?
+  notes      String?
+  sortOrder  Int        @default(0)
+  items      MealItem[]
+
+  @@index([mealPlanId, sortOrder])
+}
+
+model MealItem {
+  id            String                 @id @default(cuid())
+  mealId        String
+  meal          Meal                   @relation(fields: [mealId], references: [id], onDelete: Cascade)
+  foodId        String
+  food          Food                   @relation(fields: [foodId], references: [id])
+  measureId     String?
+  measure       HouseholdMeasure?      @relation(fields: [measureId], references: [id], onDelete: SetNull)
+  quantity      Float                  @default(1)
+  grams         Float
+  notes         String?
+  sortOrder     Int                    @default(0)
+  substitutions MealItemSubstitution[]
+
+  @@index([mealId, sortOrder])
+}
+
+model MealItemSubstitution {
+  id         String            @id @default(cuid())
+  mealItemId String
+  mealItem   MealItem          @relation(fields: [mealItemId], references: [id], onDelete: Cascade)
+  foodId     String
+  food       Food              @relation(fields: [foodId], references: [id])
+  measureId  String?
+  measure    HouseholdMeasure? @relation(fields: [measureId], references: [id], onDelete: SetNull)
+  quantity   Float
+  grams      Float
+
+  @@index([mealItemId])
+}
+
+model FoodLogEntry {
+  id          String            @id @default(cuid())
+  patientId   String
+  patient     User              @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  loggedAt    DateTime          @default(now())
+  mealName    String
+  foodId      String?
+  food        Food?             @relation(fields: [foodId], references: [id], onDelete: SetNull)
+  measureId   String?
+  measure     HouseholdMeasure? @relation(fields: [measureId], references: [id], onDelete: SetNull)
+  customLabel String?
+  quantity    Float             @default(1)
+  grams       Float             @default(100)
+  energyKcal  Float             @default(0)
+  proteinG    Float             @default(0)
+  carbsG      Float             @default(0)
+  fatG        Float             @default(0)
+  fiberG      Float             @default(0)
+  photoPath   String?
+  source      FoodLogSource     @default(SEARCH)
+  confirmed   Boolean           @default(true)
+  notes       String?
+  createdAt   DateTime          @default(now())
+
+  @@index([patientId, loggedAt])
+  @@index([patientId, source])
+}
+
+model HydrationLog {
+  id        String   @id @default(cuid())
+  patientId String
+  patient   User     @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  loggedAt  DateTime @default(now())
+  amountMl  Int
+
+  @@index([patientId, loggedAt])
+}
+
+model DirectThread {
+  id              String          @id @default(cuid())
+  patientId       String          @unique
+  patient         User            @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  mode            ThreadMode      @default(HUMAN)
+  lastMessageAt   DateTime        @default(now())
+  unreadByAdmin   Int             @default(0)
+  unreadByPatient Int             @default(0)
+  messages        DirectMessage[]
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  @@index([lastMessageAt])
+}
+
+model DirectMessage {
+  id               String            @id @default(cuid())
+  threadId         String
+  thread           DirectThread      @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  senderId         String?
+  sender           User?             @relation(fields: [senderId], references: [id], onDelete: SetNull)
+  senderRole       String
+  type             DirectMessageType @default(TEXT)
+  text             String?
+  mediaPath        String?
+  mediaDurationSec Int?
+  readAt           DateTime?
+  createdAt        DateTime          @default(now())
+
+  @@index([threadId, createdAt])
+}
+
+model FeedPost {
+  id        String         @id @default(cuid())
+  authorId  String
+  author    User           @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  title     String
+  bodyMd    String
+  kind      FeedPostKind   @default(TIP)
+  coverPath String?
+  videoUrl  String?
+  pinned    Boolean        @default(false)
+  published Boolean        @default(true)
+  reactions FeedReaction[]
+  bookmarks FeedBookmark[]
+  comments  FeedComment[]
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
+
+  @@index([published, pinned, createdAt])
+}
+
+model FeedReaction {
+  id        String   @id @default(cuid())
+  postId    String
+  post      FeedPost @relation(fields: [postId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  emoji     String   @default("heart")
+  createdAt DateTime @default(now())
+
+  @@unique([postId, userId])
+}
+
+model FeedBookmark {
+  id        String   @id @default(cuid())
+  postId    String
+  post      FeedPost @relation(fields: [postId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@unique([postId, userId])
+}
+
+model FeedComment {
+  id        String   @id @default(cuid())
+  postId    String
+  post      FeedPost @relation(fields: [postId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  body      String
+  hidden    Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([postId, createdAt])
+}
+
+model Challenge {
+  id             String                   @id @default(cuid())
+  title          String
+  description    String
+  kind           ChallengeKind            @default(HYDRATION)
+  targetValue    Float                    @default(7)
+  unit           String                   @default("dias")
+  startDate      DateTime                 @default(now())
+  endDate        DateTime
+  active         Boolean                  @default(true)
+  participations ChallengeParticipation[]
+  posts          CommunityPost[]
+  createdAt      DateTime                 @default(now())
+}
+
+model ChallengeParticipation {
+  id          String    @id @default(cuid())
+  challengeId String
+  challenge   Challenge @relation(fields: [challengeId], references: [id], onDelete: Cascade)
+  patientId   String
+  patient     User      @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  progress    Float     @default(0)
+  streakDays  Int       @default(0)
+  joinedAt    DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@unique([challengeId, patientId])
+}
+
+model CommunityPost {
+  id          String              @id @default(cuid())
+  patientId   String
+  patient     User                @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  challengeId String?
+  challenge   Challenge?          @relation(fields: [challengeId], references: [id], onDelete: SetNull)
+  body        String
+  photoPath   String?
+  hidden      Boolean             @default(false)
+  reactions   CommunityReaction[]
+  createdAt   DateTime            @default(now())
+
+  @@index([hidden, createdAt])
+}
+
+model CommunityReaction {
+  id        String        @id @default(cuid())
+  postId    String
+  post      CommunityPost @relation(fields: [postId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  emoji     String        @default("clap")
+  createdAt DateTime      @default(now())
+
+  @@unique([postId, userId])
+}
+
+model WebhookEndpoint {
+  id         String   @id @default(cuid())
+  name       String
+  url        String
+  secret     String
+  events     String[]
+  active     Boolean  @default(true)
+  lastStatus Int?
+  lastError  String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+}
+
+model FollowUp {
+  id            String       @id @default(cuid())
+  patientId     String
+  patient       User         @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  appointmentId String?
+  appointment   Appointment? @relation(fields: [appointmentId], references: [id])
+  dueAt         DateTime
+  kind          String
+  title         String
+  questions     Json
+  answers       Json?
+  status        String       @default("pending")
+  sentAt        DateTime?
+  completedAt   DateTime?
+  createdAt     DateTime     @default(now())
+}
+
+model Flow {
+  id         String        @id @default(cuid())
+  slug       String        @unique
+  name       String
+  trigger    String
+  definition Json
+  active     Boolean       @default(true)
+  isDefault  Boolean       @default(false)
+  sessions   FlowSession[]
+  updatedAt  DateTime      @updatedAt
+}
+
+model FlowSession {
+  id            String            @id @default(cuid())
+  channel       Channel
+  userId        String?
+  user          User?             @relation(fields: [userId], references: [id])
+  phone         String?
+  flowId        String
+  flow          Flow              @relation(fields: [flowId], references: [id])
+  currentNodeId String
+  data          Json              @default("{}")
+  status        FlowSessionStatus @default(ACTIVE)
+  messages      ChatMessage[]
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
+
+  @@index([phone, status])
+  @@index([userId, status])
+}
+
+model ChatMessage {
+  id        String           @id @default(cuid())
+  sessionId String
+  session   FlowSession      @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  direction MessageDirection
+  type      String
+  text      String?
+  payload   Json?
+  createdAt DateTime         @default(now())
+
+  @@index([sessionId, createdAt])
+}
+
+model SiteSettings {
+  id           String   @id @default("default")
+  branding     Json
+  content      Json
+  pix          Json
+  marketing    Json
+  integrations Json
+  lgpd         Json
+  updatedAt    DateTime @updatedAt
+}
+
+model GoogleCalendarConnection {
+  id           String   @id @default(cuid())
+  userId       String   @unique
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  refreshToken String
+  accessToken  String
+  expiry       DateTime
+  calendarId   String   @default("primary")
+  channelId    String?
+  resourceId   String?
+  syncToken    String?
+  updatedAt    DateTime @updatedAt
+}
+
+model PushSubscription {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  endpoint  String   @unique
+  p256dh    String
+  auth      String
+  createdAt DateTime @default(now())
+}
+
+model OtpCode {
+  id        String   @id @default(cuid())
+  phone     String
+  codeHash  String
+  expiresAt DateTime
+  attempts  Int      @default(0)
+  createdAt DateTime @default(now())
+
+  @@index([phone])
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id])
+  action    String
+  entity    String?
+  entityId  String?
+  meta      Json?
+  createdAt DateTime @default(now())
+}
