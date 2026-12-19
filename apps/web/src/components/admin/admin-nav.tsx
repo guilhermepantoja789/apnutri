@@ -1,0 +1,287 @@
+"use client";
+
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { useState, useEffect } from "react";
+import {
+  LayoutDashboard,
+  ShieldCheck,
+  Users,
+  Palette,
+  QrCode,
+  Megaphone,
+  Plug,
+  CalendarSync,
+  Lock,
+  CalendarDays,
+  UserRound,
+  MessageSquare,
+  Clock3,
+  CalendarClock,
+  ClipboardList,
+  FileHeart,
+  Apple,
+  BookOpen,
+  Newspaper,
+  Trophy,
+  Workflow,
+  Menu,
+  X,
+  ExternalLink,
+  LogOut,
+} from "lucide-react";
+import { authClient } from "@/lib/auth-client";
+import { getInitials } from "@/lib/admin-labels";
+
+export interface AdminNavBadges {
+  setupPending: number;
+  unreadMessages: number;
+  pendingPix: number;
+  activeWaitlist: number;
+}
+
+export interface AdminNavUser {
+  name: string;
+  email: string;
+  twoFactorEnabled: boolean;
+}
+
+interface NavItem {
+  href: string;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+  badgeKey?: keyof AdminNavBadges;
+  badgeTone?: "warn" | "accent";
+  exact?: boolean;
+}
+
+interface NavGroup {
+  title: string;
+  items: NavItem[];
+}
+
+const NAV_GROUPS: NavGroup[] = [
+  {
+    title: "Visão Geral",
+    items: [
+      { href: "/admin", label: "Painel", icon: LayoutDashboard, exact: true },
+      { href: "/admin/setup", label: "Setup & Saúde", icon: ShieldCheck, badgeKey: "setupPending", badgeTone: "warn" },
+    ],
+  },
+  {
+    title: "Gestão & Sistema",
+    items: [
+      { href: "/admin/usuarios", label: "Usuários", icon: Users },
+      { href: "/admin/aparencia", label: "Aparência & Site", icon: Palette },
+      { href: "/admin/pix", label: "Pix & Pagamentos", icon: QrCode },
+      { href: "/admin/marketing", label: "Marketing & LGPD", icon: Megaphone },
+      { href: "/admin/integracoes", label: "Integrações & IA", icon: Plug },
+      { href: "/admin/calendario", label: "Google Calendar", icon: CalendarSync },
+      { href: "/admin/configuracoes", label: "Segurança (2FA)", icon: Lock },
+    ],
+  },
+  {
+    title: "Atendimento Clínico",
+    items: [
+      { href: "/admin/agenda", label: "Agenda", icon: CalendarDays, badgeKey: "pendingPix", badgeTone: "warn" },
+      { href: "/admin/pacientes", label: "Pacientes", icon: UserRound },
+      { href: "/admin/mensagens", label: "Mensagens 1:1", icon: MessageSquare, badgeKey: "unreadMessages", badgeTone: "accent" },
+      { href: "/admin/espera", label: "Lista de Espera", icon: Clock3, badgeKey: "activeWaitlist", badgeTone: "accent" },
+      { href: "/admin/disponibilidade", label: "Horários & Bloqueios", icon: CalendarClock },
+      { href: "/admin/tipos", label: "Tipos de Consulta", icon: ClipboardList },
+      { href: "/admin/anamnese", label: "Anamnese", icon: FileHeart },
+    ],
+  },
+  {
+    title: "Nutrição & Conteúdo",
+    items: [
+      { href: "/admin/alimentos", label: "Alimentos", icon: Apple },
+      { href: "/admin/templates", label: "Templates", icon: BookOpen },
+      { href: "/admin/feed", label: "Feed da Clínica", icon: Newspaper },
+      { href: "/admin/comunidade", label: "Comunidade", icon: Trophy },
+      { href: "/admin/fluxos", label: "Fluxos (Bot)", icon: Workflow },
+    ],
+  },
+];
+
+export function AdminNav({
+  clinicName,
+  user,
+  badges,
+}: {
+  clinicName: string;
+  user: AdminNavUser;
+  badges: AdminNavBadges;
+}) {
+  const pathname = usePathname();
+  const [mobileOpen, setMobileOpen] = useState(false);
+
+  useEffect(() => {
+    setMobileOpen(false);
+  }, [pathname]);
+
+  function isActive(item: NavItem) {
+    if (item.exact) return pathname === item.href;
+    return pathname === item.href || pathname.startsWith(`${item.href}/`);
+  }
+
+  function signOut() {
+    void authClient.signOut({
+      fetchOptions: {
+        onSuccess: () => {
+          window.location.href = "/";
+        },
+      },
+    });
+  }
+
+  const sidebarContent = (
+    <div className="flex h-full flex-col">
+      <div className="flex items-center justify-between gap-2 border-b border-[color-mix(in_oklab,var(--ink)_8%,transparent)] px-4 py-4">
+        <Link href="/admin" className="min-w-0">
+          <p className="font-heading truncate text-xl leading-tight text-[var(--ink)]">{clinicName}</p>
+          <p className="text-[11px] font-medium uppercase tracking-wider text-[var(--muted)]">Painel Admin</p>
+        </Link>
+        <button
+          type="button"
+          onClick={() => setMobileOpen(false)}
+          className="rounded-lg p-1.5 text-[var(--muted)] hover:bg-[var(--paper)] lg:hidden"
+          aria-label="Fechar menu"
+        >
+          <X className="h-5 w-5" />
+        </button>
+      </div>
+
+      <nav className="admin-scroll flex-1 space-y-5 overflow-y-auto px-3 py-4" aria-label="Navegação administrativa">
+        {NAV_GROUPS.map((group) => (
+          <div key={group.title}>
+            <p className="mb-1.5 px-2.5 text-[10px] font-bold uppercase tracking-wider text-[var(--muted)]/85">
+              {group.title}
+            </p>
+            <div className="space-y-0.5">
+              {group.items.map((item) => {
+                const Icon = item.icon;
+                const active = isActive(item);
+                const count = item.badgeKey ? badges[item.badgeKey] : 0;
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    className={`group flex items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-[13px] font-medium transition ${
+                      active
+                        ? "bg-[var(--brand)] text-white shadow-sm"
+                        : "text-[var(--ink)]/85 hover:bg-[color-mix(in_oklab,var(--brand)_8%,transparent)] hover:text-[var(--ink)]"
+                    }`}
+                  >
+                    <span className="flex min-w-0 items-center gap-2.5">
+                      <Icon
+                        className={`h-4 w-4 shrink-0 ${
+                          active ? "text-white" : "text-[var(--muted)] group-hover:text-[var(--brand)]"
+                        }`}
+                      />
+                      <span className="truncate">{item.label}</span>
+                    </span>
+                    {count > 0 && (
+                      <span
+                        className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none ${
+                          active
+                            ? "bg-white/25 text-white"
+                            : item.badgeTone === "warn"
+                              ? "bg-amber-100 text-amber-900"
+                              : "bg-[var(--accent)] text-white"
+                        }`}
+                      >
+                        {count > 99 ? "99+" : count}
+                      </span>
+                    )}
+                  </Link>
+                );
+              })}
+            </div>
+          </div>
+        ))}
+      </nav>
+
+      <div className="border-t border-[color-mix(in_oklab,var(--ink)_8%,transparent)] p-3 space-y-2">
+        <div className="flex items-center gap-2.5 rounded-xl bg-[var(--paper)]/80 px-2.5 py-2">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--brand)] text-xs font-bold text-white">
+            {getInitials(user.name)}
+          </div>
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-xs font-semibold text-[var(--ink)]">{user.name}</p>
+            <p className="truncate text-[11px] text-[var(--muted)]">{user.email}</p>
+          </div>
+        </div>
+        <div className="flex items-center gap-1.5">
+          <Link
+            href="/"
+            target="_blank"
+            className="flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-[color-mix(in_oklab,var(--ink)_10%,transparent)] bg-white/70 px-2.5 py-1.5 text-xs font-medium text-[var(--ink)] hover:bg-white"
+          >
+            <ExternalLink className="h-3.5 w-3.5" />
+            Ver site
+          </Link>
+          <button
+            type="button"
+            onClick={signOut}
+            className="flex items-center justify-center gap-1.5 rounded-xl border border-[color-mix(in_oklab,var(--ink)_10%,transparent)] bg-white/70 px-2.5 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-50"
+            title="Sair da conta"
+          >
+            <LogOut className="h-3.5 w-3.5" />
+            Sair
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+
+  return (
+    <>
+      {/* Mobile top bar */}
+      <header className="sticky top-0 z-30 flex items-center justify-between gap-3 border-b border-[color-mix(in_oklab,var(--ink)_8%,transparent)] bg-[var(--surface)]/95 px-4 py-3 backdrop-blur lg:hidden">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <button
+            type="button"
+            onClick={() => setMobileOpen(true)}
+            className="flex h-9 w-9 items-center justify-center rounded-xl border border-[color-mix(in_oklab,var(--ink)_10%,transparent)] bg-white text-[var(--ink)]"
+            aria-label="Abrir menu administrativo"
+          >
+            <Menu className="h-5 w-5" />
+          </button>
+          <div className="min-w-0">
+            <p className="font-heading truncate text-lg leading-tight">{clinicName}</p>
+            <p className="text-[10px] uppercase tracking-wider text-[var(--muted)]">Admin</p>
+          </div>
+        </div>
+        {badges.setupPending > 0 && (
+          <Link
+            href="/admin/setup"
+            className="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-900"
+          >
+            <ShieldCheck className="h-3.5 w-3.5" />
+            {badges.setupPending} pendente{badges.setupPending > 1 ? "s" : ""}
+          </Link>
+        )}
+      </header>
+
+      {/* Mobile drawer overlay */}
+      {mobileOpen && (
+        <div className="fixed inset-0 z-50 flex lg:hidden">
+          <div
+            className="fixed inset-0 bg-black/35 backdrop-blur-[1px]"
+            onClick={() => setMobileOpen(false)}
+            aria-hidden="true"
+          />
+          <aside className="relative z-10 flex h-full w-72 max-w-[85vw] flex-col bg-[var(--surface)] shadow-2xl">
+            {sidebarContent}
+          </aside>
+        </div>
+      )}
+
+      {/* Desktop sticky sidebar */}
+      <aside className="sticky top-0 hidden h-dvh w-64 shrink-0 border-r border-[color-mix(in_oklab,var(--ink)_8%,transparent)] bg-[var(--surface)]/85 backdrop-blur lg:block">
+        {sidebarContent}
+      </aside>
+    </>
+  );
+}

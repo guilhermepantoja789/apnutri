@@ -9,7 +9,7 @@ export interface AiConfig {
   baseUrl?: string;
 }
 
-export const DEFAULT_GEMINI_MODEL = "gemini-3.8-flash";
+export const DEFAULT_GEMINI_MODEL = "gemini-2.5-flash";
 export const DEFAULT_OPENAI_MODEL = "gpt-4o-mini";
 export const DEFAULT_OLLAMA_MODEL = "qwen2.5:14b";
 

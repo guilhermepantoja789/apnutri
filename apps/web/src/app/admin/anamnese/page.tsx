@@ -1,25 +1,36 @@
 import { AdminShell } from "@/components/admin-shell";
+import { PageHeader, StatusBadge } from "@/components/admin/ui";
 import { prisma } from "@apnutri/db";
 import { requireAdmin } from "@/lib/session";
-import { saveAnamnesisForm } from "@/app/admin/actions";
+import { AnamneseBuilderClient, type AnamnesisQuestion } from "./ui";
+
+export const dynamic = "force-dynamic";
 
 export default async function AnamneseAdmin() {
   await requireAdmin();
-  const form = await prisma.anamnesisForm.findFirst({ orderBy: { createdAt: "desc" } });
+  const [form, responseCount] = await Promise.all([
+    prisma.anamnesisForm.findFirst({ orderBy: { createdAt: "desc" } }),
+    prisma.anamnesisResponse.count(),
+  ]);
+
+  const rawQuestions: AnamnesisQuestion[] = Array.isArray(form?.questions)
+    ? (form.questions as unknown as AnamnesisQuestion[])
+    : [];
+
   return (
     <AdminShell>
-      <h1 className="font-heading text-4xl">Anamnese</h1>
-      <form action={saveAnamnesisForm} className="card mt-6 grid gap-3 p-6">
-        {form && <input type="hidden" name="id" value={form.id} />}
-        <input className="input" name="title" defaultValue={form?.title || "Anamnese inicial"} />
-        <input className="input" name="description" defaultValue={form?.description || ""} />
-        <textarea
-          className="input min-h-80 font-mono text-xs"
-          name="questions"
-          defaultValue={JSON.stringify(form?.questions || [], null, 2)}
-        />
-        <button className="btn btn-primary">Salvar perguntas</button>
-      </form>
+      <PageHeader
+        title="Formulário de Anamnese"
+        description="Monte e personalize as perguntas enviadas aos pacientes antes da consulta — sem precisar editar JSON."
+        breadcrumbs={[{ label: "Painel", href: "/admin" }, { label: "Anamnese" }]}
+        badge={<StatusBadge tone="info">{responseCount} resposta(s) recebida(s)</StatusBadge>}
+      />
+      <AnamneseBuilderClient
+        formId={form?.id}
+        initialTitle={form?.title || "Anamnese inicial"}
+        initialDescription={form?.description || ""}
+        initialQuestions={rawQuestions}
+      />
     </AdminShell>
   );
 }

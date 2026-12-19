@@ -294,10 +294,26 @@ export async function sendTemplate(
   name: string,
   language: string,
   parameters: string[] = [],
+  opts?: { otpButton?: boolean },
 ) {
   const provider = config.provider || "meta";
   if (provider === "evolution" || provider === "waha") {
     return sendText(config, to, parameters.length ? `${name}: ${parameters.join(" · ")}` : name);
+  }
+  const components: Array<Record<string, unknown>> = [];
+  if (parameters.length > 0) {
+    components.push({
+      type: "body",
+      parameters: parameters.map((text) => ({ type: "text", text })),
+    });
+  }
+  if (opts?.otpButton && parameters[0]) {
+    components.push({
+      type: "button",
+      sub_type: "url",
+      index: "0",
+      parameters: [{ type: "text", text: parameters[0] }],
+    });
   }
   return graph(config, `${config.phoneNumberId}/messages`, {
     messaging_product: "whatsapp",
@@ -306,15 +322,7 @@ export async function sendTemplate(
     template: {
       name,
       language: { code: language },
-      components:
-        parameters.length > 0
-          ? [
-              {
-                type: "body",
-                parameters: parameters.map((text) => ({ type: "text", text })),
-              },
-            ]
-          : [],
+      components,
     },
   });
 }

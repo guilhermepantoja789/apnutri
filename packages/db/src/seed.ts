@@ -369,7 +369,7 @@ async function main() {
   for (const f of flows) {
     await prisma.flow.upsert({
       where: { slug: f.slug },
-      update: { definition: f.definition as object, name: f.name, trigger: f.trigger, active: true },
+      update: {},
       create: {
         slug: f.slug,
         name: f.name,

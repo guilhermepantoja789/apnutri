@@ -7,8 +7,8 @@ import {
 } from "../index";
 
 describe("@apnutri/ai grounding & LGPD PII stripping", () => {
-  it("uses verified Gemini 3.8 Flash as default model", () => {
-    expect(DEFAULT_GEMINI_MODEL).toBe("gemini-3.8-flash");
+  it("uses verified Gemini 2.5 Flash as default model", () => {
+    expect(DEFAULT_GEMINI_MODEL).toBe("gemini-2.5-flash");
   });
 
   it("strips email, CPF, and Brazilian phone numbers before LLM calls", () => {

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { authClient } from "@/lib/auth-client";
 import { track } from "@/components/marketing-tags";
 
@@ -13,6 +13,13 @@ export default function LoginPage() {
   const [otpSent, setOtpSent] = useState(false);
   const [error, setError] = useState("");
   const [mode, setMode] = useState<"email" | "whatsapp">("email");
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("disabled") === "1") {
+      setError("Esta conta está desativada. Entre em contato com a clínica para reativar o acesso.");
+    }
+  }, []);
 
   async function emailLogin(e: React.FormEvent) {
     e.preventDefault();

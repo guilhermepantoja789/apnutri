@@ -10,19 +10,34 @@ export async function getSession() {
 export async function requireUser() {
   const session = await getSession();
   if (!session?.user) redirect("/entrar");
+  const user = await prisma.user.findUnique({
+    where: { id: session.user.id },
+    select: { id: true, role: true, deletedAt: true },
+  });
+  if (!user || user.deletedAt) redirect("/entrar?disabled=1");
   return session;
 }
 
 export async function requireAdmin() {
-  const session = await requireUser();
-  const user = await prisma.user.findUnique({ where: { id: session.user.id } });
-  if (user?.role !== "ADMIN") redirect("/conta");
+  const session = await getSession();
+  if (!session?.user) redirect("/entrar");
+  const user = await prisma.user.findUnique({
+    where: { id: session.user.id },
+    select: { id: true, role: true, deletedAt: true },
+  });
+  if (!user || user.deletedAt) redirect("/entrar?disabled=1");
+  if (user.role !== "ADMIN") redirect("/conta");
   return session;
 }
 
 export async function requirePatient() {
-  const session = await requireUser();
-  const user = await prisma.user.findUnique({ where: { id: session.user.id } });
-  if (user?.role === "ADMIN") redirect("/admin");
+  const session = await getSession();
+  if (!session?.user) redirect("/entrar");
+  const user = await prisma.user.findUnique({
+    where: { id: session.user.id },
+    select: { id: true, role: true, deletedAt: true },
+  });
+  if (!user || user.deletedAt) redirect("/entrar?disabled=1");
+  if (user.role === "ADMIN") redirect("/admin");
   return session;
 }

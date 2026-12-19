@@ -16,11 +16,13 @@ COPY packages/nutrition/package.json packages/nutrition/package.json
 COPY packages/ai/package.json packages/ai/package.json
 RUN npm install
 
-FROM base AS builder
+FROM base AS prisma-gen
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 ENV DATABASE_URL="postgresql://apnutri:apnutri@postgres:5432/apnutri?schema=public"
 RUN npx prisma generate --schema packages/db/prisma/schema.prisma
+
+FROM prisma-gen AS builder
 RUN npm run build --workspace=@apnutri/web
 
 FROM base AS app
@@ -34,6 +36,6 @@ CMD ["sh", "-c", "npx prisma migrate deploy --schema packages/db/prisma/schema.p
 
 FROM base AS worker
 ENV NODE_ENV=production
-COPY --from=builder /app /app
+COPY --from=prisma-gen /app /app
 WORKDIR /app
 CMD ["npx", "tsx", "apps/worker/src/index.ts"]

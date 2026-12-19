@@ -1,51 +1,50 @@
-import Link from "next/link";
+import { cache } from "react";
+import { prisma } from "@apnutri/db";
 import { requireAdmin } from "@/lib/session";
+import { getSettings } from "@/lib/settings";
+import { getQuickSetupPendingCount } from "@/lib/setup-diagnostics";
+import { AdminNav } from "@/components/admin/admin-nav";
 
-const items = [
-  { href: "/admin", label: "Painel" },
-  { href: "/admin/agenda", label: "Agenda" },
-  { href: "/admin/pacientes", label: "Pacientes" },
-  { href: "/admin/mensagens", label: "Mensagens 1:1" },
-  { href: "/admin/alimentos", label: "Alimentos" },
-  { href: "/admin/templates", label: "Templates" },
-  { href: "/admin/feed", label: "Feed" },
-  { href: "/admin/comunidade", label: "Comunidade" },
-  { href: "/admin/disponibilidade", label: "Horários" },
-  { href: "/admin/tipos", label: "Tipos" },
-  { href: "/admin/espera", label: "Espera" },
-  { href: "/admin/fluxos", label: "Fluxos" },
-  { href: "/admin/anamnese", label: "Anamnese" },
-  { href: "/admin/aparencia", label: "Aparência" },
-  { href: "/admin/marketing", label: "Marketing" },
-  { href: "/admin/pix", label: "Pix" },
-  { href: "/admin/calendario", label: "Google" },
-  { href: "/admin/integracoes", label: "Integrações & IA" },
-  { href: "/admin/configuracoes", label: "Segurança" },
-];
+const getAdminShellData = cache(async (userId: string) => {
+  const [settings, user, unreadAgg, pendingPix, activeWaitlist, setupPending] = await Promise.all([
+    getSettings(),
+    prisma.user.findUnique({
+      where: { id: userId },
+      select: { name: true, email: true, twoFactorEnabled: true },
+    }),
+    prisma.directThread.aggregate({ _sum: { unreadByAdmin: true } }).catch(() => ({ _sum: { unreadByAdmin: 0 } })),
+    prisma.appointment
+      .count({ where: { paymentStatus: { in: ["PENDING", "SUBMITTED"] }, status: { not: "CANCELLED" } } })
+      .catch(() => 0),
+    prisma.waitlistEntry.count({ where: { status: "ACTIVE" } }).catch(() => 0),
+    getQuickSetupPendingCount(userId),
+  ]);
+
+  return {
+    clinicName: settings.branding.clinicName || "Apnutri",
+    user: {
+      name: user?.name || "Administrador",
+      email: user?.email || "",
+      twoFactorEnabled: Boolean(user?.twoFactorEnabled),
+    },
+    badges: {
+      setupPending,
+      unreadMessages: unreadAgg._sum.unreadByAdmin || 0,
+      pendingPix,
+      activeWaitlist,
+    },
+  };
+});
 
 export async function AdminShell({ children }: { children: React.ReactNode }) {
-  await requireAdmin();
+  const session = await requireAdmin();
+  const data = await getAdminShellData(session.user.id);
+
   return (
-    <div className="mx-auto flex min-h-dvh max-w-7xl">
-      <aside className="hidden w-56 shrink-0 border-r p-5 md:block">
-        <p className="font-heading mb-6 text-2xl">Admin</p>
-        <nav className="grid gap-1 text-sm">
-          {items.map((i) => (
-            <Link key={i.href} href={i.href} className="rounded-xl px-3 py-2 hover:bg-[var(--surface)]">
-              {i.label}
-            </Link>
-          ))}
-        </nav>
-      </aside>
-      <main className="flex-1 p-4 md:p-8">
-        <div className="mb-4 flex gap-2 overflow-x-auto md:hidden">
-          {items.map((i) => (
-            <Link key={i.href} href={i.href} className="btn btn-ghost whitespace-nowrap text-xs">
-              {i.label}
-            </Link>
-          ))}
-        </div>
-        {children}
+    <div className="min-h-dvh lg:flex">
+      <AdminNav clinicName={data.clinicName} user={data.user} badges={data.badges} />
+      <main className="min-w-0 flex-1 px-4 py-6 sm:px-6 lg:px-10 lg:py-8">
+        <div className="mx-auto max-w-6xl">{children}</div>
       </main>
     </div>
   );

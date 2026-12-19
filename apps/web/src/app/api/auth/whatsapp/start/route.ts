@@ -21,8 +21,14 @@ export async function POST(req: NextRequest) {
   const config = getConfigFromEnv();
   if (config) {
     const tpl = process.env.WA_TEMPLATE_OTP;
-    if (tpl) await sendTemplate(config, normalized, tpl, process.env.WA_TEMPLATE_LANG || "pt_BR", [code]);
-    else await sendText(config, normalized, `Seu código Apnutri: ${code}`);
+    const lang = process.env.WA_TEMPLATE_LANG || "pt_BR";
+    if (tpl) {
+      await sendTemplate(config, normalized, tpl, lang, [code], { otpButton: true }).catch(() =>
+        sendTemplate(config, normalized, tpl, lang, [code]),
+      );
+    } else {
+      await sendText(config, normalized, `Seu código Apnutri: ${code}`);
+    }
   } else if (process.env.NODE_ENV !== "production") {
     console.log("OTP", normalized, code);
   }

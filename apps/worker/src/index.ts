@@ -152,15 +152,43 @@ async function offerWaitlist(typeId: string) {
   await pushUser(entry.patientId, "Vaga na lista de espera", when, "/conta/agenda");
 }
 
-async function pullGoogle() {
-  const conn = await prisma.googleCalendarConnection.findFirst();
-  if (!conn) return;
+const APP_TZ = process.env.TZ || "America/Sao_Paulo";
+const GOOGLE_PULL_INTERVAL_MS = 5 * 60_000;
+let lastGooglePullAt = 0;
+
+function createGoogleOAuthClient(conn: { id: string; accessToken: string; refreshToken: string; expiry: Date }) {
   const clientId = process.env.GOOGLE_CLIENT_ID;
   const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
   const redirectUri = process.env.GOOGLE_REDIRECT_URI;
-  if (!clientId || !clientSecret || !redirectUri) return;
+  if (!clientId || !clientSecret || !redirectUri) return null;
   const client = new google.auth.OAuth2(clientId, clientSecret, redirectUri);
-  client.setCredentials({ access_token: conn.accessToken, refresh_token: conn.refreshToken, expiry_date: conn.expiry.getTime() });
+  client.setCredentials({
+    access_token: conn.accessToken,
+    refresh_token: conn.refreshToken,
+    expiry_date: conn.expiry.getTime(),
+  });
+  client.on("tokens", async (tokens) => {
+    await prisma.googleCalendarConnection
+      .update({
+        where: { id: conn.id },
+        data: {
+          accessToken: tokens.access_token || conn.accessToken,
+          refreshToken: tokens.refresh_token || conn.refreshToken,
+          expiry: tokens.expiry_date ? new Date(tokens.expiry_date) : conn.expiry,
+        },
+      })
+      .catch(() => null);
+  });
+  return client;
+}
+
+async function pullGoogle() {
+  if (Date.now() - lastGooglePullAt < GOOGLE_PULL_INTERVAL_MS) return;
+  const conn = await prisma.googleCalendarConnection.findFirst();
+  if (!conn) return;
+  const client = createGoogleOAuthClient(conn);
+  if (!client) return;
+  lastGooglePullAt = Date.now();
   const calendar = google.calendar({ version: "v3", auth: client });
   const timeMin = new Date().toISOString();
   const timeMax = new Date(Date.now() + 60 * 86400000).toISOString();
@@ -199,14 +227,14 @@ async function upsertGoogleEvent(appointmentId: string) {
     include: { patient: true, type: true },
   });
   if (!appt) return;
-  const client = new google.auth.OAuth2(process.env.GOOGLE_CLIENT_ID, process.env.GOOGLE_CLIENT_SECRET, process.env.GOOGLE_REDIRECT_URI);
-  client.setCredentials({ access_token: conn.accessToken, refresh_token: conn.refreshToken });
+  const client = createGoogleOAuthClient(conn);
+  if (!client) return;
   const calendar = google.calendar({ version: "v3", auth: client });
   const body = {
     summary: `${appt.type.name} — ${appt.patient.name}`,
     description: `Apnutri · ${appt.patient.email}`,
-    start: { dateTime: appt.start.toISOString(), timeZone: "America/Sao_Paulo" },
-    end: { dateTime: appt.end.toISOString(), timeZone: "America/Sao_Paulo" },
+    start: { dateTime: appt.start.toISOString(), timeZone: APP_TZ },
+    end: { dateTime: appt.end.toISOString(), timeZone: APP_TZ },
   };
   if (appt.status === AppointmentStatus.CANCELLED && appt.googleEventId) {
     await calendar.events.delete({ calendarId: conn.calendarId, eventId: appt.googleEventId }).catch(() => null);

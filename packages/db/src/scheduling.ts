@@ -1,7 +1,7 @@
 import { AppointmentStatus } from "@prisma/client";
 import { prisma } from "./client";
 
-const TZ = "America/Sao_Paulo";
+const TZ = process.env.TZ || "America/Sao_Paulo";
 
 export function minutesToLabel(min: number) {
   const h = Math.floor(min / 60);

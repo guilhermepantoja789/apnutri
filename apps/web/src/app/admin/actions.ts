@@ -22,6 +22,9 @@ import { calendarQueue, waitlistQueue } from "@/lib/queue";
 import { emitWebhookEvent } from "@/lib/webhooks";
 import { redirect } from "next/navigation";
 import { randomBytes } from "crypto";
+import { sanitizePixEmvText, timeStringToMinutes } from "@/lib/admin-labels";
+import type { ActionState } from "@/components/admin/form-controls";
+import { getSettings } from "@/lib/settings";
 
 async function admin() {
   return requireAdmin();
@@ -36,24 +39,45 @@ function numOrNull(v: FormDataEntryValue | null): number | null {
 export async function saveAvailability(formData: FormData) {
   await admin();
   const weekday = Number(formData.get("weekday"));
-  const startMin = Number(formData.get("startMin"));
-  const endMin = Number(formData.get("endMin"));
+  const startTimeRaw = String(formData.get("startTime") || "");
+  const endTimeRaw = String(formData.get("endTime") || "");
+  const startMin = startTimeRaw ? timeStringToMinutes(startTimeRaw) : Number(formData.get("startMin"));
+  const endMin = endTimeRaw ? timeStringToMinutes(endTimeRaw) : Number(formData.get("endMin"));
+
+  if (
+    !Number.isInteger(weekday) ||
+    weekday < 0 ||
+    weekday > 6 ||
+    startMin === null ||
+    endMin === null ||
+    !Number.isFinite(startMin) ||
+    !Number.isFinite(endMin) ||
+    endMin <= startMin
+  ) {
+    return;
+  }
+
   await prisma.availabilityRule.create({ data: { weekday, startMin, endMin } });
   revalidatePath("/admin/disponibilidade");
+  revalidatePath("/admin/setup");
 }
 
 export async function deleteAvailability(formData: FormData) {
   await admin();
   await prisma.availabilityRule.delete({ where: { id: String(formData.get("id")) } });
   revalidatePath("/admin/disponibilidade");
+  revalidatePath("/admin/setup");
 }
 
 export async function saveBlock(formData: FormData) {
   await admin();
+  const start = new Date(String(formData.get("start")));
+  const end = new Date(String(formData.get("end")));
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end <= start) return;
   await prisma.blockedSlot.create({
     data: {
-      start: new Date(String(formData.get("start"))),
-      end: new Date(String(formData.get("end"))),
+      start,
+      end,
       reason: String(formData.get("reason") || "Bloqueio"),
       source: "manual",
     },
@@ -61,9 +85,26 @@ export async function saveBlock(formData: FormData) {
   revalidatePath("/admin/disponibilidade");
 }
 
+export async function deleteBlock(formData: FormData) {
+  await admin();
+  await prisma.blockedSlot.delete({ where: { id: String(formData.get("id")) } });
+  revalidatePath("/admin/disponibilidade");
+}
+
+export async function updateWaitlistStatus(formData: FormData) {
+  await admin();
+  const id = String(formData.get("id") || "");
+  const status = String(formData.get("status") || "") as "ACTIVE" | "OFFERED" | "BOOKED" | "EXPIRED" | "CANCELLED";
+  if (!id || !["ACTIVE", "OFFERED", "BOOKED", "EXPIRED", "CANCELLED"].includes(status)) return;
+  await prisma.waitlistEntry.update({ where: { id }, data: { status } });
+  revalidatePath("/admin/espera");
+  revalidatePath("/admin");
+}
+
 export async function saveType(formData: FormData) {
   await admin();
   const id = String(formData.get("id") || "");
+  const colorRaw = String(formData.get("color") || "").trim();
   const data = {
     name: String(formData.get("name")),
     slug: String(formData.get("slug")),
@@ -72,11 +113,13 @@ export async function saveType(formData: FormData) {
     bufferMin: Number(formData.get("bufferMin") || 10),
     priceCents: Math.round(Number(formData.get("price")) * 100),
     modality: String(formData.get("modality") || "PRESENTIAL") as "PRESENTIAL" | "ONLINE",
+    ...(colorRaw ? { color: colorRaw } : {}),
     active: formData.get("active") === "on",
   };
   if (id) await prisma.appointmentType.update({ where: { id }, data });
   else await prisma.appointmentType.create({ data });
   revalidatePath("/admin/tipos");
+  revalidatePath("/admin/setup");
 }
 
 export async function updateAppointmentStatus(formData: FormData) {
@@ -135,8 +178,26 @@ export async function setPaymentStatus(formData: FormData) {
   revalidatePath("/admin/agenda");
 }
 
+async function ensureSiteSettingsRow() {
+  const current = await getSettings();
+  await prisma.siteSettings.upsert({
+    where: { id: "default" },
+    update: {},
+    create: {
+      id: "default",
+      branding: current.branding as object,
+      content: current.content as object,
+      pix: current.pix as object,
+      marketing: current.marketing as object,
+      lgpd: current.lgpd as object,
+      integrations: current.integrations as object,
+    },
+  });
+}
+
 export async function saveSettingsSection(section: "branding" | "content" | "pix" | "marketing" | "lgpd", payload: unknown) {
   await admin();
+  await ensureSiteSettingsRow();
   await prisma.siteSettings.update({
     where: { id: "default" },
     data: { [section]: payload as object },
@@ -145,6 +206,7 @@ export async function saveSettingsSection(section: "branding" | "content" | "pix
 
 export async function saveJsonSettings(formData: FormData) {
   await admin();
+  await ensureSiteSettingsRow();
   const section = String(formData.get("section")) as "branding" | "content" | "pix" | "marketing" | "lgpd";
   const raw = String(formData.get("json"));
   const payload = JSON.parse(raw);
@@ -152,6 +214,218 @@ export async function saveJsonSettings(formData: FormData) {
   revalidatePath("/admin/aparencia");
   revalidatePath("/admin/marketing");
   revalidatePath("/admin/pix");
+  revalidatePath("/admin/setup");
+}
+
+export async function savePixSettings(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  await admin();
+  const enabled = formData.get("enabled") === "on";
+  const key = String(formData.get("key") || "").trim();
+  const keyType = String(formData.get("keyType") || "aleatoria").trim();
+  const merchantName = sanitizePixEmvText(String(formData.get("merchantName") || "APNUTRI"), 25) || "APNUTRI";
+  const merchantCity = sanitizePixEmvText(String(formData.get("merchantCity") || "SAO PAULO"), 15) || "SAO PAULO";
+
+  if (enabled && !key) {
+    return { ok: false, message: "Informe a chave Pix antes de ativar o recebimento via Pix." };
+  }
+
+  await saveSettingsSection("pix", {
+    key,
+    keyType,
+    merchantName,
+    merchantCity,
+    enabled,
+  });
+
+  revalidatePath("/admin/pix");
+  revalidatePath("/admin/setup");
+  return { ok: true, message: "Configurações de Pix salvas com sucesso." };
+}
+
+export async function saveBrandingSettings(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  await admin();
+  const current = await getSettings();
+  const clinicName = String(formData.get("clinicName") || "").trim();
+  if (!clinicName) return { ok: false, message: "O nome da clínica é obrigatório." };
+
+  const payload = {
+    ...current.branding,
+    clinicName,
+    tagline: String(formData.get("tagline") || "").trim(),
+    primaryColor: String(formData.get("primaryColor") || current.branding.primaryColor).trim(),
+    accentColor: String(formData.get("accentColor") || current.branding.accentColor).trim(),
+    bgColor: String(formData.get("bgColor") || current.branding.bgColor).trim(),
+    surfaceColor: String(formData.get("surfaceColor") || current.branding.surfaceColor).trim(),
+    textColor: String(formData.get("textColor") || current.branding.textColor).trim(),
+    mutedColor: String(formData.get("mutedColor") || current.branding.mutedColor).trim(),
+    logoUrl: String(formData.get("logoUrl") || "").trim(),
+    heroImageUrl: String(formData.get("heroImageUrl") || "").trim(),
+  };
+
+  await saveSettingsSection("branding", payload);
+  revalidatePath("/admin/aparencia");
+  revalidatePath("/admin/setup");
+  revalidatePath("/");
+  return { ok: true, message: "Identidade visual e cores atualizadas." };
+}
+
+export async function saveContentSettings(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  await admin();
+  const current = await getSettings();
+
+  let services = current.content.services || [];
+  let faq = current.content.faq || [];
+
+  const servicesJson = formData.get("servicesJson");
+  if (typeof servicesJson === "string") {
+    try {
+      const parsed = JSON.parse(servicesJson);
+      if (Array.isArray(parsed)) {
+        services = parsed
+          .map((s) => ({ title: String(s?.title || "").trim(), description: String(s?.description || "").trim() }))
+          .filter((s) => s.title.length > 0);
+      }
+    } catch {
+      return { ok: false, message: "Erro ao ler a lista de serviços." };
+    }
+  }
+
+  const faqJson = formData.get("faqJson");
+  if (typeof faqJson === "string") {
+    try {
+      const parsed = JSON.parse(faqJson);
+      if (Array.isArray(parsed)) {
+        faq = parsed
+          .map((item) => ({ q: String(item?.q || "").trim(), a: String(item?.a || "").trim() }))
+          .filter((item) => item.q.length > 0);
+      }
+    } catch {
+      return { ok: false, message: "Erro ao ler a lista de perguntas frequentes (FAQ)." };
+    }
+  }
+
+  const payload = {
+    ...current.content,
+    heroTitle: String(formData.get("heroTitle") ?? current.content.heroTitle).trim(),
+    heroSubtitle: String(formData.get("heroSubtitle") ?? current.content.heroSubtitle).trim(),
+    about: String(formData.get("about") ?? current.content.about).trim(),
+    address: String(formData.get("address") ?? current.content.address).trim(),
+    city: String(formData.get("city") ?? current.content.city).trim(),
+    instagram: String(formData.get("instagram") ?? current.content.instagram).trim(),
+    whatsappDisplay: String(formData.get("whatsappDisplay") ?? current.content.whatsappDisplay).trim(),
+    floatingWhatsapp: formData.has("floatingWhatsappPresent")
+      ? formData.get("floatingWhatsapp") === "on"
+      : current.content.floatingWhatsapp,
+    services,
+    faq,
+  };
+
+  await saveSettingsSection("content", payload);
+  revalidatePath("/admin/aparencia");
+  revalidatePath("/admin/setup");
+  revalidatePath("/");
+  return { ok: true, message: "Conteúdo do site salvo com sucesso." };
+}
+
+export async function saveMarketingAndLgpdSettings(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  await admin();
+  const marketing = {
+    gtmId: String(formData.get("gtmId") || "").trim(),
+    ga4Id: String(formData.get("ga4Id") || "").trim(),
+    metaPixelId: String(formData.get("metaPixelId") || "").trim(),
+    googleAdsId: String(formData.get("googleAdsId") || "").trim(),
+    googleAdsScheduleLabel: String(formData.get("googleAdsScheduleLabel") || "").trim(),
+    googleAdsSignupLabel: String(formData.get("googleAdsSignupLabel") || "").trim(),
+    googleAdsPurchaseLabel: String(formData.get("googleAdsPurchaseLabel") || "").trim(),
+  };
+
+  const lgpd = {
+    privacyUrl: String(formData.get("privacyUrl") || "/privacidade").trim() || "/privacidade",
+    consentText: String(formData.get("consentText") || "").trim(),
+  };
+
+  await ensureSiteSettingsRow();
+  await prisma.siteSettings.update({
+    where: { id: "default" },
+    data: { marketing, lgpd },
+  });
+
+  revalidatePath("/admin/marketing");
+  revalidatePath("/admin/setup");
+  revalidatePath("/");
+  return { ok: true, message: "Tags de marketing e configurações LGPD salvas com sucesso." };
+}
+
+export async function saveAnamnesisStructured(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  await admin();
+  const id = String(formData.get("id") || "");
+  const title = String(formData.get("title") || "").trim();
+  const description = String(formData.get("description") || "").trim();
+  const questionsRaw = String(formData.get("questionsJson") || "[]");
+
+  if (!title) return { ok: false, message: "Informe um título para o formulário de anamnese." };
+
+  let questions: Array<{ id: string; label: string; type: string }> = [];
+  try {
+    const parsed = JSON.parse(questionsRaw);
+    if (!Array.isArray(parsed)) throw new Error("invalid");
+    questions = parsed
+      .map((q, idx) => ({
+        id:
+          String(q?.id || "")
+            .trim()
+            .toLowerCase()
+            .replace(/[^a-z0-9_]+/g, "_") || `pergunta_${idx + 1}`,
+        label: String(q?.label || "").trim(),
+        type: String(q?.type || "text").trim() || "text",
+      }))
+      .filter((q) => q.label.length > 0);
+  } catch {
+    return { ok: false, message: "Formato inválido na lista de perguntas." };
+  }
+
+  if (questions.length === 0) {
+    return { ok: false, message: "Adicione pelo menos uma pergunta antes de salvar." };
+  }
+
+  const data = { title, description, questions, active: true };
+  if (id) await prisma.anamnesisForm.update({ where: { id }, data });
+  else await prisma.anamnesisForm.create({ data });
+
+  revalidatePath("/admin/anamnese");
+  revalidatePath("/admin/setup");
+  revalidatePath("/conta/anamnese");
+  return { ok: true, message: `Anamnese salva com ${questions.length} pergunta(s).` };
+}
+
+export async function saveFlowStructured(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  await admin();
+  const id = String(formData.get("id") || "");
+  const name = String(formData.get("name") || "").trim();
+  const active = formData.get("active") === "on";
+  const raw = String(formData.get("definition") || "");
+
+  if (!name) return { ok: false, message: "Informe o nome do fluxo." };
+
+  let definition: object;
+  try {
+    definition = JSON.parse(raw);
+  } catch (err) {
+    return {
+      ok: false,
+      message: `JSON inválido na definição do fluxo: ${err instanceof Error ? err.message : "verifique a sintaxe"}`,
+    };
+  }
+
+  await prisma.flow.update({
+    where: { id },
+    data: { name, active, definition },
+  });
+
+  revalidatePath("/admin/fluxos");
+  revalidatePath(`/admin/fluxos/${id}`);
+  revalidatePath("/admin/setup");
+  return { ok: true, message: "Fluxo atualizado com sucesso." };
 }
 
 export async function saveFlow(formData: FormData) {

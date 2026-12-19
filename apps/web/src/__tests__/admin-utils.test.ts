@@ -1,0 +1,129 @@
+import { describe, expect, it } from "vitest";
+import {
+  getInitials,
+  minutesToTimeString,
+  sanitizePixEmvText,
+  timeStringToMinutes,
+  validateUserLifecycleGuard,
+} from "../lib/admin-labels";
+import { computeSetupSummary } from "../lib/setup-summary";
+
+describe("admin-labels helpers", () => {
+  it("converts HH:MM strings to minutes and back", () => {
+    expect(timeStringToMinutes("08:00")).toBe(480);
+    expect(timeStringToMinutes("18:30")).toBe(1110);
+    expect(timeStringToMinutes("00:00")).toBe(0);
+    expect(timeStringToMinutes("23:59")).toBe(1439);
+    expect(timeStringToMinutes("24:00")).toBeNull();
+    expect(timeStringToMinutes("invalid")).toBeNull();
+
+    expect(minutesToTimeString(480)).toBe("08:00");
+    expect(minutesToTimeString(1110)).toBe("18:30");
+    expect(minutesToTimeString(0)).toBe("00:00");
+  });
+
+  it("extracts avatar initials cleanly", () => {
+    expect(getInitials("Ana Paula")).toBe("AP");
+    expect(getInitials("Maria Clara da Silva")).toBe("MS");
+    expect(getInitials("Nutri")).toBe("NU");
+    expect(getInitials("")).toBe("?");
+  });
+
+  it("sanitizes Pix EMV text removing accents and respecting max length", () => {
+    expect(sanitizePixEmvText("Clínica Nutrição São Paulo!", 25)).toBe("CLINICA NUTRICAO SAO PAUL");
+    expect(sanitizePixEmvText("São Paulo", 15)).toBe("SAO PAULO");
+  });
+
+  it("enforces user lifecycle safety guards", () => {
+    // Self actions blocked
+    expect(
+      validateUserLifecycleGuard({
+        actorUserId: "u1",
+        targetUserId: "u1",
+        targetRole: "ADMIN",
+        targetIsActive: true,
+        activeAdminCount: 2,
+        action: "deactivate",
+      }).allowed,
+    ).toBe(false);
+
+    // Last active admin protected
+    expect(
+      validateUserLifecycleGuard({
+        actorUserId: "u2",
+        targetUserId: "u1",
+        targetRole: "ADMIN",
+        targetIsActive: true,
+        activeAdminCount: 1,
+        action: "demote",
+      }).allowed,
+    ).toBe(false);
+
+    expect(
+      validateUserLifecycleGuard({
+        actorUserId: "u2",
+        targetUserId: "u1",
+        targetRole: "ADMIN",
+        targetIsActive: true,
+        activeAdminCount: 1,
+        action: "delete",
+      }).allowed,
+    ).toBe(false);
+
+    // Allowed when multiple admins exist
+    expect(
+      validateUserLifecycleGuard({
+        actorUserId: "u2",
+        targetUserId: "u1",
+        targetRole: "ADMIN",
+        targetIsActive: true,
+        activeAdminCount: 2,
+        action: "deactivate",
+      }).allowed,
+    ).toBe(true);
+
+    // Allowed for patients
+    expect(
+      validateUserLifecycleGuard({
+        actorUserId: "admin1",
+        targetUserId: "pat1",
+        targetRole: "PATIENT",
+        targetIsActive: true,
+        activeAdminCount: 1,
+        action: "delete",
+      }).allowed,
+    ).toBe(true);
+  });
+});
+
+describe("computeSetupSummary", () => {
+  it("computes essential readiness and optional totals accurately", () => {
+    const summary = computeSetupSummary([
+      { required: true, status: "ok" },
+      { required: true, status: "ok" },
+      { required: true, status: "pending" },
+      { required: true, status: "warning" },
+      { required: false, status: "ok" },
+      { required: false, status: "optional" },
+    ]);
+
+    expect(summary).toEqual({
+      essentialTotal: 4,
+      essentialOk: 2,
+      essentialPending: 2,
+      warningsCount: 1,
+      optionalOk: 1,
+      optionalTotal: 2,
+      readinessPct: 50,
+    });
+  });
+
+  it("returns 100% readiness when all essential items are ok", () => {
+    const summary = computeSetupSummary([
+      { required: true, status: "ok" },
+      { required: false, status: "optional" },
+    ]);
+    expect(summary.readinessPct).toBe(100);
+    expect(summary.essentialPending).toBe(0);
+  });
+});

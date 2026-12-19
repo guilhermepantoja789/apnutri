@@ -55,11 +55,12 @@ export async function upsertAppointmentEvent(appointmentId: string) {
   if (!conn) return;
 
   const { calendar } = await authedCalendar(admin.id);
+  const tz = process.env.TZ || "America/Sao_Paulo";
   const body = {
     summary: `${appt.type.name} — ${appt.patient.name}`,
     description: `Apnutri\nPaciente: ${appt.patient.name}\n${appt.notes || ""}`,
-    start: { dateTime: appt.start.toISOString(), timeZone: "America/Sao_Paulo" },
-    end: { dateTime: appt.end.toISOString(), timeZone: "America/Sao_Paulo" },
+    start: { dateTime: appt.start.toISOString(), timeZone: tz },
+    end: { dateTime: appt.end.toISOString(), timeZone: tz },
   };
 
   if (appt.status === "CANCELLED" && appt.googleEventId) {
