@@ -1,0 +1,13 @@
+node_modules
+.next
+dist
+.git
+.env
+.env.local
+*.md
+uploads
+/data
+coverage
+.cursor
+agent-transcripts
+apps/web/public/sw.js

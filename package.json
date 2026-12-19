@@ -1,0 +1,36 @@
+{
+  "name": "apnutri",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Agendamento, acompanhamento e atendimento automático nutricional",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspace=@apnutri/web",
+    "dev:worker": "npm run dev --workspace=@apnutri/worker",
+    "build": "npm run db:generate && npm run build --workspaces --if-present",
+    "db:generate": "npm run generate --workspace=@apnutri/db",
+    "db:migrate": "npm run migrate --workspace=@apnutri/db",
+    "db:push": "npm run push --workspace=@apnutri/db",
+    "db:seed": "npm run seed --workspace=@apnutri/db",
+    "db:import-foods": "npm run import-foods --workspace=@apnutri/db",
+    "db:studio": "npm run studio --workspace=@apnutri/db",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "lint": "npm run lint --workspaces --if-present"
+  },
+  "devDependencies": {
+    "prisma": "^6.13.0",
+    "tsx": "^4.20.3",
+    "typescript": "^5.9.2",
+    "vitest": "^3.2.4"
+  },
+  "prisma": {
+    "schema": "packages/db/prisma/schema.prisma"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

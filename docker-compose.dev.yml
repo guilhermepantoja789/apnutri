@@ -1,0 +1,31 @@
+services:
+  postgres:
+    ports:
+      - "5432:5432"
+
+  redis:
+    ports:
+      - "6379:6379"
+
+  app:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+      target: app
+    ports:
+      - "${APP_PORT:-3001}:3000"
+    environment:
+      APP_URL: http://${DEV_HOST:-localhost}:${CADDY_PORT:-8081}
+      BETTER_AUTH_URL: http://${DEV_HOST:-localhost}:${CADDY_PORT:-8081}
+
+  worker:
+    environment:
+      APP_URL: http://${DEV_HOST:-localhost}:${CADDY_PORT:-8081}
+
+  caddy:
+    ports:
+      - "${CADDY_PORT:-8081}:80"
+
+  cloudflared:
+    profiles:
+      - never
