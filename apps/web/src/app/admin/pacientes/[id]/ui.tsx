@@ -14,7 +14,12 @@ import {
   Target,
   UtensilsCrossed,
 } from "lucide-react";
-import { ACTIVITY_FACTORS, ENERGY_FORMULA_LABELS, SKINFOLD_PROTOCOL_LABELS } from "@apnutri/nutrition";
+import {
+  ACTIVITY_FACTORS,
+  ENERGY_FORMULA_LABELS,
+  PATIENT_REGION_OPTIONS,
+  SKINFOLD_PROTOCOL_LABELS,
+} from "@apnutri/nutrition";
 import {
   createStructuredMealPlan,
   saveEnergyCalculation,
@@ -43,6 +48,7 @@ export interface PatientChartData {
       biologicalSex: string | null;
       activityLevel: string | null;
       occupation: string | null;
+      region: string | null;
       allergies: string | null;
       restrictions: string | null;
       adminNotes: string | null;
@@ -327,6 +333,13 @@ export function PatientChartClient({ data }: { data: PatientChartData }) {
               <div>
                 <dt className="text-xs text-[var(--muted)]">Ocupação</dt>
                 <dd className="font-medium">{patient.profile?.occupation || "—"}</dd>
+              </div>
+              <div className="sm:col-span-2">
+                <dt className="text-xs text-[var(--muted)]">Região alimentar</dt>
+                <dd className="font-medium">
+                  {PATIENT_REGION_OPTIONS.find((r) => r.value === patient.profile?.region)?.label ||
+                    "Padrão (Norte e Nordeste / clínica)"}
+                </dd>
               </div>
               <div className="sm:col-span-2">
                 <dt className="text-xs text-[var(--muted)]">Alergias</dt>
@@ -718,6 +731,16 @@ export function PatientChartClient({ data }: { data: PatientChartData }) {
             </FormField>
             <FormField label="Ocupação / Rotina">
               <input className="input" name="occupation" defaultValue={patient.profile?.occupation || ""} />
+            </FormField>
+            <FormField label="Região (hábitos alimentares)" className="sm:col-span-2">
+              <select className="input" name="region" defaultValue={patient.profile?.region || ""}>
+                <option value="">Padrão automático (Norte e Nordeste / cidade da clínica)</option>
+                {PATIENT_REGION_OPTIONS.map((r) => (
+                  <option key={r.value} value={r.value}>
+                    {r.label}
+                  </option>
+                ))}
+              </select>
             </FormField>
           </div>
           <FormField label="Alergias alimentares">

@@ -1,4 +1,5 @@
 import { nutrientsForGrams, type FoodMeasureRef, type FoodNutrientsRef, type NutrientTotals } from "./macros";
+import { evaluateFoodForRegion, type FoodRegionalScope } from "./regionalization";
 
 export type SubstitutionMode = "kcal" | "protein" | "carbs" | "fat";
 
@@ -134,19 +135,43 @@ export function suggestSubstitutions(
   candidates: FoodNutrientsRef[],
   mode?: SubstitutionMode,
   limit = 6,
+  opts?: { region?: FoodRegionalScope | null },
 ): SubstitutionResult[] {
-  const results: SubstitutionResult[] = [];
+  const region = opts?.region ?? null;
+  const results: Array<{ sub: SubstitutionResult; regionalScore: number; isAvoided: boolean }> = [];
   for (const c of candidates) {
     if (c.id === sourceFood.id) continue;
     const sub = calculateSubstitution(sourceFood, sourceGrams, c, mode);
-    if (sub) results.push(sub);
+    if (!sub) continue;
+    if (region) {
+      const evalRes = evaluateFoodForRegion({ name: c.name, category: c.category }, region);
+      results.push({ sub, regionalScore: evalRes.score, isAvoided: evalRes.isAvoided });
+    } else {
+      results.push({ sub, regionalScore: 0, isAvoided: false });
+    }
   }
-  return results
+
+  const nonAvoided = region ? results.filter((r) => !r.isAvoided) : results;
+  const pool = region && nonAvoided.length >= Math.min(limit, 3) ? nonAvoided : results;
+
+  return pool
     .sort((a, b) => {
-      const aHasMeasure = a.measure ? 0 : 1;
-      const bHasMeasure = b.measure ? 0 : 1;
+      if (region) {
+        const aTopTier = a.regionalScore >= 85 ? 0 : a.regionalScore >= 0 ? 1 : 2;
+        const bTopTier = b.regionalScore >= 85 ? 0 : b.regionalScore >= 0 ? 1 : 2;
+        if (aTopTier !== bTopTier) return aTopTier - bTopTier;
+      }
+      const aHasMeasure = a.sub.measure ? 0 : 1;
+      const bHasMeasure = b.sub.measure ? 0 : 1;
       if (aHasMeasure !== bHasMeasure) return aHasMeasure - bHasMeasure;
-      return Math.abs(a.deltaPct) - Math.abs(b.deltaPct);
+      if (region) {
+        // Blend nutritional closeness (deltaPct) with regional suitability subtly
+        const aRank = Math.abs(a.sub.deltaPct) - a.regionalScore * 0.12;
+        const bRank = Math.abs(b.sub.deltaPct) - b.regionalScore * 0.12;
+        if (Math.abs(aRank - bRank) > 0.01) return aRank - bRank;
+      }
+      return Math.abs(a.sub.deltaPct) - Math.abs(b.sub.deltaPct);
     })
-    .slice(0, limit);
+    .slice(0, limit)
+    .map((r) => r.sub);
 }

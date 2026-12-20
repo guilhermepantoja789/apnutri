@@ -3,6 +3,13 @@
 import { useEffect, useMemo, useState } from "react";
 import { ShieldCheck, Sparkles, Lock, ChevronDown, AlertTriangle } from "lucide-react";
 import { ResponsiveDialog } from "@/components/ui/responsive-dialog";
+import {
+  AI_DRAFT_REGION_OPTIONS,
+  BRAZIL_REGION_LABELS,
+  DEFAULT_BRAZIL_FOOD_REGION,
+  type EffectiveRegionResolution,
+  type FoodRegionalScope,
+} from "@apnutri/nutrition";
 import type { AiContextIncludeFlags, AvailableAiContextSnapshot } from "@/lib/meal-plan-ai-context";
 
 interface ContextApiResponse {
@@ -11,6 +18,7 @@ interface ContextApiResponse {
   model: string | null;
   isLocalProvider: boolean;
   defaultInclude: AiContextIncludeFlags;
+  regionalization?: EffectiveRegionResolution;
   targets: {
     kcal: number;
     proteinG: number;
@@ -50,6 +58,13 @@ const EMPTY_INCLUDE: AiContextIncludeFlags = {
   labSummary: true,
 };
 
+const REGION_SOURCE_HINT: Record<string, string> = {
+  patient_profile: "Definida no perfil do paciente",
+  clinic: "Inferida pela cidade da clínica",
+  default: "Padrão brasileiro inicial (Norte e Nordeste)",
+  override: "Selecionada para este rascunho",
+};
+
 function formatDateBr(isoDate: string | null): string {
   if (!isoDate) return "";
   const [y, m, d] = isoDate.split("-");
@@ -79,6 +94,7 @@ export function AiDraftDialog({
   const [ctxError, setCtxError] = useState<string | null>(null);
 
   const [mealsCount, setMealsCount] = useState(Math.min(8, Math.max(2, initialMealsCount || 5)));
+  const [region, setRegion] = useState<FoodRegionalScope>(DEFAULT_BRAZIL_FOOD_REGION);
   const [include, setInclude] = useState<AiContextIncludeFlags>(EMPTY_INCLUDE);
   const [labSummary, setLabSummary] = useState("");
   const [extraNotes, setExtraNotes] = useState(initialNotes);
@@ -106,6 +122,7 @@ export function AiDraftDialog({
         if (cancelled) return;
         setCtx(data);
         setInclude(data.defaultInclude || EMPTY_INCLUDE);
+        setRegion(data.regionalization?.region || data.snapshot?.regionalization?.region || DEFAULT_BRAZIL_FOOD_REGION);
       })
       .catch((err) => {
         if (cancelled) return;
@@ -138,6 +155,7 @@ export function AiDraftDialog({
         restricoes: s.restrictions || "nenhuma",
         ...(extraNotes.trim() ? { observacoes: extraNotes.trim().slice(0, 600) } : {}),
       },
+      regionalizacaoAlimentar: BRAZIL_REGION_LABELS[region] || region,
     };
     if (include.profile && s.profileSummary) out.perfil = s.profileSummary;
     if (include.anamnesis && s.anamnesis.available) out.anamnese = s.anamnesis.items;
@@ -148,7 +166,7 @@ export function AiDraftDialog({
     }
     if (include.labSummary && labSummary.trim()) out.resumoExames = labSummary.trim().slice(0, 600);
     return out;
-  }, [ctx, include, mealsCount, extraNotes, labSummary]);
+  }, [ctx, include, mealsCount, region, extraNotes, labSummary]);
 
   async function handleGenerate() {
     setSubmitting(true);
@@ -159,6 +177,7 @@ export function AiDraftDialog({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           mealsCount,
+          region,
           clinicalNotes: extraNotes,
           labSummary,
           include,
@@ -237,26 +256,51 @@ export function AiDraftDialog({
           </div>
         )}
 
-        {/* Número de refeições */}
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[color-mix(in_oklab,var(--ink)_8%,transparent)] bg-white p-3">
-          <div>
-            <p className="text-xs font-semibold text-[var(--ink)]">Número de refeições</p>
-            <p className="text-[11px] text-[var(--muted)]">
-              Metas: {ctx ? `${Math.round(ctx.targets.kcal)} kcal · P ${Math.round(ctx.targets.proteinG)}g · C ${Math.round(ctx.targets.carbsG)}g · G ${Math.round(ctx.targets.fatG)}g` : "—"}
-              {ctx?.targets.fiberG ? ` · F ${Math.round(ctx.targets.fiberG)}g` : ""}
-            </p>
+        {/* Número de refeições e regionalização */}
+        <div className="grid gap-2 sm:grid-cols-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[color-mix(in_oklab,var(--ink)_8%,transparent)] bg-white p-3">
+            <div>
+              <p className="text-xs font-semibold text-[var(--ink)]">Número de refeições</p>
+              <p className="text-[11px] text-[var(--muted)]">
+                Metas: {ctx ? `${Math.round(ctx.targets.kcal)} kcal · P ${Math.round(ctx.targets.proteinG)}g · C ${Math.round(ctx.targets.carbsG)}g · G ${Math.round(ctx.targets.fatG)}g` : "—"}
+                {ctx?.targets.fiberG ? ` · F ${Math.round(ctx.targets.fiberG)}g` : ""}
+              </p>
+            </div>
+            <select
+              className="input !w-auto !py-1.5 text-xs"
+              value={mealsCount}
+              onChange={(e) => setMealsCount(Number(e.target.value))}
+            >
+              {[2, 3, 4, 5, 6, 7, 8].map((n) => (
+                <option key={n} value={n}>
+                  {n} refeições
+                </option>
+              ))}
+            </select>
           </div>
-          <select
-            className="input !w-auto !py-1.5 text-xs"
-            value={mealsCount}
-            onChange={(e) => setMealsCount(Number(e.target.value))}
-          >
-            {[2, 3, 4, 5, 6, 7, 8].map((n) => (
-              <option key={n} value={n}>
-                {n} refeições
-              </option>
-            ))}
-          </select>
+
+          <div className="flex flex-col justify-between gap-1.5 rounded-2xl border border-[color-mix(in_oklab,var(--ink)_8%,transparent)] bg-white p-3">
+            <div>
+              <p className="text-xs font-semibold text-[var(--ink)]">Regionalização alimentar</p>
+              <p className="text-[11px] text-[var(--muted)]">
+                Base brasileira cotidiana + opções sutis da região
+                {ctx?.regionalization?.source && REGION_SOURCE_HINT[ctx.regionalization.source]
+                  ? ` (${REGION_SOURCE_HINT[ctx.regionalization.source]})`
+                  : ""}
+              </p>
+            </div>
+            <select
+              className="input !py-1.5 text-xs"
+              value={region}
+              onChange={(e) => setRegion(e.target.value as FoodRegionalScope)}
+            >
+              {AI_DRAFT_REGION_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
 
         {/* Seleção de fontes clínicas */}

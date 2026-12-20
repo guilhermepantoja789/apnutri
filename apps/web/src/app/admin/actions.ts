@@ -19,6 +19,7 @@ import {
   calculateEnergyTargets,
   calculateWhr,
   calculateWhtr,
+  normalizeBrazilRegion,
   type EnergyFormula,
   type SkinfoldProtocol,
 } from "@apnutri/nutrition";
@@ -1032,12 +1033,15 @@ export async function saveProfile(formData: FormData) {
     }
   }
 
+  const region = normalizeBrazilRegion(String(formData.get("region") || ""));
+
   await prisma.patientProfile.upsert({
     where: { userId },
     update: {
       biologicalSex,
       activityLevel: String(formData.get("activityLevel") || "moderate"),
       occupation: String(formData.get("occupation") || "") || null,
+      region,
       allergies: String(formData.get("allergies") || "") || null,
       restrictions: String(formData.get("restrictions") || "") || null,
       adminNotes: String(formData.get("adminNotes") || "") || null,
@@ -1047,6 +1051,7 @@ export async function saveProfile(formData: FormData) {
       biologicalSex,
       activityLevel: String(formData.get("activityLevel") || "moderate"),
       occupation: String(formData.get("occupation") || "") || null,
+      region,
       allergies: String(formData.get("allergies") || "") || null,
       restrictions: String(formData.get("restrictions") || "") || null,
       adminNotes: String(formData.get("adminNotes") || "") || null,

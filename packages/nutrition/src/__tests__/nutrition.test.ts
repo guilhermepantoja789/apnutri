@@ -8,7 +8,12 @@ import {
   calculateSubstitution,
   calculateWhr,
   calculateWhtr,
+  DEFAULT_BRAZIL_FOOD_REGION,
+  evaluateFoodForRegion,
+  getRegionPromptGuidance,
+  inferRegionFromLocation,
   parseBiaCsv,
+  resolveEffectiveFoodRegion,
   suggestSubstitutions,
   summarizeMealPlan,
   type FoodNutrientsRef,
@@ -236,5 +241,163 @@ describe("Bioimpedance CSV Parser (InBody & Generic)", () => {
     expect(parsed).toHaveLength(1);
     expect(parsed[0].bmrDeviceKcal).toBe(1720.5);
     expect(parsed[0].deviceModel?.startsWith("=")).toBe(false);
+  });
+});
+
+describe("Brazilian Food Regionalization", () => {
+  it("infers macro-region from Brazilian city/UF strings and resolves precedence with Norte/Nordeste default", () => {
+    expect(inferRegionFromLocation("Belém - PA")).toBe("NORTE");
+    expect(inferRegionFromLocation("Manaus/AM")).toBe("NORTE");
+    expect(inferRegionFromLocation("Fortaleza - CE")).toBe("NORDESTE");
+    expect(inferRegionFromLocation("Recife, PE")).toBe("NORDESTE");
+    expect(inferRegionFromLocation("Salvador")).toBe("NORDESTE");
+    expect(inferRegionFromLocation("Brasília - DF")).toBe("CENTRO_OESTE");
+    expect(inferRegionFromLocation("São Paulo - SP")).toBe("SUDESTE");
+    expect(inferRegionFromLocation("Porto Alegre - RS")).toBe("SUL");
+    expect(inferRegionFromLocation("")).toBeNull();
+
+    // Default fallback when nothing is configured
+    expect(resolveEffectiveFoodRegion({}).region).toBe(DEFAULT_BRAZIL_FOOD_REGION);
+    expect(resolveEffectiveFoodRegion({}).source).toBe("default");
+
+    // Clinic city fallback
+    expect(resolveEffectiveFoodRegion({ clinicCity: "Belém - PA" })).toMatchObject({
+      region: "NORTE",
+      source: "clinic",
+    });
+
+    // Patient profile overrides clinic city
+    expect(resolveEffectiveFoodRegion({ patientRegion: "NORDESTE", clinicCity: "São Paulo - SP" })).toMatchObject({
+      region: "NORDESTE",
+      source: "patient_profile",
+    });
+
+    // Explicit override wins over patient profile
+    expect(
+      resolveEffectiveFoodRegion({ explicitRegion: "SUL", patientRegion: "NORTE", clinicCity: "Belém - PA" }),
+    ).toMatchObject({
+      region: "SUL",
+      source: "override",
+    });
+  });
+
+  it("scores everyday Brazilian staples high, boosts patient-region staples, and flags raw/atypical/other-region foods", () => {
+    const chicken = evaluateFoodForRegion({ name: "Frango, peito, sem pele, grelhado" }, "NORTE_NORDESTE");
+    expect(chicken.tier).toBe("national_staple");
+    expect(chicken.isAvoided).toBe(false);
+
+    const acai = evaluateFoodForRegion({ name: "Açaí, polpa pura congelada (sem açúcar)" }, "NORTE");
+    expect(acai.tier).toBe("regional_staple");
+    expect(acai.isRegionalMatch).toBe(true);
+
+    const feijaoFradinho = evaluateFoodForRegion({ name: "Feijão, fradinho, cozido" }, "NORDESTE");
+    expect(feijaoFradinho.tier).toBe("regional_staple");
+    expect(feijaoFradinho.isRegionalMatch).toBe(true);
+
+    // Other-region exclusive item penalized for Norte/Nordeste
+    const pinhaoInNE = evaluateFoodForRegion({ name: "Pinhão, cozido" }, "NORDESTE");
+    expect(pinhaoInNE.tier).toBe("regional_other");
+    expect(pinhaoInNE.score).toBeLessThan(0);
+
+    // Same item boosted in Sul
+    const pinhaoInSul = evaluateFoodForRegion({ name: "Pinhão, cozido" }, "SUL");
+    expect(pinhaoInSul.tier).toBe("regional_staple");
+    expect(pinhaoInSul.isRegionalMatch).toBe(true);
+
+    // Raw uncooked and atypical items are avoided
+    for (const badName of [
+      "Arroz, tipo 1, cru",
+      "Frango, peito, sem pele, cru",
+      "Abadejo, filé, congelado, assado",
+      "Abiu, cru",
+      "Atemóia, crua",
+      "Leite, de cabra",
+      "Caldo de carne, tablete",
+      "Barreado",
+    ]) {
+      const res = evaluateFoodForRegion({ name: badName }, "NORTE_NORDESTE");
+      expect(res.isAvoided, `Expected ${badName} to be avoided`).toBe(true);
+    }
+
+    expect(getRegionPromptGuidance("NORTE_NORDESTE").guidance).toContain("sutil");
+  });
+
+  it("regionalizes substitution suggestions by filtering out atypical/raw items when everyday equivalents exist", () => {
+    const chicken: FoodNutrientsRef = {
+      id: "chicken",
+      name: "Frango, peito, sem pele, grelhado",
+      category: "Carnes e derivados",
+      energyKcal: 159,
+      proteinG: 32,
+      carbsG: 0,
+      fatG: 2.5,
+      fiberG: 0,
+      measures: [{ id: "m1", label: "Filé médio", grams: 120, isDefault: true }],
+    };
+    const candidates: FoodNutrientsRef[] = [
+      {
+        id: "abadejo",
+        name: "Abadejo, filé, congelado, assado",
+        category: "Pescados e frutos do mar",
+        energyKcal: 112,
+        proteinG: 23.5,
+        carbsG: 0,
+        fatG: 1.2,
+        fiberG: 0,
+        measures: [{ id: "m2", label: "Filé", grams: 120, isDefault: true }],
+      },
+      {
+        id: "raw-chicken",
+        name: "Frango, peito, sem pele, cru",
+        category: "Carnes e derivados",
+        energyKcal: 119,
+        proteinG: 21.5,
+        carbsG: 0,
+        fatG: 3.0,
+        fiberG: 0,
+        measures: [{ id: "m3", label: "Filé", grams: 120, isDefault: true }],
+      },
+      {
+        id: "tilapia",
+        name: "Tilápia, filé, grelhado",
+        category: "Pescados e frutos do mar",
+        energyKcal: 128,
+        proteinG: 26.2,
+        carbsG: 0,
+        fatG: 2.7,
+        fiberG: 0,
+        measures: [{ id: "m4", label: "Filé médio", grams: 120, isDefault: true }],
+      },
+      {
+        id: "patinho",
+        name: "Carne, bovina, patinho, sem gordura, grelhado",
+        category: "Carnes e derivados",
+        energyKcal: 219,
+        proteinG: 35.9,
+        carbsG: 0,
+        fatG: 7.3,
+        fiberG: 0,
+        measures: [{ id: "m5", label: "Bife médio", grams: 100, isDefault: true }],
+      },
+      {
+        id: "corvina",
+        name: "Corvina grande, assada",
+        category: "Pescados e frutos do mar",
+        energyKcal: 147,
+        proteinG: 26.8,
+        carbsG: 0,
+        fatG: 3.6,
+        fiberG: 0,
+        measures: [{ id: "m6", label: "Posta média", grams: 120, isDefault: true }],
+      },
+    ];
+
+    const subs = suggestSubstitutions(chicken, 120, candidates, "protein", 3, { region: "NORTE_NORDESTE" });
+    const ids = subs.map((s) => s.foodId);
+    expect(ids).toContain("tilapia");
+    expect(ids).toContain("patinho");
+    expect(ids).toContain("corvina");
+    expect(ids).not.toContain("abadejo");
+    expect(ids).not.toContain("raw-chicken");
   });
 });

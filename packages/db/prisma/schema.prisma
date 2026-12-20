@@ -240,6 +240,7 @@ model PatientProfile {
   biologicalSex        BiologicalSex?
   activityLevel        String?        @default("moderate")
   occupation           String?
+  region               String?
   emergencyName        String?
   emergencyPhone       String?
   allergies            String?

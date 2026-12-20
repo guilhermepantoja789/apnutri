@@ -100,6 +100,7 @@ export default async function DadosPage({
         <PreferencesForm
           initialBiologicalSex={user?.profile?.biologicalSex || "FEMALE"}
           initialDateOfBirth={user?.dateOfBirth ? user.dateOfBirth.toISOString().slice(0, 10) : ""}
+          initialRegion={user?.profile?.region || ""}
           initialCommunityAlias={user?.profile?.communityAlias || ""}
           initialCommunityOptIn={Boolean(user?.profile?.communityOptIn)}
         />

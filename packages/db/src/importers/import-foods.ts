@@ -88,10 +88,11 @@ function classifySubstitutionGroup(category: string, name: string): string {
   }
   if (
     c.includes("cereal") ||
+    c.includes("cereais") ||
     n.includes("batata") ||
     n.includes("mandioca") ||
     n.includes("inhame") ||
-    n.includes("cara") ||
+    /\bcara\b/.test(n) ||
     n.includes("aveia") ||
     n.includes("pao") ||
     n.includes("macarrao") ||
@@ -422,15 +423,19 @@ const REGIONAL_SYNONYMS: Array<{ match: string; aliases: string[] }> = [
   { match: "mandioca", aliases: ["aipim", "macaxeira"] },
   { match: "abobora", aliases: ["jerimum"] },
   { match: "tangerina", aliases: ["mexerica", "bergamota", "ponkan"] },
-  { match: "pao frances", aliases: ["pao de sal", "cacetinho", "paozinho"] },
+  { match: "pao frances", aliases: ["pao de sal", "cacetinho", "paozinho", "pao careca", "pao massa grossa"] },
   { match: "frango peito", aliases: ["peito de frango", "frango desfiado", "file de frango"] },
   { match: "ovo de galinha", aliases: ["ovo", "ovo cozido", "ovo mexido"] },
   { match: "batata doce", aliases: ["batata-doce"] },
   { match: "aveia flocos", aliases: ["aveia em flocos", "mingau de aveia"] },
   { match: "azeite de oliva", aliases: ["azeite", "azeite extra virgem"] },
   { match: "feijao carioca", aliases: ["feijao", "feijao de caldo"] },
+  { match: "feijao fradinho", aliases: ["feijao de corda", "feijao macassar"] },
   { match: "arroz tipo 1 cozido", aliases: ["arroz branco", "arroz cozido"] },
   { match: "banana prata", aliases: ["banana"] },
+  { match: "castanha do brasil", aliases: ["castanha do para"] },
+  { match: "caja", aliases: ["tapereba"] },
+  { match: "pinha", aliases: ["ata", "fruta do conde"] },
 ];
 
 export async function importFoodsDatabase(prisma: PrismaClient, dataDir?: string) {
@@ -596,7 +601,7 @@ export async function importFoodsDatabase(prisma: PrismaClient, dataDir?: string
         searchName,
         category: s.category,
         substitutionGroupId: groupMap.get(s.group) || null,
-        priority: 95,
+        priority: 105,
         energyKcal: s.energyKcal,
         proteinG: s.proteinG,
         carbsG: s.carbsG,
@@ -611,7 +616,7 @@ export async function importFoodsDatabase(prisma: PrismaClient, dataDir?: string
         searchName,
         category: s.category,
         substitutionGroupId: groupMap.get(s.group) || null,
-        priority: 95,
+        priority: 105,
         energyKcal: s.energyKcal,
         proteinG: s.proteinG,
         carbsG: s.carbsG,

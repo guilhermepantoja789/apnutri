@@ -77,6 +77,7 @@ export default async function PacientePage({ params }: { params: Promise<{ id: s
                   biologicalSex: user.profile.biologicalSex,
                   activityLevel: user.profile.activityLevel,
                   occupation: user.profile.occupation,
+                  region: user.profile.region,
                   allergies: user.profile.allergies,
                   restrictions: user.profile.restrictions,
                   adminNotes: user.profile.adminNotes,

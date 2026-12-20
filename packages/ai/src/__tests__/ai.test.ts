@@ -155,4 +155,36 @@ describe("@apnutri/ai grounding & LGPD PII stripping", () => {
     expect(res.draft.notes).toBe("Nota paciente");
     expect(res.draft.clinicalRationale).toBe("Ajuste proteico para preservar massa magra.");
   });
+
+  it("includes Brazilian food regionalization guidance defaulting to Norte/Nordeste and adapting per region", () => {
+    const defaultPrompt = JSON.parse(
+      buildMealPlanUserPrompt(
+        {
+          targetKcal: 1800,
+          targetProteinG: 120,
+          targetCarbsG: 180,
+          targetFatG: 55,
+          candidates: [],
+        },
+        [],
+      ),
+    );
+    expect(defaultPrompt.regionalizacaoAlimentar.regiao).toContain("Norte e Nordeste");
+    expect(defaultPrompt.regionalizacaoAlimentar.diretriz).toContain("75%");
+
+    const sulPrompt = JSON.parse(
+      buildMealPlanUserPrompt(
+        {
+          targetKcal: 1800,
+          targetProteinG: 120,
+          targetCarbsG: 180,
+          targetFatG: 55,
+          foodRegion: "SUL",
+          candidates: [],
+        },
+        [],
+      ),
+    );
+    expect(sulPrompt.regionalizacaoAlimentar.regiao).toContain("Sul");
+  });
 });
