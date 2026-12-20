@@ -18,8 +18,15 @@ const nextConfig: NextConfig = {
     "ioredis",
     "@googleapis/calendar",
     "@react-pdf/renderer",
+    "pdfkit",
     "sharp",
   ],
+  outputFileTracingIncludes: {
+    "/api/meal-plans/**/*": [
+      "../../node_modules/pdfkit/js/standard-fonts/**/*",
+      "../../node_modules/pdfkit/js/data/**/*",
+    ],
+  },
   poweredByHeader: false,
   async headers() {
     return [

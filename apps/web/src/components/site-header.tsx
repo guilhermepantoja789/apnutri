@@ -24,7 +24,7 @@ export async function SiteHeader() {
   const staff = isStaffRole(role);
 
   return (
-    <header className="pt-safe sticky top-0 z-30 border-b border-[color-mix(in_oklab,var(--ink)_7%,transparent)] bg-[var(--surface)]/88 backdrop-blur-xl">
+    <header className="pt-safe px-safe sticky top-0 z-30 border-b border-[color-mix(in_oklab,var(--ink)_8%,transparent)] bg-[var(--surface)]">
       <div className="mx-auto flex h-16 w-full max-w-6xl items-center justify-between gap-3 px-4 sm:px-6">
         <Link href="/" className="flex min-w-0 items-center gap-2.5">
           {branding.logoUrl ? (

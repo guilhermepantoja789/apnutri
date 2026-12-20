@@ -1,8 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Camera, Mic, Square, SendHorizontal, Check, CheckCheck, MessageCircle } from "lucide-react";
+import { Camera, Mic, Square, SendHorizontal, Check, CheckCheck, MessageCircle, Volume2 } from "lucide-react";
 import { compressImageFile, vibrateLight } from "@/lib/device";
+import { pickSupportedAudioMimeType, prepareUploadableAudioFile } from "@/lib/audio";
 
 interface DirectMsg {
   id: string;
@@ -13,6 +14,35 @@ interface DirectMsg {
   mediaDurationSec?: number | null;
   readAt?: string | null;
   createdAt: string;
+}
+
+function ChatAudioPlayer({ src, durationSec }: { src: string; durationSec?: number | null }) {
+  const [failed, setFailed] = useState(false);
+
+  if (failed) {
+    return (
+      <div className="mb-1.5 flex items-center gap-2 rounded-xl border border-[color-mix(in_oklab,var(--ink)_10%,transparent)] bg-[var(--paper)]/70 px-3 py-2 text-xs text-[var(--muted)]">
+        <Volume2 className="h-4 w-4 shrink-0 text-[var(--brand)]" />
+        <div className="min-w-0 flex-1">
+          <p className="font-medium text-[var(--ink)]">Áudio não reproduzível neste navegador</p>
+          <a href={src} target="_blank" rel="noreferrer" className="text-[11px] font-semibold text-[var(--brand)] underline">
+            Abrir ou baixar áudio{durationSec ? ` (${durationSec}s)` : ""}
+          </a>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <audio
+      controls
+      playsInline
+      preload="metadata"
+      src={src}
+      onError={() => setFailed(true)}
+      className="mb-1.5 h-10 w-56 max-w-full"
+    />
+  );
 }
 
 export function DirectChat({
@@ -111,9 +141,20 @@ export function DirectChat({
       setRecording(false);
       return;
     }
+    if (typeof MediaRecorder === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+      setError("Gravação de áudio não suportada neste navegador.");
+      return;
+    }
+    setError("");
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const rec = new MediaRecorder(stream);
+      const preferredMime = pickSupportedAudioMimeType();
+      let rec: MediaRecorder;
+      try {
+        rec = preferredMime ? new MediaRecorder(stream, { mimeType: preferredMime }) : new MediaRecorder(stream);
+      } catch {
+        rec = new MediaRecorder(stream);
+      }
       chunksRef.current = [];
       recStartRef.current = Date.now();
       rec.ondataavailable = (ev) => {
@@ -121,18 +162,33 @@ export function DirectChat({
       };
       rec.onstop = async () => {
         stream.getTracks().forEach((t) => t.stop());
-        const blob = new Blob(chunksRef.current, { type: rec.mimeType || "audio/webm" });
-        const durationSec = Math.max(1, Math.round((Date.now() - recStartRef.current) / 1000));
-        const file = new File([blob], "audio.webm", { type: blob.type });
-        const fd = new FormData();
-        if (patientId) fd.append("patientId", patientId);
-        fd.append("type", "AUDIO");
-        fd.append("durationSec", String(durationSec));
-        fd.append("file", file);
+        if (chunksRef.current.length === 0) return;
         setSending(true);
-        await fetch("/api/messages", { method: "POST", body: fd });
-        setSending(false);
-        await load();
+        try {
+          const durationSec = Math.max(1, Math.round((Date.now() - recStartRef.current) / 1000));
+          const file = await prepareUploadableAudioFile(chunksRef.current, rec.mimeType, preferredMime);
+          if (file.size === 0) {
+            setError("Áudio muito curto. Tente gravar novamente.");
+            return;
+          }
+          const fd = new FormData();
+          if (patientId) fd.append("patientId", patientId);
+          fd.append("type", "AUDIO");
+          fd.append("durationSec", String(durationSec));
+          fd.append("file", file);
+          const res = await fetch("/api/messages", { method: "POST", body: fd });
+          if (!res.ok) {
+            const payload = await res.json().catch(() => null);
+            setError(payload?.error || "Não foi possível enviar o áudio.");
+          } else {
+            vibrateLight(12);
+            await load();
+          }
+        } catch {
+          setError("Erro ao processar ou enviar o áudio.");
+        } finally {
+          setSending(false);
+        }
       };
       recorderRef.current = rec;
       rec.start();
@@ -212,7 +268,7 @@ export function DirectChat({
                   <img src={m.mediaPath} alt="Foto enviada" className="mb-2 max-h-60 w-full rounded-xl object-cover" />
                 )}
                 {m.mediaPath && m.type === "AUDIO" && (
-                  <audio controls src={m.mediaPath} className="mb-1.5 h-10 w-56 max-w-full" />
+                  <ChatAudioPlayer src={m.mediaPath} durationSec={m.mediaDurationSec} />
                 )}
                 {m.text && <p className="whitespace-pre-wrap break-words">{m.text}</p>}
                 <div className="mt-1 flex items-center justify-end gap-1 text-[10px] text-[var(--muted)]">

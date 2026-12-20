@@ -191,7 +191,7 @@ export function PatientAppChrome({
   return (
     <div className="pwa-frame md:flex-row">
       {/* Desktop Sidebar */}
-      <aside className="hidden w-64 shrink-0 flex-col border-r border-[color-mix(in_oklab,var(--ink)_8%,transparent)] bg-[var(--surface)]/85 backdrop-blur-md md:flex">
+      <aside className="hidden w-64 shrink-0 flex-col border-r border-[color-mix(in_oklab,var(--ink)_8%,transparent)] bg-[var(--surface)] md:flex">
         <div className="flex items-center gap-3 border-b border-[color-mix(in_oklab,var(--ink)_8%,transparent)] px-5 py-4">
           {logoUrl ? (
             // eslint-disable-next-line @next/next/no-img-element
@@ -283,8 +283,8 @@ export function PatientAppChrome({
         </div>
       </aside>
 
-      {/* Mobile Native Top App Bar */}
-      <header className="pt-safe shrink-0 border-b border-[color-mix(in_oklab,var(--ink)_7%,transparent)] bg-[var(--surface)]/92 backdrop-blur-xl md:hidden z-30">
+      {/* Mobile Native Top App Bar — solid opaque surface to avoid iOS frosted/gradient safe-area artifacts */}
+      <header className="pt-safe px-safe shrink-0 border-b border-[color-mix(in_oklab,var(--ink)_8%,transparent)] bg-[var(--surface)] md:hidden z-30">
         <div className="flex h-14 items-center justify-between gap-2 px-3">
           <div className="flex min-w-0 items-center gap-2">
             {isSecondaryRoute ? (
@@ -365,10 +365,10 @@ export function PatientAppChrome({
         </main>
       )}
 
-      {/* Mobile Native Bottom Tab Bar */}
+      {/* Mobile Native Bottom Tab Bar — stays in flow so iOS keyboard focus never shifts inputs */}
       <nav
         aria-label="Navegação principal"
-        className="hide-on-keyboard pb-safe shrink-0 border-t border-[color-mix(in_oklab,var(--ink)_8%,transparent)] bg-[var(--surface)]/95 backdrop-blur-xl md:hidden z-30"
+        className="pb-safe px-safe shrink-0 border-t border-[color-mix(in_oklab,var(--ink)_8%,transparent)] bg-[var(--surface)] md:hidden z-30"
       >
         <div className="grid h-16 grid-cols-5 items-center px-1.5">
           {PRIMARY_TABS.map((item) => {

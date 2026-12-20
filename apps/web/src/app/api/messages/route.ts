@@ -83,7 +83,12 @@ export async function POST(req: NextRequest) {
 
     if (file instanceof File) {
       const folder = kind === "AUDIO" ? "chat-audio" : "chat-media";
-      mediaPath = await saveUpload(file, folder);
+      try {
+        mediaPath = await saveUpload(file, folder);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : "Erro ao salvar arquivo.";
+        return NextResponse.json({ error: message }, { status: 400 });
+      }
       if (kind === "AUDIO" || file.type.startsWith("audio/")) msgType = DirectMessageType.AUDIO;
       else if (kind === "MEAL_PHOTO") msgType = DirectMessageType.MEAL_PHOTO;
       else msgType = DirectMessageType.IMAGE;

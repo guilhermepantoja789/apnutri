@@ -170,7 +170,7 @@ export function AdminNav({
 
   const sidebarContent = (
     <div className="flex h-full flex-col">
-      <div className="flex items-center justify-between gap-2 border-b border-[color-mix(in_oklab,var(--ink)_8%,transparent)] px-4 pb-4 pt-[max(1rem,env(safe-area-inset-top,0px))]">
+      <div className="flex items-center justify-between gap-2 border-b border-[color-mix(in_oklab,var(--ink)_8%,transparent)] px-4 pb-4 pt-[calc(env(safe-area-inset-top,0px)+1rem)]">
         <Link href="/admin" className="flex min-w-0 items-center gap-2.5">
           {logoUrl ? (
             // eslint-disable-next-line @next/next/no-img-element
@@ -284,12 +284,12 @@ export function AdminNav({
   return (
     <div className="pwa-frame lg:flex-row">
       {/* Desktop sticky sidebar */}
-      <aside className="hidden h-full w-64 shrink-0 border-r border-[color-mix(in_oklab,var(--ink)_8%,transparent)] bg-[var(--surface)]/85 backdrop-blur lg:block">
+      <aside className="hidden h-full w-64 shrink-0 border-r border-[color-mix(in_oklab,var(--ink)_8%,transparent)] bg-[var(--surface)] lg:block">
         {sidebarContent}
       </aside>
 
-      {/* Mobile Native Top Bar */}
-      <header className="pt-safe shrink-0 border-b border-[color-mix(in_oklab,var(--ink)_8%,transparent)] bg-[var(--surface)]/92 backdrop-blur-xl lg:hidden z-30">
+      {/* Mobile Native Top Bar — solid opaque surface to avoid iOS frosted/gradient safe-area artifacts */}
+      <header className="pt-safe px-safe shrink-0 border-b border-[color-mix(in_oklab,var(--ink)_8%,transparent)] bg-[var(--surface)] lg:hidden z-30">
         <div className="flex h-14 items-center justify-between gap-3 px-3">
           <div className="flex min-w-0 items-center gap-2.5">
             <button
@@ -334,10 +334,10 @@ export function AdminNav({
         <div className="mx-auto max-w-6xl px-4 py-5 pb-8 sm:px-6 lg:px-10 lg:py-8">{children}</div>
       </main>
 
-      {/* Mobile Native Admin Bottom Tab Bar */}
+      {/* Mobile Native Admin Bottom Tab Bar — stays in flow so iOS keyboard focus never shifts inputs */}
       <nav
         aria-label="Atalhos administrativos"
-        className="hide-on-keyboard pb-safe shrink-0 border-t border-[color-mix(in_oklab,var(--ink)_8%,transparent)] bg-[var(--surface)]/95 backdrop-blur-xl lg:hidden z-30"
+        className="pb-safe px-safe shrink-0 border-t border-[color-mix(in_oklab,var(--ink)_8%,transparent)] bg-[var(--surface)] lg:hidden z-30"
       >
         <div className="grid h-16 grid-cols-5 items-center px-1.5">
           {MOBILE_BOTTOM_TABS.map((item) => {

@@ -75,23 +75,26 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   await connection();
   const settings = await getSettings();
   const b = settings.branding;
+  const surfaceColor = b.surfaceColor || b.bgColor || "#fffcf7";
   return (
-    <html lang="pt-BR" className={`${heading.variable} ${body.variable}`}>
-      <body
-        className="min-h-dvh antialiased leaf-grid"
-        style={
-          {
-            "--brand": b.primaryColor,
-            "--accent": b.accentColor,
-            "--paper": b.bgColor,
-            "--surface": b.surfaceColor,
-            "--ink": b.textColor,
-            "--muted": b.mutedColor,
-            "--font-heading": "var(--font-heading-face)",
-            "--font-body": "var(--font-body-face)",
-          } as React.CSSProperties
-        }
-      >
+    <html
+      lang="pt-BR"
+      className={`${heading.variable} ${body.variable}`}
+      style={
+        {
+          backgroundColor: surfaceColor,
+          "--brand": b.primaryColor,
+          "--accent": b.accentColor,
+          "--paper": b.bgColor,
+          "--surface": surfaceColor,
+          "--ink": b.textColor,
+          "--muted": b.mutedColor,
+          "--font-heading": "var(--font-heading-face)",
+          "--font-body": "var(--font-body-face)",
+        } as React.CSSProperties
+      }
+    >
+      <body className="min-h-dvh antialiased leaf-grid">
         <PwaRuntime />
         <MarketingTags marketing={settings.marketing} />
         {children}

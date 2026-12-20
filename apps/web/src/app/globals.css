@@ -16,32 +16,30 @@
   --sab: env(safe-area-inset-bottom, 0px);
   --sal: env(safe-area-inset-left, 0px);
   --sar: env(safe-area-inset-right, 0px);
-  --app-height: 100dvh;
   --header-h: 56px;
   --tabbar-h: 64px;
 }
 
 @layer base {
   html {
-    background: var(--paper, #f6f1e7);
+    background-color: var(--surface, #fffcf7);
     color: var(--ink, #1c2b24);
     font-family: var(--font-body), sans-serif;
     -webkit-text-size-adjust: 100%;
     text-size-adjust: 100%;
     overscroll-behavior: none;
-    overflow-x: clip;
     touch-action: manipulation;
     -webkit-tap-highlight-color: transparent;
   }
 
   body {
-    background: var(--paper, #f6f1e7);
+    background-color: var(--paper, #f6f1e7);
     color: var(--ink, #1c2b24);
     font-family: var(--font-body), sans-serif;
     overscroll-behavior: none;
     overflow-x: clip;
+    min-height: 100vh;
     min-height: 100dvh;
-    min-height: var(--app-height, 100dvh);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }
@@ -60,12 +58,14 @@
     touch-action: manipulation;
   }
 
-  /* Guarantee inputs never trigger iOS Safari auto-zoom (must be >= 16px on touch) */
+  /* Guarantee native text selection & prevent iOS Safari auto-zoom (>= 16px on touch) */
   input,
   textarea,
   select {
     -webkit-user-select: text;
     user-select: text;
+    -webkit-touch-callout: default;
+    touch-action: auto;
     font-size: 16px;
   }
 
@@ -96,12 +96,9 @@
     font-optical-sizing: auto;
   }
 
-  /* Ambient botanical surface wash */
+  /* Clean uniform surface background (avoids iOS top-edge gradient/fixed-attachment bugs) */
   .leaf-grid {
-    background-image:
-      radial-gradient(circle at 8% 4%, color-mix(in oklab, var(--brand) 14%, transparent), transparent 44%),
-      radial-gradient(circle at 92% 0%, color-mix(in oklab, var(--accent) 13%, transparent), transparent 40%);
-    background-attachment: fixed;
+    background-color: var(--paper, #f6f1e7);
   }
 
   /* Safe area helpers */
@@ -118,10 +115,21 @@
     padding-right: env(safe-area-inset-right, 0px);
   }
 
-  /* Native App Frame: fixed viewport without outer rubber-band bounce */
+  /* Solid non-transparent safe-area cap for headerless pages on notched/Dynamic Island iPhones */
+  .safe-top-shield {
+    position: fixed;
+    inset-inline: 0;
+    top: 0;
+    z-index: 40;
+    height: env(safe-area-inset-top, 0px);
+    background-color: var(--surface, #fffcf7);
+    pointer-events: none;
+  }
+
+  /* Native App Frame: stable viewport without outer rubber-band bounce */
   .pwa-frame {
+    height: 100vh;
     height: 100dvh;
-    height: var(--app-height, 100dvh);
     overflow: hidden;
     display: flex;
     flex-direction: column;

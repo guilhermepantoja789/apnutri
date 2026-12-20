@@ -128,6 +128,7 @@ export function LoginForm({
 
   return (
     <div className="pt-safe pb-safe mx-auto flex min-h-dvh w-full max-w-md flex-col justify-between px-4 py-6 sm:justify-center sm:px-5">
+      <div className="safe-top-shield !bg-[var(--paper)]" aria-hidden="true" />
       <div className="flex items-center justify-between pb-4 sm:pb-6">
         <Link
           href="/"
