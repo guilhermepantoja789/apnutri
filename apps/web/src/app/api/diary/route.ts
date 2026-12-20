@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getSession } from "@/lib/session";
+import { getAuthenticatedApiUser } from "@/lib/session";
 import { FoodLogSource, prisma } from "@apnutri/db";
 import { nutrientsForGrams } from "@apnutri/nutrition";
 import { z } from "zod";
@@ -19,8 +19,8 @@ const LogSchema = z.object({
 });
 
 export async function GET(req: NextRequest) {
-  const session = await getSession();
-  if (!session) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
+  const auth = await getAuthenticatedApiUser();
+  if (!auth) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
 
   const dateParam = req.nextUrl.searchParams.get("date");
   const base = dateParam ? new Date(`${dateParam}T00:00:00`) : new Date();
@@ -30,12 +30,12 @@ export async function GET(req: NextRequest) {
 
   const [entries, hydrations] = await Promise.all([
     prisma.foodLogEntry.findMany({
-      where: { patientId: session.user.id, loggedAt: { gte: start, lt: end } },
+      where: { patientId: auth.user.id, loggedAt: { gte: start, lt: end } },
       include: { food: true, measure: true },
       orderBy: { loggedAt: "asc" },
     }),
     prisma.hydrationLog.findMany({
-      where: { patientId: session.user.id, loggedAt: { gte: start, lt: end } },
+      where: { patientId: auth.user.id, loggedAt: { gte: start, lt: end } },
       orderBy: { loggedAt: "asc" },
     }),
   ]);
@@ -45,8 +45,8 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const session = await getSession();
-  if (!session) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
+  const auth = await getAuthenticatedApiUser();
+  if (!auth) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
 
   const parsed = LogSchema.safeParse(await req.json());
   if (!parsed.success) {
@@ -58,7 +58,7 @@ export async function POST(req: NextRequest) {
 
   if (d.type === "hydration") {
     const log = await prisma.hydrationLog.create({
-      data: { patientId: session.user.id, amountMl: d.amountMl || 250, loggedAt },
+      data: { patientId: auth.user.id, amountMl: d.amountMl || 250, loggedAt },
     });
     return NextResponse.json({ hydration: log }, { status: 201 });
   }
@@ -88,7 +88,7 @@ export async function POST(req: NextRequest) {
 
   const entry = await prisma.foodLogEntry.create({
     data: {
-      patientId: session.user.id,
+      patientId: auth.user.id,
       loggedAt,
       mealName: d.mealName || "Refeição",
       foodId: d.foodId || null,
@@ -112,17 +112,17 @@ export async function POST(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
-  const session = await getSession();
-  if (!session) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
+  const auth = await getAuthenticatedApiUser();
+  if (!auth) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
 
   const id = req.nextUrl.searchParams.get("id");
   const kind = req.nextUrl.searchParams.get("type") || "food";
   if (!id) return NextResponse.json({ error: "ID obrigatório" }, { status: 400 });
 
   if (kind === "hydration") {
-    await prisma.hydrationLog.deleteMany({ where: { id, patientId: session.user.id } });
+    await prisma.hydrationLog.deleteMany({ where: { id, patientId: auth.user.id } });
   } else {
-    await prisma.foodLogEntry.deleteMany({ where: { id, patientId: session.user.id } });
+    await prisma.foodLogEntry.deleteMany({ where: { id, patientId: auth.user.id } });
   }
   return NextResponse.json({ ok: true });
 }

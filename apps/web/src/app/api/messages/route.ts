@@ -5,6 +5,7 @@ import { DirectMessageType, prisma, ThreadMode } from "@apnutri/db";
 import { saveUpload } from "@/lib/uploads";
 import { sendPushToUser } from "@/lib/push";
 import { emitWebhookEvent } from "@/lib/webhooks";
+import { rateLimit } from "@/lib/rate-limit";
 
 async function getOrCreateThread(patientId: string) {
   return prisma.directThread.upsert({
@@ -62,6 +63,10 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const auth = await getAuthenticatedApiUser();
   if (!auth) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
+
+  if (!(await rateLimit(`messages:${auth.user.id}`, 40, 60))) {
+    return NextResponse.json({ error: "Muitas mensagens enviadas. Aguarde um momento." }, { status: 429 });
+  }
 
   const isStaff = isStaffRole(auth.user.role);
   const contentType = req.headers.get("content-type") || "";

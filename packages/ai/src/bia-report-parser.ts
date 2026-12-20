@@ -2,35 +2,65 @@ import { z } from "zod";
 import type { ParsedBiaRecord } from "@apnutri/nutrition";
 import { generateStructuredJson, type AiConfig, type MultimodalPart } from "./client";
 
+const ALLOWED_BIA_MIMES = new Set(["application/pdf", "image/jpeg", "image/png", "image/webp"]);
+const MAX_BIA_BASE64_LEN = 12 * 1024 * 1024; // ~9 MB raw binary
+
 export const BiaReportSchema = z.object({
-  recordedAt: z.string().optional().nullable(),
-  deviceModel: z.string().optional().nullable(),
-  weightKg: z.number().positive().optional().nullable(),
-  heightCm: z.number().positive().optional().nullable(),
+  recordedAt: z.string().max(32).optional().nullable(),
+  deviceModel: z.string().max(80).optional().nullable(),
+  weightKg: z.number().min(20).max(350).optional().nullable(),
+  heightCm: z.number().min(100).max(250).optional().nullable(),
   bodyFatPct: z.number().min(2).max(75).optional().nullable(),
-  fatMassKg: z.number().nonnegative().optional().nullable(),
-  leanMassKg: z.number().positive().optional().nullable(),
-  skeletalMuscleKg: z.number().positive().optional().nullable(),
-  totalBodyWaterL: z.number().positive().optional().nullable(),
-  visceralFatLevel: z.number().nonnegative().optional().nullable(),
-  boneMassKg: z.number().nonnegative().optional().nullable(),
-  bmrDeviceKcal: z.number().positive().optional().nullable(),
-  phaseAngleDeg: z.number().positive().optional().nullable(),
-  bmi: z.number().positive().optional().nullable(),
-  whr: z.number().positive().optional().nullable(),
+  fatMassKg: z.number().min(0).max(250).optional().nullable(),
+  leanMassKg: z.number().min(10).max(200).optional().nullable(),
+  skeletalMuscleKg: z.number().min(5).max(120).optional().nullable(),
+  totalBodyWaterL: z.number().min(10).max(120).optional().nullable(),
+  visceralFatLevel: z.number().min(0).max(60).optional().nullable(),
+  boneMassKg: z.number().min(0.5).max(15).optional().nullable(),
+  bmrDeviceKcal: z.number().min(500).max(6000).optional().nullable(),
+  phaseAngleDeg: z.number().min(1).max(15).optional().nullable(),
+  bmi: z.number().min(10).max(90).optional().nullable(),
+  whr: z.number().min(0.4).max(2.0).optional().nullable(),
   segmentalData: z
     .object({
-      rightArmKg: z.number().nonnegative().optional().nullable(),
-      leftArmKg: z.number().nonnegative().optional().nullable(),
-      trunkKg: z.number().nonnegative().optional().nullable(),
-      rightLegKg: z.number().nonnegative().optional().nullable(),
-      leftLegKg: z.number().nonnegative().optional().nullable(),
+      rightArmKg: z.number().min(0).max(30).optional().nullable(),
+      leftArmKg: z.number().min(0).max(30).optional().nullable(),
+      trunkKg: z.number().min(0).max(100).optional().nullable(),
+      rightLegKg: z.number().min(0).max(40).optional().nullable(),
+      leftLegKg: z.number().min(0).max(40).optional().nullable(),
     })
     .optional()
     .nullable(),
 });
 
-export async function parseBiaReport(config: AiConfig, media: MultimodalPart): Promise<ParsedBiaRecord> {
+export interface ParseBiaOptions {
+  /**
+   * LGPD Art. 11 / Art. 33 guard: external cloud LLMs (Gemini/OpenAI) are blocked
+   * by default for raw BIA reports because PDFs/images often include unredacted patient headers.
+   * Set true only after local header redaction or explicit institutional DPA authorization.
+   */
+  allowExternalUnredacted?: boolean;
+}
+
+export async function parseBiaReport(
+  config: AiConfig,
+  media: MultimodalPart,
+  opts: ParseBiaOptions = {},
+): Promise<ParsedBiaRecord> {
+  if (!ALLOWED_BIA_MIMES.has(media.mimeType)) {
+    throw new Error("Formato de laudo BIA não suportado. Use PDF, JPEG, PNG ou WebP.");
+  }
+  if (media.base64Data.length > MAX_BIA_BASE64_LEN) {
+    throw new Error("Arquivo de laudo BIA excede o tamanho máximo suportado.");
+  }
+
+  const allowExternal = opts.allowExternalUnredacted ?? process.env.AI_ALLOW_EXTERNAL_BIA_FILES === "true";
+  if (config.provider !== "ollama" && !allowExternal) {
+    throw new Error(
+      "Bloqueado pela política LGPD (Art. 11/33): laudos de bioimpedância contêm dados pessoais identificáveis no cabeçalho. Configure Ollama local (AI_PROVIDER=ollama) ou habilite AI_ALLOW_EXTERNAL_BIA_FILES=true após anonimização prévia e assinatura de DPA.",
+    );
+  }
+
   const systemPrompt = `Você é um extrator clínico de laudos de bioimpedância (InBody, TeraScience/b.IA, Biodynamics, Omron, Tanita, Withings).
 Extraia APENAS os valores numéricos realmente presentes no laudo (omita ou retorne null nos campos ausentes).
 NÃO inclua nome, CPF, telefone ou qualquer dado pessoal do paciente.
@@ -44,6 +74,7 @@ recordedAt (YYYY-MM-DD), deviceModel, weightKg, heightCm, bodyFatPct, fatMassKg,
     media,
     schema: BiaReportSchema,
     temperature: 0,
+    maxOutputTokens: 1024,
   });
 
   const clean: ParsedBiaRecord = {};

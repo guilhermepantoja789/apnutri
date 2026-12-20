@@ -18,7 +18,13 @@ export default async function ComunidadePage() {
     prisma.communityPost.findMany({
       where: { hidden: false },
       include: {
-        patient: { include: { profile: true } },
+        patient: {
+          select: {
+            id: true,
+            name: true,
+            profile: { select: { communityAlias: true, communityOptIn: true } },
+          },
+        },
         challenge: true,
         reactions: true,
       },

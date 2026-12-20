@@ -63,7 +63,8 @@ self.addEventListener("fetch", (event) => {
     request.headers.has("range") ||
     request.destination === "audio" ||
     request.destination === "video" ||
-    url.pathname.startsWith("/uploads/chat-audio/")
+    url.pathname.startsWith("/uploads/chat-audio/") ||
+    url.pathname.startsWith("/api/files/")
   ) {
     event.stopImmediatePropagation();
   }

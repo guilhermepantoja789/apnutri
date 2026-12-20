@@ -1,3 +1,5 @@
+import { randomBytes } from "crypto";
+
 function crc16(payload: string) {
   let crc = 0xffff;
   for (let i = 0; i < payload.length; i++) {
@@ -11,6 +13,9 @@ function crc16(payload: string) {
 }
 
 function tlv(id: string, value: string) {
+  if (value.length > 99) {
+    throw new Error(`Campo Pix EMV ${id} excede o limite de 99 caracteres.`);
+  }
   return `${id}${String(value.length).padStart(2, "0")}${value}`;
 }
 
@@ -23,6 +28,14 @@ export type PixInfo = {
 };
 
 export function buildPixPayload(info: PixInfo) {
+  const key = info.key.trim();
+  if (!key || key.length > 77) {
+    throw new Error("Chave Pix inválida (deve ter entre 1 e 77 caracteres).");
+  }
+  if (info.amount !== undefined && (!Number.isFinite(info.amount) || info.amount <= 0 || info.amount > 999999.99)) {
+    throw new Error("Valor Pix inválido.");
+  }
+
   const name = info.merchantName
     .normalize("NFD")
     .replace(/\p{Diacritic}/gu, "")
@@ -33,14 +46,14 @@ export function buildPixPayload(info: PixInfo) {
     .replace(/\p{Diacritic}/gu, "")
     .toUpperCase()
     .slice(0, 15) || "SAO PAULO";
-  const gui = tlv("00", "br.gov.bcb.pix") + tlv("01", info.key);
+  const gui = tlv("00", "br.gov.bcb.pix") + tlv("01", key);
   const merchantAccount = tlv("26", gui);
   const txid = (info.txid || "***").replace(/[^a-zA-Z0-9]/g, "").slice(0, 25) || "***";
   const additional = tlv("62", tlv("05", txid));
 
   let payload =
     tlv("00", "01") +
-    tlv("01", "12") +
+    tlv("01", "11") +
     merchantAccount +
     tlv("52", "0000") +
     tlv("53", "986") +
@@ -55,5 +68,5 @@ export function buildPixPayload(info: PixInfo) {
 }
 
 export function newTxid() {
-  return `APN${Date.now().toString(36).toUpperCase()}`.slice(0, 25);
+  return `APN${randomBytes(10).toString("hex").toUpperCase()}`.slice(0, 25);
 }

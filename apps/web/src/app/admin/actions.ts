@@ -2,8 +2,10 @@
 
 import {
   AppointmentStatus,
+  assertSafeUrl,
   BiologicalSex,
   ChallengeKind,
+  encryptSecret,
   FeedPostKind,
   isSlotAvailable,
   isSlotBlockingStatus,
@@ -322,12 +324,25 @@ export async function saveSettingsSection(section: "branding" | "content" | "pix
   });
 }
 
+const ALLOWED_JSON_SECTIONS = new Set(["branding", "content", "pix", "marketing", "lgpd"]);
+const GTM_ID_RE = /^GTM-[A-Z0-9]{4,16}$/;
+const GA4_ID_RE = /^G-[A-Z0-9]{6,16}$/;
+const ADS_ID_RE = /^AW-\d{6,16}$/;
+const META_PIXEL_RE = /^\d{8,20}$/;
+
 export async function saveJsonSettings(formData: FormData) {
   await admin();
   await ensureSiteSettingsRow();
   const section = String(formData.get("section")) as "branding" | "content" | "pix" | "marketing" | "lgpd";
+  if (!ALLOWED_JSON_SECTIONS.has(section)) {
+    throw new Error("Seção de configuração inválida.");
+  }
   const raw = String(formData.get("json"));
+  if (raw.length > 50_000) throw new Error("JSON excede o limite permitido.");
   const payload = JSON.parse(raw);
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+    throw new Error("JSON de configuração inválido.");
+  }
   await prisma.siteSettings.update({ where: { id: "default" }, data: { [section]: payload } });
   revalidatePath("/admin/aparencia");
   revalidatePath("/admin/marketing");
@@ -458,10 +473,23 @@ export async function saveMarketingAndLgpdSettings(_prev: ActionState, formData:
     ga4Id: String(formData.get("ga4Id") || "").trim(),
     metaPixelId: String(formData.get("metaPixelId") || "").trim(),
     googleAdsId: String(formData.get("googleAdsId") || "").trim(),
-    googleAdsScheduleLabel: String(formData.get("googleAdsScheduleLabel") || "").trim(),
-    googleAdsSignupLabel: String(formData.get("googleAdsSignupLabel") || "").trim(),
-    googleAdsPurchaseLabel: String(formData.get("googleAdsPurchaseLabel") || "").trim(),
+    googleAdsScheduleLabel: String(formData.get("googleAdsScheduleLabel") || "").trim().slice(0, 64),
+    googleAdsSignupLabel: String(formData.get("googleAdsSignupLabel") || "").trim().slice(0, 64),
+    googleAdsPurchaseLabel: String(formData.get("googleAdsPurchaseLabel") || "").trim().slice(0, 64),
   };
+
+  if (marketing.gtmId && !GTM_ID_RE.test(marketing.gtmId)) {
+    return { ok: false, message: "GTM ID inválido (formato esperado: GTM-XXXXXXX)." };
+  }
+  if (marketing.ga4Id && !GA4_ID_RE.test(marketing.ga4Id)) {
+    return { ok: false, message: "GA4 ID inválido (formato esperado: G-XXXXXXXXXX)." };
+  }
+  if (marketing.metaPixelId && !META_PIXEL_RE.test(marketing.metaPixelId)) {
+    return { ok: false, message: "Meta Pixel ID inválido (informe apenas dígitos)." };
+  }
+  if (marketing.googleAdsId && !ADS_ID_RE.test(marketing.googleAdsId)) {
+    return { ok: false, message: "Google Ads ID inválido (formato esperado: AW-123456789)." };
+  }
 
   const rawPrivacyUrl = String(formData.get("privacyUrl") || "").trim();
   const rawTermsUrl = String(formData.get("termsUrl") || "").trim();
@@ -1031,11 +1059,25 @@ export async function saveFeedPost(formData: FormData) {
   const session = await staff();
   const id = String(formData.get("id") || "");
   const kind = String(formData.get("kind") || "TIP") as FeedPostKind;
+  const rawVideoUrl = String(formData.get("videoUrl") || "").trim();
+  let videoUrl: string | null = null;
+  if (rawVideoUrl) {
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(rawVideoUrl);
+    } catch {
+      throw new Error("URL de vídeo inválida.");
+    }
+    if (parsedUrl.protocol !== "https:") {
+      throw new Error("A URL de vídeo deve usar HTTPS.");
+    }
+    videoUrl = parsedUrl.toString();
+  }
   const data = {
     title: String(formData.get("title")),
     bodyMd: String(formData.get("bodyMd")),
     kind,
-    videoUrl: String(formData.get("videoUrl") || "") || null,
+    videoUrl,
     pinned: formData.get("pinned") === "on",
     published: formData.get("published") !== "off",
   };
@@ -1094,16 +1136,22 @@ export async function toggleCommunityPostHidden(formData: FormData) {
 
 export async function saveWebhookEndpoint(formData: FormData) {
   await admin();
+  const rawUrl = String(formData.get("url") || "").trim();
+  await assertSafeUrl(rawUrl, {
+    allowHttp: process.env.NODE_ENV !== "production",
+    allowPrivate: false,
+  });
   const eventsRaw = String(formData.get("events") || "*");
   const events = eventsRaw
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean);
+  const plainSecret = String(formData.get("secret") || "").trim() || randomBytes(24).toString("hex");
   await prisma.webhookEndpoint.create({
     data: {
-      name: String(formData.get("name")),
-      url: String(formData.get("url")),
-      secret: String(formData.get("secret") || randomBytes(20).toString("hex")),
+      name: String(formData.get("name") || "Webhook").trim().slice(0, 80),
+      url: rawUrl,
+      secret: encryptSecret(plainSecret),
       events: events.length ? events : ["*"],
       active: true,
     },
@@ -1118,5 +1166,9 @@ export async function deleteWebhookEndpoint(formData: FormData) {
 }
 
 export async function go(path: string) {
+  await staff();
+  if (!path || !path.startsWith("/admin") || path.startsWith("//") || path.includes("://")) {
+    redirect("/admin");
+  }
   redirect(path);
 }

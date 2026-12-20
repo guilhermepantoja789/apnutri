@@ -226,4 +226,15 @@ describe("Bioimpedance CSV Parser (InBody & Generic)", () => {
     expect(parsed[0].phaseAngleDeg).toBe(6.4);
     expect(parsed[0].segmentalData?.trunkKg).toBe(26.2);
   });
+
+  it("handles Brazilian thousand separators and neutralizes CSV formula injection", () => {
+    const csv = [
+      "Device;Weight (kg);BMR (kcal);PBF (%)",
+      "=CMD|' /C calc'!A0;78,5;1.720,5;20,0",
+    ].join("\n");
+    const parsed = parseBiaCsv(csv);
+    expect(parsed).toHaveLength(1);
+    expect(parsed[0].bmrDeviceKcal).toBe(1720.5);
+    expect(parsed[0].deviceModel?.startsWith("=")).toBe(false);
+  });
 });

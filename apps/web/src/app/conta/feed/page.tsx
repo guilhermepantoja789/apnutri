@@ -21,7 +21,14 @@ export default async function FeedPage() {
       bookmarks: true,
       comments: {
         where: { hidden: false },
-        include: { user: { select: { name: true, profile: { select: { communityAlias: true } } } } },
+        include: {
+          user: {
+            select: {
+              id: true,
+              profile: { select: { communityAlias: true, communityOptIn: true } },
+            },
+          },
+        },
         orderBy: { createdAt: "asc" },
       },
     },
@@ -65,8 +72,8 @@ export default async function FeedPage() {
                   <h2 className="font-heading text-2xl leading-snug text-[var(--ink)]">{p.title}</h2>
                   <p className="whitespace-pre-wrap text-sm leading-relaxed text-[var(--ink)]/90">{p.bodyMd}</p>
 
-                  {p.videoUrl && (
-                    <a href={p.videoUrl} target="_blank" rel="noreferrer" className="btn btn-ghost btn-sm">
+                  {p.videoUrl && /^https:\/\//i.test(p.videoUrl) && (
+                    <a href={p.videoUrl} target="_blank" rel="noopener noreferrer" className="btn btn-ghost btn-sm">
                       <PlayCircle className="h-4 w-4" />
                       Assistir vídeo
                     </a>
@@ -93,7 +100,11 @@ export default async function FeedPage() {
                     {p.comments.map((c) => (
                       <div key={c.id} className="rounded-2xl bg-[var(--paper)]/75 px-3.5 py-2.5 text-xs leading-relaxed">
                         <strong className="text-[var(--ink)]">
-                          {c.user.profile?.communityAlias || c.user.name.split(" ")[0]}
+                          {c.user.id === session.user.id
+                            ? "Você"
+                            : c.user.profile?.communityOptIn && c.user.profile?.communityAlias
+                              ? c.user.profile.communityAlias
+                              : "Paciente"}
                         </strong>{" "}
                         <span className="text-[var(--ink)]/85">{c.body}</span>
                       </div>

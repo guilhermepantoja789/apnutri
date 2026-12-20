@@ -95,7 +95,8 @@ export async function createAdminManagedUser(
       phone,
       role: role as Role,
       emailVerified,
-      lgpdConsentAt: new Date(),
+      // Do not fabricate LGPD consent for patients created by staff; patient records consent explicitly
+      lgpdConsentAt: role === "PATIENT" ? null : new Date(),
       accounts: {
         create: {
           id: accountId,

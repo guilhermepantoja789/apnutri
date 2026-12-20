@@ -68,9 +68,19 @@ export async function searchFoods(opts: FoodSearchOptions) {
   return ids.map((id) => byId.get(id)).filter((f): f is NonNullable<typeof f> => Boolean(f));
 }
 
+async function fetchWithTimeout(url: string, init: RequestInit = {}, timeoutMs = 6000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal, redirect: "follow" });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function lookupBarcodeOpenFoodFacts(rawEan: string) {
   const ean = rawEan.replace(/\D/g, "");
-  if (ean.length < 8) return null;
+  if (ean.length < 8 || ean.length > 14) return null;
 
   const cached = await prisma.food.findUnique({
     where: { barcode: ean },
@@ -78,10 +88,10 @@ export async function lookupBarcodeOpenFoodFacts(rawEan: string) {
   });
   if (cached) return cached;
 
-  const res = await fetch(`https://world.openfoodfacts.org/api/v2/product/${ean}.json`, {
+  const res = await fetchWithTimeout(`https://world.openfoodfacts.org/api/v2/product/${ean}.json`, {
     headers: { "User-Agent": "Apnutri/1.0 (clinica-nutricao)" },
-  });
-  if (!res.ok) return null;
+  }).catch(() => null);
+  if (!res || !res.ok) return null;
 
   const json = (await res.json()) as {
     status?: number;
@@ -144,17 +154,18 @@ export async function lookupBarcodeOpenFoodFacts(rawEan: string) {
 }
 
 export async function searchOpenFoodFactsBrazil(query: string, limit = 8) {
+  const safeLimit = Math.min(20, Math.max(1, Math.floor(limit)));
   const url = new URL("https://br.openfoodfacts.org/cgi/search.pl");
-  url.searchParams.set("search_terms", query);
+  url.searchParams.set("search_terms", query.slice(0, 120));
   url.searchParams.set("search_simple", "1");
   url.searchParams.set("action", "process");
   url.searchParams.set("json", "1");
-  url.searchParams.set("page_size", String(limit));
+  url.searchParams.set("page_size", String(safeLimit));
 
-  const res = await fetch(url.toString(), {
+  const res = await fetchWithTimeout(url.toString(), {
     headers: { "User-Agent": "Apnutri/1.0 (clinica-nutricao)" },
-  });
-  if (!res.ok) return [];
+  }).catch(() => null);
+  if (!res || !res.ok) return [];
   const data = (await res.json()) as {
     products?: Array<{
       code?: string;
@@ -184,14 +195,16 @@ export async function searchUsdaFoodData(query: string, limit = 8) {
   const apiKey = process.env.USDA_API_KEY;
   if (!apiKey) return [];
 
+  const safeLimit = Math.min(20, Math.max(1, Math.floor(limit)));
   const url = new URL("https://api.nal.usda.gov/fdc/v1/foods/search");
-  url.searchParams.set("api_key", apiKey);
-  url.searchParams.set("query", query);
-  url.searchParams.set("pageSize", String(limit));
+  url.searchParams.set("query", query.slice(0, 120));
+  url.searchParams.set("pageSize", String(safeLimit));
   url.searchParams.set("dataType", "Foundation,SR Legacy");
 
-  const res = await fetch(url.toString());
-  if (!res.ok) return [];
+  const res = await fetchWithTimeout(url.toString(), {
+    headers: { "X-Api-Key": apiKey },
+  }).catch(() => null);
+  if (!res || !res.ok) return [];
   const data = (await res.json()) as {
     foods?: Array<{
       fdcId: number;

@@ -1,13 +1,16 @@
-import { createHmac } from "crypto";
+import { createHmac, randomBytes } from "crypto";
 import { writeFile } from "fs/promises";
-import { Queue, Worker } from "bullmq";
+import { Worker } from "bullmq";
 import IORedis from "ioredis";
 import webpush from "web-push";
 import { auth, calendar as googleCalendar } from "@googleapis/calendar";
 import {
+  assertSafeUrl,
+  decryptSecret,
+  encryptSecret,
   prisma,
+  sanitizeLogError,
   AppointmentStatus,
-  PaymentStatus,
   WaitlistStatus,
   getAvailableSlots,
   formatWhen,
@@ -16,9 +19,26 @@ import { getConfigFromEnv, sendTemplate, sendText } from "@apnutri/whatsapp";
 
 const connection = new IORedis(process.env.REDIS_URL || "redis://127.0.0.1:6379", {
   maxRetriesPerRequest: null,
+  enableReadyCheck: true,
 });
 
-const TZ_OFFSET_CHECK = 60_000;
+connection.on("error", (err) => {
+  console.error("[worker:redis] erro:", sanitizeLogError(err));
+});
+
+const ALLOWED_PUSH_HOSTS = [
+  /^fcm\.googleapis\.com$/,
+  /^android\.googleapis\.com$/,
+  /^updates\.push\.services\.mozilla\.com$/,
+  /^updates-autopush\.stage\.mozaws\.net$/,
+  /^web\.push\.apple\.com$/,
+  /\.push\.apple\.com$/,
+  /\.notify\.windows\.com$/,
+];
+
+const WORKER_INSTANCE_ID = randomBytes(8).toString("hex");
+const TICK_LOCK_KEY = "apnutri:worker:tick-lock";
+const TICK_LOCK_TTL_MS = 55_000;
 
 function setupPush() {
   if (!process.env.VAPID_PUBLIC_KEY || !process.env.VAPID_PRIVATE_KEY) return false;
@@ -32,16 +52,29 @@ function setupPush() {
 
 async function pushUser(userId: string, title: string, body: string, url = "/conta") {
   if (!setupPush()) return;
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: { deletedAt: true } });
+  if (!user || user.deletedAt) return;
+
   const subs = await prisma.pushSubscription.findMany({ where: { userId } });
   for (const s of subs) {
     try {
+      await assertSafeUrl(s.endpoint, {
+        allowHttp: false,
+        allowPrivate: false,
+        allowedHostPatterns: ALLOWED_PUSH_HOSTS,
+      });
       await webpush.sendNotification(
-        { endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } },
+        {
+          endpoint: s.endpoint,
+          keys: { p256dh: decryptSecret(s.p256dh), auth: decryptSecret(s.auth) },
+        },
         JSON.stringify({ title, body, url }),
       );
     } catch (err: unknown) {
       const status = (err as { statusCode?: number }).statusCode;
-      if (status === 404 || status === 410) await prisma.pushSubscription.delete({ where: { id: s.id } }).catch(() => null);
+      if (status === 404 || status === 410) {
+        await prisma.pushSubscription.delete({ where: { id: s.id } }).catch(() => null);
+      }
     }
   }
 }
@@ -58,7 +91,9 @@ async function notifyWhatsapp(phone: string | null, template: string | undefined
       /* janela 24h: tenta texto */
     }
   }
-  await sendText(config, phone, fallback).catch(() => null);
+  await sendText(config, phone, fallback).catch((err) => {
+    console.warn("[worker:wa] falha no envio:", sanitizeLogError(err));
+  });
 }
 
 async function reminders() {
@@ -68,15 +103,17 @@ async function reminders() {
       status: { in: [AppointmentStatus.SCHEDULED, AppointmentStatus.CONFIRMED] },
       reminder24hSentAt: null,
       start: { gte: new Date(now + 23 * 3600_000), lte: new Date(now + 25 * 3600_000) },
+      patient: { deletedAt: null },
     },
     include: { patient: true, type: true },
   });
   for (const a of in24h) {
     const when = formatWhen(a.start);
+    const firstName = a.patient.name.split(/\s+/)[0] || "Paciente";
     await notifyWhatsapp(
       a.patient.phone,
       process.env.WA_TEMPLATE_REMINDER_24H,
-      [a.patient.name, when],
+      [firstName, when],
       `Lembrete: sua consulta de ${a.type.name} é ${when}. Responda para confirmar.`,
     );
     await pushUser(a.patientId, "Consulta amanhã", `${a.type.name} · ${when}`);
@@ -88,15 +125,17 @@ async function reminders() {
       status: { in: [AppointmentStatus.SCHEDULED, AppointmentStatus.CONFIRMED] },
       reminder2hSentAt: null,
       start: { gte: new Date(now + 90 * 60_000), lte: new Date(now + 150 * 60_000) },
+      patient: { deletedAt: null },
     },
     include: { patient: true, type: true },
   });
   for (const a of in2h) {
     const when = formatWhen(a.start);
+    const firstName = a.patient.name.split(/\s+/)[0] || "Paciente";
     await notifyWhatsapp(
       a.patient.phone,
       process.env.WA_TEMPLATE_REMINDER_2H,
-      [a.patient.name, when],
+      [firstName, when],
       `Em cerca de 2 horas: ${a.type.name} (${when}).`,
     );
     await pushUser(a.patientId, "Consulta em breve", `${a.type.name} · ${when}`);
@@ -106,7 +145,11 @@ async function reminders() {
 
 async function followups() {
   const due = await prisma.followUp.findMany({
-    where: { status: "pending", dueAt: { lte: new Date() } },
+    where: {
+      status: "pending",
+      dueAt: { lte: new Date() },
+      patient: { deletedAt: null },
+    },
     include: { patient: true },
     take: 20,
   });
@@ -131,7 +174,7 @@ async function expireWaitlist() {
 
 async function offerWaitlist(typeId: string) {
   const entry = await prisma.waitlistEntry.findFirst({
-    where: { typeId, status: WaitlistStatus.ACTIVE },
+    where: { typeId, status: WaitlistStatus.ACTIVE, patient: { deletedAt: null } },
     include: { patient: true, type: true },
     orderBy: { createdAt: "asc" },
   });
@@ -144,13 +187,22 @@ async function offerWaitlist(typeId: string) {
     data: { status: WaitlistStatus.OFFERED, offerExpiresAt: new Date(Date.now() + 2 * 3600_000) },
   });
   const when = formatWhen(slot.start);
+  const firstName = entry.patient.name.split(/\s+/)[0] || "Paciente";
   await notifyWhatsapp(
     entry.patient.phone,
     process.env.WA_TEMPLATE_WAITLIST,
-    [entry.patient.name, when],
+    [firstName, when],
     `Abriu uma vaga de ${entry.type.name}: ${when}. Você tem 2 horas para agendar no app ou responder aqui.`,
   );
   await pushUser(entry.patientId, "Vaga na lista de espera", when, "/conta/agenda");
+}
+
+async function purgeExpiredTokens() {
+  const now = new Date();
+  await Promise.all([
+    prisma.otpCode.deleteMany({ where: { expiresAt: { lt: now } } }).catch(() => null),
+    prisma.verification.deleteMany({ where: { expiresAt: { lt: now } } }).catch(() => null),
+  ]);
 }
 
 const APP_TZ = process.env.TZ || "America/Sao_Paulo";
@@ -164,8 +216,8 @@ function createGoogleOAuthClient(conn: { id: string; accessToken: string; refres
   if (!clientId || !clientSecret || !redirectUri) return null;
   const client = new auth.OAuth2(clientId, clientSecret, redirectUri);
   client.setCredentials({
-    access_token: conn.accessToken,
-    refresh_token: conn.refreshToken,
+    access_token: decryptSecret(conn.accessToken),
+    refresh_token: decryptSecret(conn.refreshToken),
     expiry_date: conn.expiry.getTime(),
   });
   client.on("tokens", async (tokens) => {
@@ -173,8 +225,8 @@ function createGoogleOAuthClient(conn: { id: string; accessToken: string; refres
       .update({
         where: { id: conn.id },
         data: {
-          accessToken: tokens.access_token || conn.accessToken,
-          refreshToken: tokens.refresh_token || conn.refreshToken,
+          accessToken: tokens.access_token ? encryptSecret(tokens.access_token) : conn.accessToken,
+          refreshToken: tokens.refresh_token ? encryptSecret(tokens.refresh_token) : conn.refreshToken,
           expiry: tokens.expiry_date ? new Date(tokens.expiry_date) : conn.expiry,
         },
       })
@@ -193,31 +245,55 @@ async function pullGoogle() {
   const calendar = googleCalendar({ version: "v3", auth: client });
   const timeMin = new Date().toISOString();
   const timeMax = new Date(Date.now() + 60 * 86400000).toISOString();
-  const res = await calendar.events.list({
-    calendarId: conn.calendarId,
-    timeMin,
-    timeMax,
-    singleEvents: true,
-    orderBy: "startTime",
-    maxResults: 250,
-  });
+
+  const items: Array<{
+    id?: string | null;
+    status?: string | null;
+    summary?: string | null;
+    start?: { dateTime?: string | null; date?: string | null };
+    end?: { dateTime?: string | null; date?: string | null };
+  }> = [];
+  let pageToken: string | undefined;
+  let pages = 0;
+  do {
+    const res = await calendar.events.list({
+      calendarId: conn.calendarId,
+      timeMin,
+      timeMax,
+      singleEvents: true,
+      orderBy: "startTime",
+      maxResults: 250,
+      ...(pageToken ? { pageToken } : {}),
+    });
+    if (res.data.items) items.push(...res.data.items);
+    pageToken = res.data.nextPageToken || undefined;
+    pages++;
+  } while (pageToken && pages < 10);
+
   const ourIds = new Set(
     (await prisma.appointment.findMany({ where: { googleEventId: { not: null } }, select: { googleEventId: true } })).map(
       (a) => a.googleEventId,
     ),
   );
-  await prisma.blockedSlot.deleteMany({ where: { source: "google" } });
-  for (const ev of res.data.items || []) {
+
+  const validSlots: Array<{ start: Date; end: Date; reason: string; googleEventId: string }> = [];
+  for (const ev of items) {
     if (!ev.id || ourIds.has(ev.id) || ev.status === "cancelled") continue;
     const start = ev.start?.dateTime ? new Date(ev.start.dateTime) : ev.start?.date ? new Date(`${ev.start.date}T00:00:00`) : null;
     const end = ev.end?.dateTime ? new Date(ev.end.dateTime) : ev.end?.date ? new Date(`${ev.end.date}T23:59:59`) : null;
     if (!start || !end) continue;
-    await prisma.blockedSlot.upsert({
-      where: { googleEventId: ev.id },
-      update: { start, end, reason: ev.summary || "Google Calendar" },
-      create: { start, end, reason: ev.summary || "Google Calendar", googleEventId: ev.id, source: "google" },
-    });
+    validSlots.push({ start, end, reason: ev.summary || "Google Calendar", googleEventId: ev.id });
   }
+
+  await prisma.$transaction(async (tx) => {
+    await tx.blockedSlot.deleteMany({ where: { source: "google" } });
+    if (validSlots.length > 0) {
+      await tx.blockedSlot.createMany({
+        data: validSlots.map((s) => ({ ...s, source: "google" })),
+        skipDuplicates: true,
+      });
+    }
+  });
 }
 
 async function upsertGoogleEvent(appointmentId: string) {
@@ -231,9 +307,11 @@ async function upsertGoogleEvent(appointmentId: string) {
   const client = createGoogleOAuthClient(conn);
   if (!client) return;
   const calendar = googleCalendar({ version: "v3", auth: client });
+  // Minimize PII synced to external Google Calendar (LGPD Art. 6 III)
+  const firstName = appt.patient.name.split(/\s+/)[0] || "Paciente";
   const body = {
-    summary: `${appt.type.name} — ${appt.patient.name}`,
-    description: `Apnutri · ${appt.patient.email}`,
+    summary: `${appt.type.name} — ${firstName}`,
+    description: `Consulta Apnutri #${appt.id.slice(-6)}`,
     start: { dateTime: appt.start.toISOString(), timeZone: APP_TZ },
     end: { dateTime: appt.end.toISOString(), timeZone: APP_TZ },
   };
@@ -263,18 +341,51 @@ async function dispatchWebhooks(event: string, payload: Record<string, unknown>)
     data: payload,
   });
 
-  const targets: Array<{ id?: string; url: string; secret: string }> = endpoints
+  const targets: Array<{ id?: string; url: string; secret: string; isInternalN8n?: boolean }> = endpoints
     .filter((ep) => ep.events.includes(event) || ep.events.includes("*"))
-    .map((ep) => ({ id: ep.id, url: ep.url, secret: ep.secret }));
+    .map((ep) => ({ id: ep.id, url: ep.url, secret: decryptSecret(ep.secret) }));
 
   if (process.env.N8N_WEBHOOK_URL) {
-    targets.push({
-      url: process.env.N8N_WEBHOOK_URL,
-      secret: process.env.N8N_WEBHOOK_SECRET || process.env.BETTER_AUTH_SECRET || "apnutri",
-    });
+    const n8nSecret = process.env.N8N_WEBHOOK_SECRET?.trim();
+    if (!n8nSecret) {
+      console.warn("[worker:webhooks] N8N_WEBHOOK_URL definido sem N8N_WEBHOOK_SECRET; envio ignorado por segurança.");
+    } else {
+      let isInternalN8n = false;
+      try {
+        const parsed = new URL(process.env.N8N_WEBHOOK_URL);
+        isInternalN8n = parsed.hostname === "n8n";
+      } catch {
+        isInternalN8n = false;
+      }
+      targets.push({
+        url: process.env.N8N_WEBHOOK_URL,
+        secret: n8nSecret,
+        isInternalN8n,
+      });
+    }
   }
 
+  let transientError: Error | null = null;
+
   for (const t of targets) {
+    try {
+      await assertSafeUrl(t.url, {
+        allowHttp: Boolean(t.isInternalN8n) || process.env.NODE_ENV !== "production",
+        allowPrivate: Boolean(t.isInternalN8n),
+        allowedHostPatterns: t.isInternalN8n ? [/^n8n$/] : undefined,
+      });
+    } catch (err) {
+      if (t.id) {
+        await prisma.webhookEndpoint
+          .update({
+            where: { id: t.id },
+            data: { lastStatus: 0, lastError: sanitizeLogError(err) },
+          })
+          .catch(() => null);
+      }
+      continue;
+    }
+
     const signature = "sha256=" + createHmac("sha256", t.secret).update(body).digest("hex");
     try {
       const controller = new AbortController();
@@ -288,70 +399,122 @@ async function dispatchWebhooks(event: string, payload: Record<string, unknown>)
         },
         body,
         signal: controller.signal,
+        redirect: "error",
       });
       clearTimeout(timeout);
       if (t.id) {
-        await prisma.webhookEndpoint.update({
-          where: { id: t.id },
-          data: { lastStatus: res.status, lastError: res.ok ? null : `HTTP ${res.status}` },
-        });
+        await prisma.webhookEndpoint
+          .update({
+            where: { id: t.id },
+            data: { lastStatus: res.status, lastError: res.ok ? null : `HTTP ${res.status}` },
+          })
+          .catch(() => null);
+      }
+      if (res.status >= 500 || res.status === 429) {
+        transientError = new Error(`Webhook HTTP ${res.status}`);
       }
     } catch (err) {
+      const safeErr = sanitizeLogError(err);
       if (t.id) {
-        await prisma.webhookEndpoint.update({
-          where: { id: t.id },
-          data: { lastStatus: 0, lastError: err instanceof Error ? err.message.slice(0, 200) : "Erro de rede" },
-        });
+        await prisma.webhookEndpoint
+          .update({
+            where: { id: t.id },
+            data: { lastStatus: 0, lastError: safeErr },
+          })
+          .catch(() => null);
       }
+      transientError = new Error(safeErr);
     }
+  }
+
+  // Rethrow transient failure so BullMQ exponential backoff retries execute
+  if (transientError) {
+    throw transientError;
   }
 }
 
-const calendarQ = new Queue("calendar", { connection });
-const waitlistQ = new Queue("waitlist", { connection });
-
 const workers = [
-  new Worker("calendar", async (job) => upsertGoogleEvent(job.data.appointmentId), { connection }),
-  new Worker("waitlist", async (job) => offerWaitlist(job.data.typeId), { connection }),
+  new Worker("calendar", async (job) => upsertGoogleEvent(job.data.appointmentId), { connection, concurrency: 2 }),
+  new Worker("waitlist", async (job) => offerWaitlist(job.data.typeId), { connection, concurrency: 2 }),
   new Worker(
     "push",
     async (job) => {
       await pushUser(job.data.userId, job.data.title, job.data.body, job.data.url);
     },
-    { connection },
+    { connection, concurrency: 5 },
   ),
   new Worker(
     "webhooks",
     async (job) => {
       await dispatchWebhooks(String(job.data.event), (job.data.payload || {}) as Record<string, unknown>);
     },
-    { connection },
+    { connection, concurrency: 5 },
   ),
 ];
+
+for (const w of workers) {
+  w.on("error", (err) => {
+    console.error(`[worker:${w.name}] erro:`, sanitizeLogError(err));
+  });
+  w.on("failed", (job, err) => {
+    console.error(`[worker:${w.name}] job ${job?.id || "?"} falhou:`, sanitizeLogError(err));
+  });
+}
 
 const HEARTBEAT_FILE = process.env.WORKER_HEARTBEAT_FILE || "/tmp/apnutri-worker-heartbeat";
 
 async function writeHeartbeat() {
-  await writeFile(HEARTBEAT_FILE, String(Date.now())).catch(() => null);
+  // Verify both Redis and Postgres are alive before reporting healthy
+  const pong = await connection.ping().catch(() => null);
+  if (pong !== "PONG") return;
+  await prisma.$queryRaw`SELECT 1`;
+  await writeFile(HEARTBEAT_FILE, String(Date.now()), { mode: 0o600 }).catch(() => null);
 }
+
+let tickPromise: Promise<void> | null = null;
 
 async function tick() {
-  try {
-    await reminders();
-    await followups();
-    await expireWaitlist();
-    await pullGoogle().catch((e) => console.error("google", e));
-    await writeHeartbeat();
-  } catch (e) {
-    console.error("tick", e);
-  }
+  if (tickPromise) return;
+  const run = (async () => {
+    // Distributed lock prevents duplicate notifications across overlapping ticks or multi-replica deployments
+    const acquired = await connection
+      .set(TICK_LOCK_KEY, WORKER_INSTANCE_ID, "PX", TICK_LOCK_TTL_MS, "NX")
+      .catch(() => null);
+    if (acquired !== "OK") {
+      await writeHeartbeat().catch(() => null);
+      return;
+    }
+
+    try {
+      await reminders();
+      await followups();
+      await expireWaitlist();
+      await purgeExpiredTokens();
+      await pullGoogle().catch((e) => console.error("[worker:google]", sanitizeLogError(e)));
+      await writeHeartbeat();
+    } catch (e) {
+      console.error("[worker:tick]", sanitizeLogError(e));
+    } finally {
+      // Release lock only if still owned by this instance
+      await connection
+        .eval(
+          'if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("del", KEYS[1]) else return 0 end',
+          1,
+          TICK_LOCK_KEY,
+          WORKER_INSTANCE_ID,
+        )
+        .catch(() => null);
+    }
+  })();
+
+  tickPromise = run.finally(() => {
+    tickPromise = null;
+  });
+  await tickPromise;
 }
 
-void PaymentStatus;
-void TZ_OFFSET_CHECK;
-
 console.log("Apnutri worker iniciado");
-void writeHeartbeat();
+void writeHeartbeat().catch(() => null);
 void tick();
 const tickInterval = setInterval(() => {
   void tick();
@@ -363,13 +526,20 @@ async function shutdown(signal: string) {
   shuttingDown = true;
   console.log(`Apnutri worker encerrando (${signal})...`);
   clearInterval(tickInterval);
+
+  const forceTimer = setTimeout(() => {
+    console.error("[worker] timeout no graceful shutdown, forçando saída.");
+    process.exit(1);
+  }, 15_000);
+  forceTimer.unref();
+
   await Promise.allSettled([
+    tickPromise || Promise.resolve(),
     ...workers.map((w) => w.close()),
-    calendarQ.close(),
-    waitlistQ.close(),
   ]);
   await connection.quit().catch(() => connection.disconnect());
   await prisma.$disconnect().catch(() => null);
+  clearTimeout(forceTimer);
   process.exit(0);
 }
 

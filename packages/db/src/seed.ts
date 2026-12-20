@@ -438,11 +438,15 @@ async function main() {
   }
 
   const adminEmail = (process.env.ADMIN_EMAIL || "nutri@apnutri.local").toLowerCase();
-  const adminPassword = process.env.ADMIN_PASSWORD || "ApnutriAdmin!123";
+  const configuredPassword = process.env.ADMIN_PASSWORD?.trim();
   const adminName = process.env.ADMIN_NAME || "Nutricionista";
 
   const existing = await prisma.user.findUnique({ where: { email: adminEmail } });
   if (!existing) {
+    if (process.env.NODE_ENV === "production" && (!configuredPassword || configuredPassword.length < 12 || configuredPassword === "troque-esta-senha")) {
+      throw new Error("Defina ADMIN_PASSWORD forte (mínimo 12 caracteres) no .env antes do seed em produção.");
+    }
+    const adminPassword = configuredPassword || randomBytes(16).toString("base64url");
     const userId = randomBytes(16).toString("hex");
     const accountId = randomBytes(16).toString("hex");
     const password = await hash(adminPassword, 12);
@@ -465,7 +469,11 @@ async function main() {
         },
       },
     });
-    console.log(`Admin criado: ${adminEmail}`);
+    if (!configuredPassword) {
+      console.warn(`Admin criado em modo dev (${adminEmail}) com senha aleatória gerada: ${adminPassword}`);
+    } else {
+      console.log(`Admin criado: ${adminEmail}`);
+    }
   }
 
   const foodCount = await prisma.food.count();

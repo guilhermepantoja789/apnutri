@@ -5,15 +5,16 @@ export const RecipesSchema = z.object({
   recipes: z
     .array(
       z.object({
-        title: z.string().min(2),
-        mealName: z.string().optional(),
+        title: z.string().min(2).max(160),
+        mealName: z.string().max(80).optional(),
         prepTimeMin: z.number().int().min(1).max(180),
-        ingredients: z.array(z.string()).min(1),
-        steps: z.array(z.string()).min(1),
-        tip: z.string().optional(),
+        ingredients: z.array(z.string().max(160)).min(1).max(25),
+        steps: z.array(z.string().max(400)).min(1).max(20),
+        tip: z.string().max(300).optional(),
       }),
     )
-    .min(1),
+    .min(1)
+    .max(8),
 });
 
 export type GeneratedRecipes = z.infer<typeof RecipesSchema>;

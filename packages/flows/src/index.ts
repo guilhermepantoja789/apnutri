@@ -37,8 +37,19 @@ export type StepResult = {
   gotoFlow?: string;
 };
 
+const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const MAX_INPUT_LEN = 2000;
+const MAX_DATA_KEYS = 60;
+
+function isSafeFieldKey(key: string | undefined): key is string {
+  return Boolean(key && /^[a-zA-Z0-9_]+$/.test(key) && !FORBIDDEN_KEYS.has(key));
+}
+
 function interpolate(text: string, data: Record<string, unknown>) {
-  return text.replace(/\{([a-zA-Z0-9_]+)\}/g, (_, key) => String(data[key] ?? ""));
+  return text.replace(/\{([a-zA-Z0-9_]+)\}/g, (_, key: string) => {
+    if (!isSafeFieldKey(key) || !Object.prototype.hasOwnProperty.call(data, key)) return "";
+    return String(data[key] ?? "");
+  });
 }
 
 export function getNode(def: FlowDefinition, id: string) {
@@ -60,15 +71,16 @@ export function applyInput(
   const node = getNode(def, currentNodeId);
   if (!node) throw new Error("Nó atual inexistente");
 
-  const nextData = { ...data };
+  const safeInput = input.slice(0, MAX_INPUT_LEN);
+  const nextData: Record<string, unknown> = Object.assign(Object.create(null), data);
   let nextId: string | undefined;
   let pendingAction: string | undefined;
   let gotoFlow: string | undefined;
 
   if (node.type === "buttons" || node.type === "list") {
     const match =
-      node.options?.find((o) => o.label.toLowerCase() === input.toLowerCase()) ||
-      node.options?.[Number(input) - 1];
+      node.options?.find((o) => o.label.toLowerCase() === safeInput.toLowerCase()) ||
+      node.options?.[Number(safeInput) - 1];
     if (!match) {
       return {
         node,
@@ -79,7 +91,7 @@ export function applyInput(
             options: node.options?.map((o, i) => ({ id: String(i + 1), title: o.label })),
           },
         ],
-        data: nextData,
+        data: { ...nextData },
         currentNodeId: node.id,
         completed: false,
       };
@@ -89,25 +101,33 @@ export function applyInput(
     else if (match.action) pendingAction = match.action;
     nextId = match.next;
   } else if (node.type === "question") {
-    if (node.field) nextData[node.field] = input;
-    nextData.lastAnswer = input;
+    if (isSafeFieldKey(node.field) && Object.keys(nextData).length < MAX_DATA_KEYS) {
+      nextData[node.field] = safeInput;
+    }
+    nextData.lastAnswer = safeInput;
     nextId = node.next;
   } else if (node.type === "condition" && node.condition) {
-    const value = String(nextData[node.condition.field] ?? "");
+    const condField = node.condition.field;
+    const value =
+      isSafeFieldKey(condField) && Object.prototype.hasOwnProperty.call(nextData, condField)
+        ? String(nextData[condField] ?? "")
+        : "";
     nextId = value === node.condition.equals ? node.condition.then : node.condition.else;
   } else if (node.type === "action") {
-    nextData.lastChoiceId = input;
-    nextData.lastAnswer = input;
+    nextData.lastChoiceId = safeInput;
+    nextData.lastAnswer = safeInput;
     nextId = node.next;
   } else {
     nextId = node.next;
   }
 
+  const plainNextData: Record<string, unknown> = { ...nextData };
+
   if (gotoFlow) {
     return {
       node,
       messages: [],
-      data: nextData,
+      data: plainNextData,
       currentNodeId: node.id,
       completed: false,
       gotoFlow,
@@ -116,7 +136,7 @@ export function applyInput(
   }
 
   if (!nextId) {
-    const rendered = renderNode(def, node, nextData);
+    const rendered = renderNode(def, node, plainNextData);
     return { ...rendered, completed: node.type === "message" && !node.next, pendingAction };
   }
 
@@ -125,14 +145,14 @@ export function applyInput(
     return {
       node,
       messages: [{ type: "text", text: "Fluxo encerrado." }],
-      data: nextData,
+      data: plainNextData,
       currentNodeId: node.id,
       completed: true,
       pendingAction,
     };
   }
 
-  const rendered = renderNode(def, nextNode, nextData);
+  const rendered = renderNode(def, nextNode, plainNextData);
   return { ...rendered, pendingAction: pendingAction || rendered.pendingAction };
 }
 
@@ -169,6 +189,21 @@ export function renderNode(def: FlowDefinition, node: FlowNode, data: Record<str
 
 export function parseDefinition(raw: unknown): FlowDefinition {
   const def = raw as FlowDefinition;
-  if (!def?.start || !Array.isArray(def.nodes)) throw new Error("Definição de fluxo inválida");
+  if (!def || typeof def.start !== "string" || !def.start || !Array.isArray(def.nodes) || def.nodes.length === 0 || def.nodes.length > 200) {
+    throw new Error("Definição de fluxo inválida");
+  }
+  const seen = new Set<string>();
+  for (const n of def.nodes) {
+    if (!n || typeof n.id !== "string" || !n.id || seen.has(n.id)) {
+      throw new Error("Definição de fluxo inválida");
+    }
+    seen.add(n.id);
+    if (n.field && !isSafeFieldKey(n.field)) {
+      throw new Error(`Campo de fluxo não permitido: ${n.field}`);
+    }
+  }
+  if (!seen.has(def.start)) {
+    throw new Error("Nó inicial inexistente na definição do fluxo");
+  }
   return def;
 }

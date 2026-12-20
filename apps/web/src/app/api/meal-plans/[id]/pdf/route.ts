@@ -4,10 +4,15 @@ import { isStaffRole } from "@/lib/admin-labels";
 import { prisma } from "@apnutri/db";
 import { getSettings } from "@/lib/settings";
 import { renderMealPlanPdfBuffer } from "@/lib/meal-plan-pdf";
+import { rateLimit } from "@/lib/rate-limit";
 
 export async function GET(_req: NextRequest, context: { params: Promise<{ id: string }> }) {
   const auth = await getAuthenticatedApiUser();
   if (!auth) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
+
+  if (!(await rateLimit(`pdf:${auth.user.id}`, 20, 60))) {
+    return NextResponse.json({ error: "Muitas gerações de PDF. Aguarde alguns segundos." }, { status: 429 });
+  }
 
   const { id } = await context.params;
   const plan = await prisma.mealPlan.findUnique({

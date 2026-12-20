@@ -1,11 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedApiUser } from "@/lib/session";
 import { isStaffRole } from "@/lib/admin-labels";
-import { prisma } from "@apnutri/db";
+import { prisma, signFileAccessToken } from "@apnutri/db";
 import { getSettings } from "@/lib/settings";
 import { renderMealPlanPdfBuffer } from "@/lib/meal-plan-pdf";
 import { saveBufferUpload } from "@/lib/uploads";
-import { getConfigFromEnv, sendDocumentByLink, sendText } from "@apnutri/whatsapp";
+import {
+  getConfigFromEnv,
+  sendDocumentByLink,
+  sendDocumentByMediaId,
+  sendText,
+  uploadMetaMedia,
+} from "@apnutri/whatsapp";
 import { sendPushToUser } from "@/lib/push";
 import { emitWebhookEvent } from "@/lib/webhooks";
 
@@ -67,14 +73,19 @@ export async function POST(_req: NextRequest, context: { params: Promise<{ id: s
   const wa = getConfigFromEnv();
   const appUrl = (process.env.APP_URL || "http://localhost:3000").replace(/\/$/, "");
   if (wa && plan.patient.phone) {
+    const filename = `${plan.title.slice(0, 40)}.pdf`;
+    const caption = `Seu novo plano alimentar "${plan.title}" está disponível também no app (${appUrl}/conta/plano).`;
     try {
-      await sendDocumentByLink(
-        wa,
-        plan.patient.phone,
-        `${appUrl}${filePath}`,
-        `${plan.title.slice(0, 40)}.pdf`,
-        `Seu novo plano alimentar "${plan.title}" está disponível também no app (${appUrl}/conta/plano).`,
-      );
+      if ((wa.provider || "meta") === "meta") {
+        // Upload directly to Meta Media API so clinical PDFs are NEVER publicly exposed
+        const mediaId = await uploadMetaMedia(wa, pdfBuffer, "application/pdf", filename);
+        await sendDocumentByMediaId(wa, plan.patient.phone, mediaId, filename, caption);
+      } else {
+        // Short-lived signed URL (5 min) for Evolution/WAHA
+        const relativePath = filePath.replace(/^\/api\/files\//, "");
+        const token = signFileAccessToken(relativePath, 300);
+        await sendDocumentByLink(wa, plan.patient.phone, `${appUrl}${filePath}?token=${encodeURIComponent(token)}`, filename, caption);
+      }
       whatsappSent = true;
     } catch {
       await sendText(

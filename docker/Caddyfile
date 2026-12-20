@@ -6,31 +6,42 @@
 }
 
 :80 {
+  encode gzip zstd
+
+  request_body {
+    max_size 15MB
+  }
+
+  header {
+    X-Content-Type-Options "nosniff"
+    X-Frame-Options "DENY"
+    Referrer-Policy "strict-origin-when-cross-origin"
+    -Server
+  }
+
+  handle /caddy-health {
+    header Cache-Control "no-store"
+    respond "ok" 200
+  }
+
   @health path /api/health
   header @health Cache-Control "no-store"
 
-  handle_path /uploads/* {
-    root * /data/uploads
-    @m4a path *.m4a /chat-audio/*.mp4
-    header @m4a Content-Type "audio/mp4"
-    @wav path *.wav
-    header @wav Content-Type "audio/wav"
-    @mp3 path *.mp3
-    header @mp3 Content-Type "audio/mpeg"
-    @aac path *.aac
-    header @aac Content-Type "audio/aac"
-    @ogg path *.ogg
-    header @ogg Content-Type "audio/ogg"
-    @webmaudio path /chat-audio/*.webm
-    header @webmaudio Content-Type "audio/webm"
+  # Only public brand assets (clinic logo) may be served statically.
+  # All clinical uploads (plans, BIA reports, meals, proofs, chat audio/media) are served via authenticated /api/files.
+  handle_path /uploads/brand/* {
+    root * /srv/uploads/brand
+    header Cache-Control "public, max-age=86400"
+    header X-Content-Type-Options "nosniff"
     file_server
   }
 
-  handle {
-    encode gzip zstd
-    reverse_proxy app:3000 {
-      header_up X-Forwarded-Host {host}
-      flush_interval -1
-    }
+  handle /uploads/* {
+    respond "Forbidden" 403
+  }
+
+  reverse_proxy app:3000 {
+    header_up X-Forwarded-Host {host}
+    flush_interval -1
   }
 }

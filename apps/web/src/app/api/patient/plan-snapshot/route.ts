@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getSession } from "@/lib/session";
+import { getAuthenticatedApiUser } from "@/lib/session";
 import { prisma } from "@apnutri/db";
 import { buildShoppingList, summarizeMealPlan } from "@apnutri/nutrition";
 
@@ -9,11 +9,11 @@ import { buildShoppingList, summarizeMealPlan } from "@apnutri/nutrition";
  * so the patient can consult their plan & shopping list offline.
  */
 export async function GET() {
-  const session = await getSession();
-  if (!session) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
+  const auth = await getAuthenticatedApiUser();
+  if (!auth) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
 
   const plan = await prisma.mealPlan.findFirst({
-    where: { patientId: session.user.id, publishedAt: { not: null } },
+    where: { patientId: auth.user.id, publishedAt: { not: null } },
     orderBy: { publishedAt: "desc" },
     include: {
       meals: {

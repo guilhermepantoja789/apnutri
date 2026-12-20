@@ -4,11 +4,17 @@ import { isStaffRole } from "@/lib/admin-labels";
 import { parseBiaCsv } from "@apnutri/nutrition";
 import { MeasurementSource, prisma } from "@apnutri/db";
 import { emitWebhookEvent } from "@/lib/webhooks";
+import { rateLimit } from "@/lib/rate-limit";
+
+const MAX_CSV_UPLOAD_BYTES = 2 * 1024 * 1024;
 
 export async function POST(req: NextRequest) {
   const auth = await getAuthenticatedApiUser();
   if (!auth || !isStaffRole(auth.user.role)) {
     return NextResponse.json({ error: "Acesso restrito" }, { status: 403 });
+  }
+  if (!(await rateLimit(`bia:csv:${auth.user.id}`, 30, 600))) {
+    return NextResponse.json({ error: "Muitas importações. Aguarde alguns minutos." }, { status: 429 });
   }
 
   const formData = await req.formData();
@@ -18,6 +24,9 @@ export async function POST(req: NextRequest) {
 
   if (!(file instanceof File)) {
     return NextResponse.json({ error: "Envie um arquivo CSV de bioimpedância." }, { status: 400 });
+  }
+  if (file.size > MAX_CSV_UPLOAD_BYTES) {
+    return NextResponse.json({ error: "CSV excede o limite de 2 MB." }, { status: 400 });
   }
   const text = await file.text();
   const records = parseBiaCsv(text);

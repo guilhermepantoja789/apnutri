@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { usePathname } from "next/navigation";
 import { Cookie } from "lucide-react";
 import { LegalLink } from "@/components/legal-link";
 import { DEFAULT_PRIVACY_PATH, DEFAULT_TERMS_PATH } from "@/lib/legal";
@@ -14,19 +15,41 @@ export function ConsentBanner({
   privacyUrl?: string;
   termsUrl?: string;
 }) {
+  const pathname = usePathname() || "/";
   const [open, setOpen] = useState(false);
+  const [hasChoice, setHasChoice] = useState(false);
+
+  const isClinicalOrAdmin = pathname.startsWith("/conta") || pathname.startsWith("/admin");
 
   useEffect(() => {
-    setOpen(!localStorage.getItem("apnutri-consent"));
+    const stored = localStorage.getItem("apnutri-consent");
+    setHasChoice(Boolean(stored));
+    setOpen(!stored);
   }, []);
 
-  if (!open) return null;
+  if (isClinicalOrAdmin) return null;
 
   function choose(value: "all" | "metrics" | "denied") {
     localStorage.setItem("apnutri-consent", value);
     window.dispatchEvent(new Event("apnutri-consent-updated"));
+    setHasChoice(true);
     setOpen(false);
     window.location.reload();
+  }
+
+  if (!open) {
+    if (!hasChoice) return null;
+    return (
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        aria-label="Gerenciar preferências de cookies"
+        className="hide-on-keyboard fixed bottom-3 left-3 z-40 inline-flex items-center gap-1.5 rounded-full border border-[color-mix(in_oklab,var(--ink)_12%,transparent)] bg-[var(--surface)]/90 px-3 py-1.5 text-[11px] font-medium text-[var(--muted)] shadow-sm backdrop-blur transition hover:text-[var(--ink)]"
+      >
+        <Cookie className="h-3.5 w-3.5" />
+        Cookies
+      </button>
+    );
   }
 
   return (
@@ -39,7 +62,7 @@ export function ConsentBanner({
           <div className="min-w-0 flex-1">
             <p className="text-xs leading-relaxed text-[var(--muted)] sm:text-sm">
               {text ||
-                "Usamos cookies e tags de medição (Google e Meta) para entender o que funciona. Você escolhe o que aceitar."}{" "}
+                "Usamos cookies e tags de medição (Google e Meta) apenas nas páginas públicas. Você escolhe o que aceitar e pode revogar a qualquer momento."}{" "}
               Consulte nossa{" "}
               <LegalLink href={privacyUrl} fallback={DEFAULT_PRIVACY_PATH} className="font-medium text-[var(--ink)] underline">
                 Política de Privacidade

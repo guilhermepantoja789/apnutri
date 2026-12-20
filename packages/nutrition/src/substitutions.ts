@@ -51,11 +51,11 @@ function roundPracticalHalf(n: number): number {
 function chooseBestMeasure(measures: FoodMeasureRef[] | undefined, targetGrams: number) {
   if (!measures || measures.length === 0) return undefined;
   let best:
-    | { id: string; label: string; quantity: number; gramsPerUnit: number; effectiveGrams: number; errorPct: number }
+    | { id: string; label: string; quantity: number; gramsPerUnit: number; effectiveGrams: number; errorPct: number; score: number }
     | undefined;
 
   for (const m of measures) {
-    if (m.grams <= 0) continue;
+    if (!Number.isFinite(m.grams) || m.grams <= 0) continue;
     const rawQty = targetGrams / m.grams;
     if (rawQty < 0.35 || rawQty > 12) continue;
     const quantity = roundPracticalHalf(rawQty);
@@ -63,7 +63,7 @@ function chooseBestMeasure(measures: FoodMeasureRef[] | undefined, targetGrams: 
     const errorPct = Math.abs(effectiveGrams - targetGrams) / Math.max(1, targetGrams);
     const preferencePenalty = m.isDefault ? -0.02 : 0;
     const score = errorPct + preferencePenalty;
-    if (!best || score < best.errorPct + (m.isDefault ? -0.02 : 0)) {
+    if (!best || score < best.score) {
       best = {
         id: m.id,
         label: m.label,
@@ -71,6 +71,7 @@ function chooseBestMeasure(measures: FoodMeasureRef[] | undefined, targetGrams: 
         gramsPerUnit: m.grams,
         effectiveGrams,
         errorPct,
+        score,
       };
     }
   }
