@@ -46,8 +46,14 @@ const getAdminShellData = cache(async (userId: string, role: "ADMIN" | "NUTRITIO
   };
 });
 
-export async function AdminShell({ children }: { children: React.ReactNode }) {
-  const session = await requireStaff();
+export async function AdminShell({
+  children,
+  allowWithout2fa = false,
+}: {
+  children: React.ReactNode;
+  allowWithout2fa?: boolean;
+}) {
+  const session = await requireStaff({ allowWithout2fa });
   const data = await getAdminShellData(session.user.id, session.role);
 
   return (
