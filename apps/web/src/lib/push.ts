@@ -1,5 +1,24 @@
 import webpush from "web-push";
-import { prisma } from "@apnutri/db";
+import { assertSafeUrl, decryptSecret, prisma } from "@apnutri/db";
+
+export const ALLOWED_PUSH_HOST_PATTERNS = [
+  /^fcm\.googleapis\.com$/,
+  /^android\.googleapis\.com$/,
+  /^updates\.push\.services\.mozilla\.com$/,
+  /^updates-autopush\.stage\.mozaws\.net$/,
+  /^web\.push\.apple\.com$/,
+  /\.push\.apple\.com$/,
+  /\.notify\.windows\.com$/,
+  /^wns2-[a-z0-9-]+\.notify\.windows\.com$/,
+];
+
+export async function assertValidPushEndpoint(endpoint: string): Promise<URL> {
+  return assertSafeUrl(endpoint, {
+    allowHttp: false,
+    allowPrivate: false,
+    allowedHostPatterns: ALLOWED_PUSH_HOST_PATTERNS,
+  });
+}
 
 function configured() {
   return Boolean(process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY);
@@ -25,8 +44,12 @@ export async function sendPushToUser(userId: string, title: string, body: string
   await Promise.all(
     subs.map(async (s) => {
       try {
+        await assertValidPushEndpoint(s.endpoint);
         await webpush.sendNotification(
-          { endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } },
+          {
+            endpoint: s.endpoint,
+            keys: { p256dh: decryptSecret(s.p256dh), auth: decryptSecret(s.auth) },
+          },
           JSON.stringify({ title, body, url }),
         );
       } catch (err: unknown) {

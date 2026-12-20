@@ -3,6 +3,7 @@ import { readFile } from "fs/promises";
 import path from "path";
 import sharp from "sharp";
 import { ImageResponse } from "next/og";
+import { assertSafeUrl } from "@apnutri/db";
 import type { Branding } from "@/lib/settings";
 import { uploadRoot } from "@/lib/uploads";
 
@@ -50,6 +51,11 @@ async function resolveLogoSource(
     return buf ? { buffer: buf, isBuiltInIcon: false } : null;
   }
 
+  if (targetUrl.startsWith("/api/files/brand/")) {
+    const buf = await readSafeFile(uploadRoot(), `brand/${targetUrl.slice("/api/files/brand/".length)}`);
+    return buf ? { buffer: buf, isBuiltInIcon: false } : null;
+  }
+
   if (targetUrl.startsWith("/")) {
     for (const dir of getPublicDirs()) {
       const buf = await readSafeFile(dir, targetUrl);
@@ -58,11 +64,13 @@ async function resolveLogoSource(
     return null;
   }
 
-  if (targetUrl.startsWith("https://") || targetUrl.startsWith("http://")) {
+  if (targetUrl.startsWith("https://")) {
     try {
+      await assertSafeUrl(targetUrl, { allowHttp: false, allowPrivate: false });
       const res = await fetch(targetUrl, {
         signal: AbortSignal.timeout(4500),
         headers: { Accept: "image/*" },
+        redirect: "error",
       });
       if (!res.ok) return null;
       const contentLength = Number(res.headers.get("content-length") || 0);

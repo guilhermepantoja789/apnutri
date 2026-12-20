@@ -38,16 +38,27 @@ export async function bookAppointment(formData: FormData) {
       txid: pixTxid,
     });
   }
-  const appt = await prisma.appointment.create({
-    data: {
-      patientId: session.user.id,
-      typeId,
-      start,
-      end,
-      pixPayload,
-      pixTxid,
-      paymentStatus: type.priceCents > 0 ? PaymentStatus.PENDING : PaymentStatus.WAIVED,
-    },
+  const appt = await prisma.$transaction(async (tx) => {
+    const overlap = await tx.appointment.findFirst({
+      where: {
+        start: { lt: end },
+        end: { gt: start },
+        status: { in: [AppointmentStatus.SCHEDULED, AppointmentStatus.CONFIRMED] },
+      },
+      select: { id: true },
+    });
+    if (overlap) throw new Error("Horário recém-reservado por outro paciente. Escolha outro horário.");
+    return tx.appointment.create({
+      data: {
+        patientId: session.user.id,
+        typeId,
+        start,
+        end,
+        pixPayload,
+        pixTxid,
+        paymentStatus: type.priceCents > 0 ? PaymentStatus.PENDING : PaymentStatus.WAIVED,
+      },
+    });
   });
   await calendarQueue().add("upsert", { appointmentId: appt.id }).catch(() => null);
   await emitWebhookEvent("appointment.created", { appointmentId: appt.id, patientId: session.user.id, start: appt.start });
@@ -180,7 +191,8 @@ export async function joinChallenge(formData: FormData) {
 export async function checkInChallenge(formData: FormData) {
   const session = await requirePatient();
   const challengeId = String(formData.get("challengeId"));
-  const increment = Number(formData.get("increment") || 1);
+  const rawInc = Number(formData.get("increment") || 1);
+  const increment = Number.isFinite(rawInc) ? Math.min(100, Math.max(1, Math.round(rawInc))) : 1;
   await prisma.challengeParticipation.upsert({
     where: { challengeId_patientId: { challengeId, patientId: session.user.id } },
     update: { progress: { increment }, streakDays: { increment: 1 } },
@@ -217,33 +229,111 @@ export async function exportMyData() {
   const session = await requirePatient();
   const data = await prisma.user.findUnique({
     where: { id: session.user.id },
-    include: {
-      profile: true,
+    select: {
+      id: true,
+      name: true,
+      email: true,
+      phone: true,
+      dateOfBirth: true,
+      timezone: true,
+      lgpdConsentAt: true,
+      createdAt: true,
+      updatedAt: true,
+      // Explicitly omit OAuth credentials (withingsAccessToken, withingsRefreshToken)
+      profile: {
+        select: {
+          biologicalSex: true,
+          activityLevel: true,
+          occupation: true,
+          emergencyName: true,
+          emergencyPhone: true,
+          allergies: true,
+          restrictions: true,
+          communityOptIn: true,
+          communityAlias: true,
+          withingsUserId: true,
+        },
+      },
       appointments: true,
+      paymentProofs: true,
+      waitlist: true,
       anamnesis: true,
       measurements: true,
       energyCalculations: true,
+      goals: true,
       mealPlans: { include: { meals: { include: { items: true } } } },
       foodLogs: true,
       hydrationLogs: true,
       followUps: true,
+      directThread: { include: { messages: true } },
+      flowSessions: { include: { messages: true } },
+      feedComments: true,
       communityPosts: true,
+      consentRecords: true,
+      pushSubscriptions: { select: { id: true, createdAt: true } },
     },
   });
+
+  await prisma.auditLog
+    .create({
+      data: {
+        userId: session.user.id,
+        actorRole: "PATIENT",
+        action: "lgpd.dsar.export",
+        entity: "User",
+        entityId: session.user.id,
+      },
+    })
+    .catch(() => null);
+
   return JSON.stringify(data, null, 2);
 }
 
 export async function deleteMyAccount() {
   const session = await requirePatient();
+  const now = new Date();
   await prisma.$transaction([
     prisma.session.deleteMany({ where: { userId: session.user.id } }),
+    prisma.account.deleteMany({ where: { userId: session.user.id } }),
+    prisma.twoFactor.deleteMany({ where: { userId: session.user.id } }),
+    prisma.pushSubscription.deleteMany({ where: { userId: session.user.id } }),
+    prisma.flowSession.updateMany({
+      where: { userId: session.user.id },
+      data: { phone: null },
+    }),
+    prisma.patientProfile.updateMany({
+      where: { userId: session.user.id },
+      data: {
+        occupation: null,
+        emergencyName: null,
+        emergencyPhone: null,
+        communityOptIn: false,
+        communityAlias: null,
+        withingsUserId: null,
+        withingsAccessToken: null,
+        withingsRefreshToken: null,
+        withingsTokenExpiry: null,
+      },
+    }),
     prisma.user.update({
       where: { id: session.user.id },
       data: {
-        deletedAt: new Date(),
+        deletedAt: now,
         email: `deleted-${session.user.id}@invalid.local`,
         phone: null,
+        dateOfBirth: null,
+        image: null,
         name: "Conta excluída",
+      },
+    }),
+    prisma.auditLog.create({
+      data: {
+        userId: session.user.id,
+        actorRole: "PATIENT",
+        action: "lgpd.account.anonymized",
+        entity: "User",
+        entityId: session.user.id,
+        meta: { clinicalRecordsRetainedByLaw: true },
       },
     }),
   ]);

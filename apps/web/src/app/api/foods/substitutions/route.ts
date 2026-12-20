@@ -1,11 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getSession } from "@/lib/session";
+import { getAuthenticatedApiUser } from "@/lib/session";
 import { prisma } from "@apnutri/db";
 import { suggestSubstitutions, type SubstitutionMode } from "@apnutri/nutrition";
 
 export async function GET(req: NextRequest) {
-  const session = await getSession();
-  if (!session) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
+  const auth = await getAuthenticatedApiUser();
+  if (!auth) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
 
   const foodId = req.nextUrl.searchParams.get("foodId") || "";
   const grams = Number(req.nextUrl.searchParams.get("grams") || 100);

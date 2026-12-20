@@ -1,7 +1,4 @@
 import { NextRequest, NextResponse } from "next/server";
-import { mkdir, writeFile } from "fs/promises";
-import path from "path";
-import { randomBytes } from "crypto";
 import {
   getConfigFromEnv,
   markRead,
@@ -9,23 +6,35 @@ import {
   sendButtons,
   sendList,
   sendText,
-  verifyMetaSignature,
+  verifyProviderWebhook,
   verifyWebhook,
 } from "@apnutri/whatsapp";
 import { analyzePlatePhoto, getAiConfigFromEnv } from "@apnutri/ai";
 import { handleTurn } from "@/lib/engine";
-import { FoodLogSource, PaymentStatus, prisma, searchFoods } from "@apnutri/db";
+import { assertSafeUrl, FoodLogSource, PaymentStatus, prisma, sanitizeLogError, searchFoods } from "@apnutri/db";
 import { nutrientsForGrams } from "@apnutri/nutrition";
 import { rateLimit } from "@/lib/rate-limit";
-import { uploadRoot } from "@/lib/uploads";
+import { MAX_UPLOAD_BYTES, saveBufferUpload } from "@/lib/uploads";
+import sharp from "sharp";
+
+const ALLOWED_META_MEDIA_HOSTS = [
+  /^graph\.facebook\.com$/,
+  /\.fbsbx\.com$/,
+  /\.facebook\.com$/,
+  /\.whatsapp\.net$/,
+];
 
 export async function GET(req: NextRequest) {
+  const expectedVerifyToken = process.env.WHATSAPP_VERIFY_TOKEN?.trim();
+  if (!expectedVerifyToken) {
+    return new NextResponse("forbidden", { status: 403 });
+  }
   const url = req.nextUrl;
   const challenge = verifyWebhook(
     url.searchParams.get("hub.mode"),
     url.searchParams.get("hub.verify_token"),
     url.searchParams.get("hub.challenge"),
-    process.env.WHATSAPP_VERIFY_TOKEN || "apnutri-verify",
+    expectedVerifyToken,
   );
   if (!challenge) return new NextResponse("forbidden", { status: 403 });
   return new NextResponse(challenge, { status: 200 });
@@ -47,11 +56,20 @@ function brazilianPhoneCandidates(raw: string): string[] {
 
 export async function POST(req: NextRequest) {
   const rawBody = await req.text();
-  const sig = req.headers.get("x-hub-signature-256");
   const config = getConfigFromEnv();
+  const provider = config?.provider || "meta";
 
-  if ((config?.provider || "meta") === "meta" && !verifyMetaSignature(rawBody, sig, process.env.WHATSAPP_APP_SECRET)) {
-    console.warn("[whatsapp webhook] Assinatura X-Hub-Signature-256 inválida");
+  const verified = verifyProviderWebhook({
+    provider,
+    rawBody,
+    headers: req.headers,
+    metaAppSecret: process.env.WHATSAPP_APP_SECRET,
+    evolutionWebhookSecret: process.env.EVOLUTION_WEBHOOK_SECRET || process.env.EVOLUTION_API_KEY,
+    wahaWebhookSecret: process.env.WAHA_WEBHOOK_SECRET || process.env.WAHA_API_KEY,
+  });
+
+  if (!verified) {
+    console.warn(`[whatsapp webhook] Assinatura/segredo inválido para provedor ${provider}`);
     return NextResponse.json({ error: "Assinatura inválida" }, { status: 401 });
   }
 
@@ -63,26 +81,26 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "JSON inválido" }, { status: 400 });
   }
 
-  const messages = parseIncoming(body);
+  const messages = parseIncoming(body, provider);
   if (!config) {
     console.warn("[whatsapp webhook] Ignorado: credenciais do provedor WhatsApp não configuradas no .env");
     return NextResponse.json({ ok: true, skipped: true });
   }
   if (messages.length > 0) {
-    console.log(`[whatsapp webhook] Recebida(s) ${messages.length} mensagem(ns) via ${config.provider || "meta"}`);
+    console.log(`[whatsapp webhook] Recebida(s) ${messages.length} mensagem(ns) via ${provider}`);
   }
 
   for (const msg of messages) {
     if (!(await rateLimit(`wa:${msg.from}`, 30, 60))) continue;
     await markRead(config, msg.messageId).catch((err) => {
-      console.error("[whatsapp webhook] Erro ao marcar como lida:", err instanceof Error ? err.message : err);
+      console.error("[whatsapp webhook] Erro ao marcar como lida:", sanitizeLogError(err));
     });
     const candidates = brazilianPhoneCandidates(msg.from);
     const user = candidates.length
-      ? await prisma.user.findFirst({ where: { phone: { in: candidates } } })
+      ? await prisma.user.findFirst({ where: { phone: { in: candidates }, deletedAt: null } })
       : null;
 
-    if (msg.imageId || msg.documentId) {
+    if ((msg.imageId || msg.documentId) && provider === "meta") {
       const mediaId = msg.imageId || msg.documentId!;
       const downloaded = await downloadWhatsappMedia(config.token, mediaId).catch(() => null);
       if (downloaded && user) {
@@ -103,13 +121,15 @@ export async function POST(req: NextRequest) {
         }
 
         // No pending Pix -> if it's an image, register in Diary (and analyze with AI if configured)
-        if (msg.imageId) {
+        if (msg.imageId && downloaded.mimeType.startsWith("image/")) {
           const aiConfig = getAiConfigFromEnv();
           if (aiConfig) {
             try {
+              // Strip EXIF before sending photo to AI
+              const cleanImgBuf = await sharp(downloaded.buf).rotate().jpeg({ quality: 85 }).toBuffer();
               const analysis = await analyzePlatePhoto(
                 aiConfig,
-                { mimeType: downloaded.mimeType, base64Data: downloaded.buf.toString("base64") },
+                { mimeType: "image/jpeg", base64Data: cleanImgBuf.toString("base64") },
                 msg.text,
               );
               let totalKcal = 0;
@@ -168,10 +188,7 @@ export async function POST(req: NextRequest) {
           await sendText(config, msg.from, out.text);
         }
       } catch (err) {
-        console.error(
-          `[whatsapp webhook] Falha ao enviar resposta para ${msg.from}:`,
-          err instanceof Error ? err.message : err,
-        );
+        console.error("[whatsapp webhook] Falha ao enviar resposta:", sanitizeLogError(err));
       }
     }
   }
@@ -180,19 +197,48 @@ export async function POST(req: NextRequest) {
 }
 
 async function downloadWhatsappMedia(token: string, mediaId: string) {
+  if (!/^\d{5,32}$/.test(mediaId)) {
+    throw new Error("mediaId inválido");
+  }
   const meta = await fetch(`https://graph.facebook.com/v21.0/${mediaId}`, {
     headers: { Authorization: `Bearer ${token}` },
+    signal: AbortSignal.timeout(10_000),
+    redirect: "error",
   });
   if (!meta.ok) throw new Error("media meta");
-  const json = (await meta.json()) as { url?: string; mime_type?: string };
+  const json = (await meta.json()) as { url?: string; mime_type?: string; file_size?: number };
   if (!json.url) throw new Error("no url");
-  const bin = await fetch(json.url, { headers: { Authorization: `Bearer ${token}` } });
+  if (json.file_size && json.file_size > MAX_UPLOAD_BYTES) throw new Error("media too large");
+
+  await assertSafeUrl(json.url, {
+    allowHttp: false,
+    allowPrivate: false,
+    allowedHostPatterns: ALLOWED_META_MEDIA_HOSTS,
+  });
+
+  const bin = await fetch(json.url, {
+    headers: { Authorization: `Bearer ${token}` },
+    signal: AbortSignal.timeout(15_000),
+    redirect: "error",
+  });
+  if (!bin.ok) throw new Error("media download failed");
+  const contentLength = Number(bin.headers.get("content-length") || 0);
+  if (contentLength > MAX_UPLOAD_BYTES) throw new Error("media too large");
+
   const buf = Buffer.from(await bin.arrayBuffer());
+  if (buf.length === 0 || buf.length > MAX_UPLOAD_BYTES) throw new Error("media size invalid");
+
   const mimeType = json.mime_type || "image/jpeg";
-  const ext = mimeType.includes("pdf") ? "pdf" : "jpg";
-  const name = `${randomBytes(12).toString("hex")}.${ext}`;
-  const dir = path.join(uploadRoot(), "proofs");
-  await mkdir(dir, { recursive: true });
-  await writeFile(path.join(dir, name), buf);
-  return { filePath: `/uploads/proofs/${name}`, buf, mimeType };
+  const ext = mimeType.includes("pdf")
+    ? "pdf"
+    : mimeType.includes("png")
+      ? "png"
+      : mimeType.includes("webp")
+        ? "webp"
+        : "jpg";
+
+  const filePath = await saveBufferUpload(buf, ext, "proofs", {
+    allowedExts: new Set(["pdf", "jpg", "jpeg", "png", "webp"]),
+  });
+  return { filePath, buf, mimeType };
 }

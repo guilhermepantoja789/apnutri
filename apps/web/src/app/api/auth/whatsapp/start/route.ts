@@ -4,9 +4,13 @@ import { randomInt } from "crypto";
 import { prisma } from "@apnutri/db";
 import { getConfigFromEnv, sendTemplate, sendText } from "@apnutri/whatsapp";
 import { digitsPhone } from "@/lib/utils";
-import { rateLimit } from "@/lib/rate-limit";
+import { getClientIp, rateLimit } from "@/lib/rate-limit";
 
 export async function POST(req: NextRequest) {
+  const ip = getClientIp(req);
+  if (!(await rateLimit(`otp:start:ip:${ip}`, 15, 600))) {
+    return NextResponse.json({ error: "Muitas tentativas. Aguarde um pouco." }, { status: 429 });
+  }
   const { phone } = await req.json();
   const normalized = digitsPhone(phone || "");
   if (normalized.length < 12) return NextResponse.json({ error: "WhatsApp inválido" }, { status: 400 });

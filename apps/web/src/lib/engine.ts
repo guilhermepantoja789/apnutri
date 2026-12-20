@@ -216,7 +216,7 @@ async function runAction(
   if (action === "cancel_appointment") {
     const id = String(data.appointmentId || data.lastChoiceId || "");
     const appt = await prisma.appointment.findUnique({ where: { id } });
-    if (!appt || (user && appt.patientId !== user.id)) {
+    if (!user || !appt || appt.patientId !== user.id) {
       extraMessages.push({ type: "text", text: "Não encontrei essa consulta." });
       return { data, extraMessages };
     }

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { randomBytes } from "crypto";
 import { CalendarSync, CheckCircle2, AlertTriangle } from "lucide-react";
 import { AdminShell } from "@/components/admin-shell";
 import { InlineNotice, PageHeader, SectionCard, StatusBadge } from "@/components/admin/ui";
@@ -6,6 +7,7 @@ import { requireAdmin } from "@/lib/session";
 import { prisma } from "@apnutri/db";
 import { googleAuthUrl } from "@/lib/google-calendar";
 import { getSettings } from "@/lib/settings";
+import { getRedis } from "@/lib/queue";
 import {
   DEFAULT_PRIVACY_PATH,
   DEFAULT_TERMS_PATH,
@@ -27,7 +29,11 @@ export default async function CalendarioPage({
     prisma.googleCalendarConnection.findUnique({ where: { userId: session.user.id } }),
     getSettings(),
   ]);
-  const url = googleAuthUrl(session.user.id);
+  const oauthNonce = randomBytes(24).toString("base64url");
+  const url = googleAuthUrl(oauthNonce);
+  if (url) {
+    await getRedis().set(`oauth:google:state:${oauthNonce}`, session.user.id, "EX", 600).catch(() => null);
+  }
   const appBaseUrl = getAppBaseUrl();
   const publicHomeUrl = appBaseUrl || "/";
   const publicPrivacyUrl = resolveAbsolutePublicUrl(

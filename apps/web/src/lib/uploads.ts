@@ -1,6 +1,9 @@
 import { mkdir, writeFile } from "fs/promises";
 import path from "path";
 import { randomBytes } from "crypto";
+import sharp from "sharp";
+
+export const MAX_UPLOAD_BYTES = 12 * 1024 * 1024; // 12 MB
 
 export function uploadRoot() {
   return process.env.UPLOAD_DIR || path.join(process.cwd(), "uploads");
@@ -21,23 +24,115 @@ const ALLOWED_EXT = new Set([
   "mp3",
 ]);
 
-export async function saveUpload(file: File, folder: string) {
-  const buf = Buffer.from(await file.arrayBuffer());
-  if (buf.length > 12 * 1024 * 1024) throw new Error("Arquivo maior que 12 MB");
-  const extFromName = (file.name.split(".").pop() || "").toLowerCase().replace(/[^a-z0-9]/g, "");
-  const extFromMime = (file.type.split("/").pop() || "").split(";")[0].toLowerCase().replace(/[^a-z0-9]/g, "");
-  const ext = ALLOWED_EXT.has(extFromName) ? extFromName : ALLOWED_EXT.has(extFromMime) ? extFromMime : "bin";
-  if (!ALLOWED_EXT.has(ext)) throw new Error("Tipo de arquivo não permitido");
-  return saveBufferUpload(buf, ext, folder);
+const RASTER_STRIP_EXIF = new Set(["png", "jpg", "jpeg", "webp"]);
+
+export function matchesMagicBytes(buf: Buffer, ext: string): boolean {
+  if (buf.length < 4) return ext === "csv" && buf.length > 0;
+  switch (ext) {
+    case "png":
+      return buf.length >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47;
+    case "jpg":
+    case "jpeg":
+      return buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+    case "webp":
+      return buf.length >= 12 && buf.subarray(0, 4).toString("ascii") === "RIFF" && buf.subarray(8, 12).toString("ascii") === "WEBP";
+    case "pdf":
+      return buf.subarray(0, 5).toString("ascii") === "%PDF-";
+    case "ogg":
+      return buf.subarray(0, 4).toString("ascii") === "OggS";
+    case "webm":
+      return buf[0] === 0x1a && buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3;
+    case "mp3":
+      return (
+        buf.subarray(0, 3).toString("ascii") === "ID3" ||
+        (buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0)
+      );
+    case "mp4":
+    case "m4a":
+    case "heic":
+      return buf.length >= 12 && buf.subarray(4, 8).toString("ascii") === "ftyp";
+    case "csv": {
+      // Reject binary NUL bytes and HTML/script tags at start
+      const sample = buf.subarray(0, Math.min(buf.length, 4096));
+      if (sample.includes(0x00)) return false;
+      const head = sample.toString("utf8").trimStart().toLowerCase();
+      return !head.startsWith("<!doctype") && !head.startsWith("<html") && !head.startsWith("<script");
+    }
+    default:
+      return false;
+  }
 }
 
-export async function saveBufferUpload(buf: Buffer, ext: string, folder: string) {
+export interface SaveUploadOptions {
+  allowedExts?: ReadonlySet<string>;
+  maxBytes?: number;
+}
+
+export async function saveUpload(file: File, folder: string, opts: SaveUploadOptions = {}) {
+  const maxBytes = opts.maxBytes ?? MAX_UPLOAD_BYTES;
+  // Check declared size BEFORE buffering into RAM to mitigate memory-exhaustion DoS
+  if (typeof file.size === "number" && file.size > maxBytes) {
+    throw new Error(`Arquivo maior que ${Math.round(maxBytes / (1024 * 1024))} MB`);
+  }
+  const buf = Buffer.from(await file.arrayBuffer());
+  if (buf.length === 0) throw new Error("Arquivo vazio");
+  if (buf.length > maxBytes) {
+    throw new Error(`Arquivo maior que ${Math.round(maxBytes / (1024 * 1024))} MB`);
+  }
+  const extFromName = (file.name.split(".").pop() || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  const extFromMime = (file.type.split("/").pop() || "").split(";")[0].toLowerCase().replace(/[^a-z0-9]/g, "");
+  const allowed = opts.allowedExts ?? ALLOWED_EXT;
+  const ext = allowed.has(extFromName) ? extFromName : allowed.has(extFromMime) ? extFromMime : "";
+  if (!ext || !ALLOWED_EXT.has(ext) || !allowed.has(ext)) {
+    throw new Error("Tipo de arquivo não permitido");
+  }
+  return saveBufferUpload(buf, ext, folder, opts);
+}
+
+export async function saveBufferUpload(
+  buf: Buffer,
+  ext: string,
+  folder: string,
+  opts: SaveUploadOptions = {},
+) {
+  const maxBytes = opts.maxBytes ?? MAX_UPLOAD_BYTES;
+  if (buf.length === 0) throw new Error("Arquivo vazio");
+  if (buf.length > maxBytes) {
+    throw new Error(`Arquivo maior que ${Math.round(maxBytes / (1024 * 1024))} MB`);
+  }
+
   const safeExt = ext.toLowerCase().replace(/[^a-z0-9]/g, "") || "bin";
-  if (!ALLOWED_EXT.has(safeExt)) throw new Error("Tipo de arquivo não permitido");
+  const allowed = opts.allowedExts ?? ALLOWED_EXT;
+  if (!ALLOWED_EXT.has(safeExt) || !allowed.has(safeExt)) {
+    throw new Error("Tipo de arquivo não permitido");
+  }
+  if (!matchesMagicBytes(buf, safeExt)) {
+    throw new Error("Conteúdo do arquivo não corresponde ao tipo declarado");
+  }
+
+  let outputBuf = buf;
+  // Strip EXIF/GPS metadata from raster images (LGPD privacy) while preserving orientation
+  if (RASTER_STRIP_EXIF.has(safeExt)) {
+    try {
+      const pipeline = sharp(buf, { failOn: "error" }).rotate();
+      if (safeExt === "png") outputBuf = await pipeline.png().toBuffer();
+      else if (safeExt === "webp") outputBuf = await pipeline.webp({ quality: 88 }).toBuffer();
+      else outputBuf = await pipeline.jpeg({ quality: 88, mozjpeg: true }).toBuffer();
+    } catch {
+      throw new Error("Imagem inválida ou corrompida");
+    }
+  }
+
   const safeFolder = folder.replace(/[^a-zA-Z0-9_-]/g, "");
+  if (!safeFolder) throw new Error("Diretório de upload inválido");
   const name = `${randomBytes(12).toString("hex")}.${safeExt}`;
   const dir = path.join(uploadRoot(), safeFolder);
   await mkdir(dir, { recursive: true });
-  await writeFile(path.join(dir, name), buf);
-  return `/uploads/${safeFolder}/${name}`;
+  await writeFile(path.join(dir, name), outputBuf, { mode: 0o600 });
+
+  // Only brand assets remain publicly served; all clinical/user uploads go through authenticated /api/files
+  if (safeFolder === "brand") {
+    return `/uploads/brand/${name}`;
+  }
+  return `/api/files/${safeFolder}/${name}`;
 }

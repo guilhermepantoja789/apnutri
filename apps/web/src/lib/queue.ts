@@ -1,13 +1,28 @@
-import { Queue } from "bullmq";
+import { Queue, type JobsOptions } from "bullmq";
 import IORedis from "ioredis";
+import { sanitizeLogError } from "@apnutri/db";
 
 const url = process.env.REDIS_URL || "redis://127.0.0.1:6379";
 
 let connection: IORedis | null = null;
+const queues = new Map<string, Queue>();
+
+const DEFAULT_JOB_OPTIONS: JobsOptions = {
+  attempts: 5,
+  backoff: { type: "exponential", delay: 2000 },
+  removeOnComplete: { age: 86_400, count: 1000 },
+  removeOnFail: { age: 604_800, count: 5000 },
+};
 
 export function getRedis() {
   if (!connection) {
-    connection = new IORedis(url, { maxRetriesPerRequest: null });
+    connection = new IORedis(url, {
+      maxRetriesPerRequest: null,
+      enableReadyCheck: true,
+    });
+    connection.on("error", (err) => {
+      console.error("[redis] erro de conexão:", sanitizeLogError(err));
+    });
   }
   return connection;
 }
@@ -22,22 +37,34 @@ export const JOBS = {
   webhooks: "webhooks",
 } as const;
 
+function getSingletonQueue(name: string): Queue {
+  let q = queues.get(name);
+  if (!q) {
+    q = new Queue(name, {
+      connection: getRedis(),
+      defaultJobOptions: DEFAULT_JOB_OPTIONS,
+    });
+    queues.set(name, q);
+  }
+  return q;
+}
+
 export function webhooksQueue() {
-  return new Queue(JOBS.webhooks, { connection: getRedis() });
+  return getSingletonQueue(JOBS.webhooks);
 }
 
 export function whatsappQueue() {
-  return new Queue(JOBS.whatsapp, { connection: getRedis() });
+  return getSingletonQueue(JOBS.whatsapp);
 }
 
 export function pushQueue() {
-  return new Queue(JOBS.push, { connection: getRedis() });
+  return getSingletonQueue(JOBS.push);
 }
 
 export function calendarQueue() {
-  return new Queue(JOBS.calendar, { connection: getRedis() });
+  return getSingletonQueue(JOBS.calendar);
 }
 
 export function waitlistQueue() {
-  return new Queue(JOBS.waitlist, { connection: getRedis() });
+  return getSingletonQueue(JOBS.waitlist);
 }

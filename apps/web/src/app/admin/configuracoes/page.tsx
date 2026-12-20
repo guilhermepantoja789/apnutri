@@ -7,7 +7,7 @@ import SegurancaClient from "./ui";
 export const dynamic = "force-dynamic";
 
 export default async function ConfigPage() {
-  const session = await requireStaff();
+  const session = await requireStaff({ allowWithout2fa: true });
   const user = await prisma.user.findUnique({
     where: { id: session.user.id },
     select: { email: true, twoFactorEnabled: true },

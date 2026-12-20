@@ -1,30 +1,43 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getSession } from "@/lib/session";
+import sharp from "sharp";
+import { getAuthenticatedApiUser } from "@/lib/session";
 import { analyzePlatePhoto, getAiConfigFromEnv } from "@apnutri/ai";
 import { FoodLogSource, prisma, searchFoods } from "@apnutri/db";
 import { nutrientsForGrams } from "@apnutri/nutrition";
 import { saveUpload } from "@/lib/uploads";
+import { rateLimit } from "@/lib/rate-limit";
+
+const ALLOWED_PHOTO_EXT = new Set(["jpg", "jpeg", "png", "webp"]);
 
 export async function POST(req: NextRequest) {
-  const session = await getSession();
-  if (!session) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
+  const auth = await getAuthenticatedApiUser();
+  if (!auth) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
+
+  if (!(await rateLimit(`diary:photo:${auth.user.id}`, 15, 600))) {
+    return NextResponse.json({ error: "Limite de análises atingido. Aguarde alguns minutos." }, { status: 429 });
+  }
 
   const formData = await req.formData();
   const file = formData.get("file");
-  const mealName = String(formData.get("mealName") || "");
-  const caption = String(formData.get("caption") || "");
+  const mealName = String(formData.get("mealName") || "").slice(0, 80);
+  const caption = String(formData.get("caption") || "").slice(0, 300);
 
   if (!(file instanceof File)) {
     return NextResponse.json({ error: "Envie uma foto da refeição." }, { status: 400 });
   }
 
-  const photoPath = await saveUpload(file, "meals");
+  let photoPath: string;
+  try {
+    photoPath = await saveUpload(file, "meals", { allowedExts: ALLOWED_PHOTO_EXT });
+  } catch (err) {
+    return NextResponse.json({ error: err instanceof Error ? err.message : "Imagem inválida" }, { status: 400 });
+  }
+
   const config = getAiConfigFromEnv();
   if (!config) {
-    // Still save photo in diary even if AI key is not set yet
     const entry = await prisma.foodLogEntry.create({
       data: {
-        patientId: session.user.id,
+        patientId: auth.user.id,
         mealName: mealName || "Refeição (foto)",
         customLabel: caption || "Foto registrada (aguardando estimativa)",
         grams: 0,
@@ -41,10 +54,13 @@ export async function POST(req: NextRequest) {
     });
   }
 
-  const buf = Buffer.from(await file.arrayBuffer());
+  // Strip EXIF/GPS metadata BEFORE sending to external AI provider (LGPD)
+  const rawBuf = Buffer.from(await file.arrayBuffer());
+  const strippedBuf = await sharp(rawBuf).rotate().jpeg({ quality: 85 }).toBuffer();
+
   const analysis = await analyzePlatePhoto(
     config,
-    { mimeType: file.type || "image/jpeg", base64Data: buf.toString("base64") },
+    { mimeType: "image/jpeg", base64Data: strippedBuf.toString("base64") },
     caption || undefined,
   );
 
@@ -55,7 +71,7 @@ export async function POST(req: NextRequest) {
     const calc = food ? nutrientsForGrams(food, item.estimatedGrams) : null;
     const entry = await prisma.foodLogEntry.create({
       data: {
-        patientId: session.user.id,
+        patientId: auth.user.id,
         mealName: mealName || analysis.mealGuess || "Refeição",
         foodId: food?.id || null,
         customLabel: food ? null : item.name,

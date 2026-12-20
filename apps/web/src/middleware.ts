@@ -10,7 +10,7 @@ export function middleware(request: NextRequest) {
     pathname.startsWith("/icon") ||
     pathname.startsWith("/apple-icon") ||
     pathname.startsWith("/_next") ||
-    pathname.startsWith("/uploads") ||
+    pathname.startsWith("/uploads/brand/") ||
     pathname.startsWith("/brand") ||
     pathname === "/manifest.webmanifest" ||
     pathname === "/sw.js";
