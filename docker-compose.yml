@@ -9,9 +9,25 @@ services:
     image: postgres:16-alpine
     restart: unless-stopped
     mem_limit: 512m
+    cpus: 1.0
+    pids_limit: 200
+    security_opt:
+      - no-new-privileges:true
+    command:
+      [
+        "postgres",
+        "-c",
+        "shared_buffers=128MB",
+        "-c",
+        "effective_cache_size=256MB",
+        "-c",
+        "work_mem=4MB",
+        "-c",
+        "max_connections=50",
+      ]
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-apnutri}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-apnutri}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD forte no .env}
       POSTGRES_DB: ${POSTGRES_DB:-apnutri}
     volumes:
       - postgres_data:/var/lib/postgresql/data
@@ -21,20 +37,30 @@ services:
       timeout: 5s
       retries: 20
     networks:
-      - internal
+      - data_net
     logging: *default-logging
 
   redis:
     image: redis:7-alpine
     restart: unless-stopped
-    mem_limit: 300m
+    mem_limit: 384m
+    cpus: 0.5
+    pids_limit: 100
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?Defina REDIS_PASSWORD forte no .env}
     command:
       [
         "redis-server",
+        "--requirepass",
+        "${REDIS_PASSWORD:?Defina REDIS_PASSWORD forte no .env}",
         "--appendonly",
         "yes",
         "--maxmemory",
-        "256mb",
+        "224mb",
         "--maxmemory-policy",
         "noeviction",
       ]
@@ -46,7 +72,7 @@ services:
       timeout: 3s
       retries: 20
     networks:
-      - internal
+      - data_net
     logging: *default-logging
 
   migrate:
@@ -56,6 +82,10 @@ services:
       target: migrate
     restart: "no"
     mem_limit: 512m
+    cpus: 1.0
+    pids_limit: 200
+    security_opt:
+      - no-new-privileges:true
     env_file: .env
     environment:
       TZ: ${TZ:-America/Sao_Paulo}
@@ -65,7 +95,7 @@ services:
       postgres:
         condition: service_healthy
     networks:
-      - internal
+      - data_net
     logging: *default-logging
 
   app:
@@ -75,10 +105,17 @@ services:
       target: app
     restart: unless-stopped
     mem_limit: 1g
+    cpus: 1.5
+    pids_limit: 200
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     env_file: .env
     environment:
       BETTER_AUTH_URL: ${BETTER_AUTH_URL:-${APP_URL}}
       TZ: ${TZ:-America/Sao_Paulo}
+      NODE_OPTIONS: "--max-old-space-size=768"
     volumes:
       - uploads_data:/data/uploads
     depends_on:
@@ -101,7 +138,8 @@ services:
       retries: 10
       start_period: 15s
     networks:
-      - internal
+      - data_net
+      - app_net
     logging: *default-logging
 
   worker:
@@ -111,9 +149,16 @@ services:
       target: worker
     restart: unless-stopped
     mem_limit: 512m
+    cpus: 1.0
+    pids_limit: 150
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     env_file: .env
     environment:
       TZ: ${TZ:-America/Sao_Paulo}
+      NODE_OPTIONS: "--max-old-space-size=384"
     volumes:
       - uploads_data:/data/uploads
     depends_on:
@@ -136,28 +181,38 @@ services:
       retries: 3
       start_period: 20s
     networks:
-      - internal
+      - data_net
+      - app_net
+      - automation_net
     logging: *default-logging
 
   caddy:
     image: caddy:2-alpine
     restart: unless-stopped
     mem_limit: 256m
+    cpus: 0.5
+    pids_limit: 150
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    security_opt:
+      - no-new-privileges:true
     volumes:
       - ./docker/Caddyfile:/etc/caddy/Caddyfile:ro
-      - uploads_data:/data/uploads:ro
+      - uploads_data:/srv/uploads:ro
       - caddy_data:/data
     depends_on:
       app:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:80/api/health"]
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:80/caddy-health"]
       interval: 30s
       timeout: 5s
       retries: 5
       start_period: 10s
     networks:
-      - internal
+      - app_net
       - edge
     expose:
       - "80"
@@ -167,9 +222,22 @@ services:
     image: cloudflare/cloudflared:${CLOUDFLARED_VERSION:-2026.8.2}
     restart: unless-stopped
     mem_limit: 256m
-    command: tunnel --no-autoupdate run --token ${TUNNEL_TOKEN}
+    cpus: 0.5
+    pids_limit: 100
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    # Token is passed strictly via environment variable TUNNEL_TOKEN (never on CLI /proc/cmdline)
+    command: tunnel --no-autoupdate --metrics 127.0.0.1:2000 run
     environment:
       TUNNEL_TOKEN: ${TUNNEL_TOKEN}
+    healthcheck:
+      test: ["CMD", "cloudflared", "tunnel", "--metrics", "127.0.0.1:2000", "ready"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
     depends_on:
       caddy:
         condition: service_healthy
@@ -180,16 +248,30 @@ services:
     logging: *default-logging
 
   n8n:
-    image: docker.n8n.io/n8nio/n8n:${N8N_VERSION:-stable}
+    image: docker.n8n.io/n8nio/n8n:${N8N_VERSION:-1.122.4}
     restart: unless-stopped
     mem_limit: 1g
+    cpus: 1.0
+    pids_limit: 200
+    security_opt:
+      - no-new-privileges:true
     environment:
       GENERIC_TIMEZONE: ${TZ:-America/Sao_Paulo}
       TZ: ${TZ:-America/Sao_Paulo}
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:-}
+      N8N_DIAGNOSTICS_ENABLED: "false"
+      N8N_PERSONALIZATION_ENABLED: "false"
     volumes:
       - n8n_data:/home/node/.n8n
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:5678/healthz || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    # Isolated from data_net: n8n has ZERO direct access to Postgres or Redis
     networks:
-      - internal
+      - automation_net
     profiles:
       - automation
     logging: *default-logging
@@ -202,7 +284,12 @@ volumes:
   n8n_data:
 
 networks:
-  internal:
+  data_net:
+    driver: bridge
+    internal: true
+  app_net:
     driver: bridge
   edge:
+    driver: bridge
+  automation_net:
     driver: bridge

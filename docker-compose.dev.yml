@@ -1,11 +1,27 @@
 services:
   postgres:
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-apnutri}
 
   redis:
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD:-apnutri-dev-redis}
+    command:
+      [
+        "redis-server",
+        "--requirepass",
+        "${REDIS_PASSWORD:-apnutri-dev-redis}",
+        "--appendonly",
+        "yes",
+        "--maxmemory",
+        "224mb",
+        "--maxmemory-policy",
+        "noeviction",
+      ]
 
   app:
     build:
@@ -13,11 +29,12 @@ services:
       dockerfile: docker/Dockerfile
       target: dev
     ports:
-      - "${APP_PORT:-3001}:3000"
+      - "127.0.0.1:${APP_PORT:-3001}:3000"
     environment:
       NODE_ENV: development
       APP_URL: http://${DEV_HOST:-localhost}:${CADDY_PORT:-8081}
       BETTER_AUTH_URL: http://${DEV_HOST:-localhost}:${CADDY_PORT:-8081}
+      REQUIRE_STAFF_2FA: "false"
     volumes:
       - ./apps/web/src:/app/apps/web/src
       - ./apps/web/public:/app/apps/web/public
@@ -40,7 +57,7 @@ services:
 
   caddy:
     ports:
-      - "${CADDY_PORT:-8081}:80"
+      - "127.0.0.1:${CADDY_PORT:-8081}:80"
 
   cloudflared:
     profiles:
