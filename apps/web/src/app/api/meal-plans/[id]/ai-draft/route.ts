@@ -4,6 +4,8 @@ import { getAuthenticatedApiUser } from "@/lib/session";
 import { isStaffRole } from "@/lib/admin-labels";
 import { prisma } from "@apnutri/db";
 import { generateGroundedMealPlanDraft, getAiConfigFromEnv } from "@apnutri/ai";
+import { resolveEffectiveFoodRegion } from "@apnutri/nutrition";
+import { getSettings } from "@/lib/settings";
 import {
   buildAvailableAiContext,
   PATIENT_AI_CONTEXT_SELECT,
@@ -13,6 +15,7 @@ import {
 
 const AiDraftBodySchema = z.object({
   mealsCount: z.number().int().min(2).max(8).optional(),
+  region: z.string().max(40).optional(),
   clinicalNotes: z.string().max(1000).optional(),
   labSummary: z.string().max(1000).optional(),
   include: z
@@ -42,46 +45,61 @@ export async function POST(req: NextRequest, context: { params: Promise<{ id: st
   }
 
   const { id } = await context.params;
-  const plan = await prisma.mealPlan.findUnique({
-    where: { id },
-    select: {
-      id: true,
-      patientId: true,
-      isTemplate: true,
-      notes: true,
-      targetKcal: true,
-      targetProteinG: true,
-      targetCarbsG: true,
-      targetFatG: true,
-      targetFiberG: true,
-      waterMl: true,
-      patient: { select: PATIENT_AI_CONTEXT_SELECT },
-    },
-  });
+  const [plan, settings] = await Promise.all([
+    prisma.mealPlan.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        patientId: true,
+        isTemplate: true,
+        notes: true,
+        targetKcal: true,
+        targetProteinG: true,
+        targetCarbsG: true,
+        targetFatG: true,
+        targetFiberG: true,
+        waterMl: true,
+        patient: { select: PATIENT_AI_CONTEXT_SELECT },
+      },
+    }),
+    getSettings(),
+  ]);
   if (!plan) return NextResponse.json({ error: "Plano não encontrado" }, { status: 404 });
 
   const rawBody = await req.json().catch(() => ({}));
   const parsedBody = AiDraftBodySchema.safeParse(rawBody);
   const body = parsedBody.success ? parsedBody.data : {};
 
-  const snapshot = buildAvailableAiContext(plan.isTemplate ? null : plan.patient);
+  const snapshot = buildAvailableAiContext(plan.isTemplate ? null : plan.patient, new Date(), {
+    clinicCity: settings.content.city,
+  });
+  const effectiveRegion = resolveEffectiveFoodRegion({
+    explicitRegion: body.region,
+    patientRegion: plan.isTemplate ? null : plan.patient?.profile?.region,
+    clinicCity: settings.content.city,
+  });
   const selected = resolveSelectedAiContext(snapshot, {
     include: body.include,
     clinicalNotes: body.clinicalNotes ?? plan.notes,
     labSummary: body.labSummary,
   });
 
-  // Fetch a broader pool and balance across categories/substitution groups so no group is cut alphabetically.
+  // Load the complete active TACO/IBGE/CUSTOM pool (without cutting off letters P-Z) and select
+  // everyday Brazilian staples + subtle regional items for the patient's region.
   const foodPool = await prisma.food.findMany({
     where: { active: true, priority: { gte: 70 } },
-    include: { measures: { orderBy: [{ isDefault: "desc" }, { grams: "asc" }] } },
+    include: {
+      measures: { orderBy: [{ isDefault: "desc" }, { grams: "asc" }] },
+      substitutionGroup: { select: { slug: true } },
+    },
     orderBy: [{ priority: "desc" }, { name: "asc" }],
-    take: 450,
+    take: 1500,
   });
 
   const candidates = selectBalancedCandidateFoods(foodPool, {
     limit: 120,
     allergies: selected.allergies,
+    region: effectiveRegion.region,
   });
 
   const result = await generateGroundedMealPlanDraft(config, {
@@ -101,10 +119,12 @@ export async function POST(req: NextRequest, context: { params: Promise<{ id: st
     goals: selected.goals,
     recentClinicalNotes: selected.recentClinicalNotes,
     labSummary: selected.labSummary,
+    foodRegion: effectiveRegion.region,
     candidates: candidates.map((c) => ({
       id: c.id,
       name: c.name,
       category: c.category,
+      source: c.source,
       energyKcal: c.energyKcal,
       proteinG: c.proteinG,
       carbsG: c.carbsG,
@@ -127,6 +147,7 @@ export async function POST(req: NextRequest, context: { params: Promise<{ id: st
           patientId: plan.patientId,
           provider: config.provider,
           model: config.model,
+          foodRegion: effectiveRegion.region,
           sourcesUsed: selected.sourcesUsed,
           mealsCount: result.draft.meals.length,
         },
@@ -163,6 +184,7 @@ export async function POST(req: NextRequest, context: { params: Promise<{ id: st
     title: result.draft.title,
     notes: result.draft.notes,
     clinicalRationale: result.draft.clinicalRationale || null,
+    foodRegion: effectiveRegion.region,
     sourcesUsed: selected.sourcesUsed,
     meals,
     summary: result.summary,

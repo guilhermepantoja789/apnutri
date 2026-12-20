@@ -5,6 +5,14 @@ import type {
   ClinicalGoalContext,
   PatientClinicalContext,
 } from "@apnutri/ai";
+import {
+  DEFAULT_BRAZIL_FOOD_REGION,
+  evaluateFoodForRegion,
+  normalizeFoodRegionalScope,
+  resolveEffectiveFoodRegion,
+  type EffectiveRegionResolution,
+  type FoodRegionalScope,
+} from "@apnutri/nutrition";
 
 export interface AiContextIncludeFlags {
   profile: boolean;
@@ -35,6 +43,7 @@ export const PATIENT_AI_CONTEXT_SELECT = {
       biologicalSex: true,
       activityLevel: true,
       occupation: true,
+      region: true,
       allergies: true,
       restrictions: true,
     },
@@ -110,6 +119,7 @@ export interface RawPatientForAiContext {
     biologicalSex: "MALE" | "FEMALE" | null;
     activityLevel: string | null;
     occupation: string | null;
+    region?: string | null;
     allergies: string | null;
     restrictions: string | null;
     adminNotes?: string | null;
@@ -156,6 +166,7 @@ export interface AvailableAiContextSnapshot {
   hasPatient: boolean;
   allergies: string | null;
   restrictions: string | null;
+  regionalization: EffectiveRegionResolution;
   profileSummary: PatientClinicalContext | null;
   anamnesis: {
     available: boolean;
@@ -282,12 +293,19 @@ function buildBodyComposition(
 export function buildAvailableAiContext(
   patient: RawPatientForAiContext | null | undefined,
   now = new Date(),
+  opts: { clinicCity?: string | null } = {},
 ): AvailableAiContextSnapshot {
+  const regionalization = resolveEffectiveFoodRegion({
+    patientRegion: patient?.profile?.region,
+    clinicCity: opts.clinicCity,
+  });
+
   if (!patient) {
     return {
       hasPatient: false,
       allergies: null,
       restrictions: null,
+      regionalization,
       profileSummary: null,
       anamnesis: { available: false, submittedAt: null, items: [] },
       bodyComposition: { available: false, recordedAt: null, source: null, deviceModel: null, data: null },
@@ -306,12 +324,14 @@ export function buildAvailableAiContext(
     biologicalSex: patient.profile?.biologicalSex ?? null,
     activityLevel: cleanText(patient.profile?.activityLevel, 60),
     occupation: cleanText(patient.profile?.occupation, 80),
+    region: normalizeFoodRegionalScope(patient.profile?.region),
   };
   const hasProfile =
     profileSummary.ageYears != null ||
     profileSummary.biologicalSex != null ||
     Boolean(profileSummary.activityLevel) ||
-    Boolean(profileSummary.occupation);
+    Boolean(profileSummary.occupation) ||
+    Boolean(profileSummary.region);
 
   const latestAnamnesis = patient.anamnesis[0];
   const anamnesisItems = resolveAnamnesisItems(latestAnamnesis);
@@ -343,6 +363,7 @@ export function buildAvailableAiContext(
     hasPatient: true,
     allergies,
     restrictions,
+    regionalization,
     profileSummary: hasProfile ? profileSummary : null,
     anamnesis: {
       available: anamnesisItems.length > 0,
@@ -442,9 +463,68 @@ function parseAllergyTerms(allergies?: string | null): string[] {
     .filter((t) => t.length >= 3 && t !== "nenhuma" && t !== "nao" && t !== "sem");
 }
 
+function resolveCandidateBucketKey(food: {
+  name: string;
+  category: string;
+  substitutionGroupId?: string | null;
+  substitutionGroup?: { slug: string } | null;
+}): string {
+  const c = normalizeToken(food.category || "");
+  const n = normalizeToken(food.name);
+
+  if (c.includes("leguminosa") || n.startsWith("feijao") || n.startsWith("lentilha") || n.startsWith("grao de bico") || n.startsWith("ervilha")) {
+    return "leguminosas";
+  }
+  if (
+    c.includes("cereal") ||
+    c.includes("cereais") ||
+    n.includes("batata") ||
+    n.includes("mandioca") ||
+    n.includes("inhame") ||
+    /\bcara\b/.test(n) ||
+    n.includes("aveia") ||
+    n.includes("pao") ||
+    n.includes("macarrao") ||
+    n.includes("tapioca") ||
+    n.includes("cuscuz") ||
+    n.includes("crepioca") ||
+    n.includes("polenta")
+  ) {
+    return "cereais-tuberculos";
+  }
+  if (c.includes("carne") || c.includes("pescado") || c.includes("fruto do mar") || c.includes("peixe")) {
+    return "proteinas-magras";
+  }
+  if (c.includes("ovo") || c.includes("leite") || n.includes("whey") || n.includes("iogurte") || n.includes("queijo")) {
+    return "ovos-laticinios";
+  }
+  if (c.includes("fruta")) {
+    return "frutas";
+  }
+  if (c.includes("verdura") || c.includes("hortalica")) {
+    return "hortalicas";
+  }
+  if (
+    c.includes("gordura") ||
+    c.includes("oleo") ||
+    c.includes("noz") ||
+    c.includes("semente") ||
+    n.includes("azeite") ||
+    n.includes("castanha") ||
+    n.includes("amendoim") ||
+    n.includes("chia") ||
+    n.includes("linhaca")
+  ) {
+    return "gorduras-oleaginosas";
+  }
+  return "outros";
+}
+
 /**
- * Selects a diverse catalog distributed across substitutionGroupId/category buckets
- * so high-priority foods from A-C do not starve other food groups alphabetically.
+ * Selects a diverse, Brazil-regionalized catalog distributed across nutritional groups.
+ * Prioritizes everyday Brazilian staples (national) + subtle everyday regional options
+ * matching the patient's region while filtering out raw uncooked meats/grains and
+ * atypical/obscure items from default AI suggestions.
  */
 export function selectBalancedCandidateFoods<
   T extends {
@@ -452,10 +532,16 @@ export function selectBalancedCandidateFoods<
     name: string;
     category: string;
     priority: number;
+    source?: string | null;
     substitutionGroupId?: string | null;
+    substitutionGroup?: { slug: string } | null;
   },
->(foods: T[], opts: { limit?: number; allergies?: string | null } = {}): T[] {
+>(
+  foods: T[],
+  opts: { limit?: number; allergies?: string | null; region?: FoodRegionalScope | null } = {},
+): T[] {
   const limit = opts.limit ?? 110;
+  const region = normalizeFoodRegionalScope(opts.region) ?? DEFAULT_BRAZIL_FOOD_REGION;
   const terms = parseAllergyTerms(opts.allergies);
   const safe = foods.filter((f) => {
     if (terms.length === 0) return true;
@@ -463,34 +549,99 @@ export function selectBalancedCandidateFoods<
     return !terms.some((t) => hay.includes(t));
   });
 
-  const buckets = new Map<string, T[]>();
-  for (const food of safe) {
-    const key = food.substitutionGroupId || normalizeToken(food.category || "outros") || "outros";
+  const evaluated = safe.map((food) => ({
+    food,
+    evalRes: evaluateFoodForRegion(
+      { name: food.name, category: food.category, source: food.source, priority: food.priority },
+      region,
+    ),
+  }));
+
+  // Drop raw-uncooked / atypical / other-region-exclusive items when we have enough good foods
+  const suitable = evaluated.filter((e) => !e.evalRes.isAvoided && e.evalRes.tier !== "regional_other");
+  const nonAvoided = evaluated.filter((e) => !e.evalRes.isAvoided);
+  const pool =
+    suitable.length >= Math.min(limit, 24)
+      ? suitable
+      : nonAvoided.length >= Math.min(limit, 12)
+        ? nonAvoided
+        : evaluated;
+
+  type ScoredItem = (typeof evaluated)[number];
+  const buckets = new Map<string, ScoredItem[]>();
+  for (const entry of pool) {
+    const key = resolveCandidateBucketKey(entry.food);
     let list = buckets.get(key);
     if (!list) {
       list = [];
       buckets.set(key, list);
     }
-    list.push(food);
+    list.push(entry);
   }
 
   for (const list of buckets.values()) {
-    list.sort((a, b) => b.priority - a.priority || a.name.localeCompare(b.name, "pt-BR"));
+    // Interleave national staples (~70-75%) and regional staples (~25-30%) cleanly within each bucket
+    const national = list
+      .filter((x) => x.evalRes.tier === "national_staple")
+      .sort((a, b) => b.evalRes.score - a.evalRes.score || b.food.priority - a.food.priority || a.food.name.localeCompare(b.food.name, "pt-BR"));
+    const regional = list
+      .filter((x) => x.evalRes.tier === "regional_staple")
+      .sort((a, b) => b.evalRes.score - a.evalRes.score || b.food.priority - a.food.priority || a.food.name.localeCompare(b.food.name, "pt-BR"));
+    const others = list
+      .filter((x) => x.evalRes.tier !== "national_staple" && x.evalRes.tier !== "regional_staple")
+      .sort((a, b) => b.evalRes.score - a.evalRes.score || b.food.priority - a.food.priority || a.food.name.localeCompare(b.food.name, "pt-BR"));
+
+    const merged: ScoredItem[] = [];
+    let ni = 0;
+    let ri = 0;
+    while (ni < national.length || ri < regional.length) {
+      // Push up to 2 national staples for each 1 regional staple to keep regionalization subtle and balanced
+      for (let k = 0; k < 2 && ni < national.length; k++) {
+        merged.push(national[ni++]);
+      }
+      if (ri < regional.length) {
+        merged.push(regional[ri++]);
+      }
+    }
+    merged.push(...others);
+    list.length = 0;
+    list.push(...merged);
   }
 
-  const orderedBuckets = [...buckets.values()].sort(
-    (a, b) => (b[0]?.priority ?? 0) - (a[0]?.priority ?? 0) || b.length - a.length,
-  );
+  // Prioritize core meal-building groups before "outros"
+  const GROUP_ORDER: Record<string, number> = {
+    "proteinas-magras": 1,
+    "cereais-tuberculos": 2,
+    "ovos-laticinios": 3,
+    frutas: 4,
+    hortalicas: 5,
+    leguminosas: 6,
+    "gorduras-oleaginosas": 7,
+    outros: 99,
+  };
+
+  const orderedBuckets = [...buckets.entries()]
+    .sort(([ka, a], [kb, b]) => {
+      const oa = GROUP_ORDER[ka] ?? 50;
+      const ob = GROUP_ORDER[kb] ?? 50;
+      if (oa !== ob) return oa - ob;
+      return (b[0]?.evalRes.score ?? 0) - (a[0]?.evalRes.score ?? 0) || b.length - a.length;
+    })
+    .map(([key, list]) => ({
+      key,
+      // Cap miscellaneous/beverages bucket so core meal groups get ~90%+ of catalog slots
+      list: key === "outros" ? list.slice(0, Math.max(4, Math.floor(limit * 0.06))) : list,
+    }));
 
   const selected: T[] = [];
   let round = 0;
   while (selected.length < limit) {
     let addedInRound = false;
-    for (const list of orderedBuckets) {
+    for (const { list } of orderedBuckets) {
       if (selected.length >= limit) break;
       const candidate = list[round];
       if (candidate) {
-        selected.push(candidate);
+        selected.push(candidate.food);
         addedInRound = true;
       }
     }

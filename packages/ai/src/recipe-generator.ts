@@ -1,4 +1,10 @@
 import { z } from "zod";
+import {
+  DEFAULT_BRAZIL_FOOD_REGION,
+  getRegionPromptGuidance,
+  normalizeFoodRegionalScope,
+  type FoodRegionalScope,
+} from "@apnutri/nutrition";
 import { generateStructuredJson, type AiConfig } from "./client";
 
 export const RecipesSchema = z.object({
@@ -23,8 +29,13 @@ export async function generateRecipesForPlan(
   config: AiConfig,
   meals: Array<{ name: string; items: Array<{ foodName: string; grams: number; measureLabel?: string }> }>,
   restrictions?: string | null,
+  foodRegion?: FoodRegionalScope | null,
 ): Promise<GeneratedRecipes> {
-  const systemPrompt = `Você é um nutricionista brasileiro criando receitas rápidas e práticas usando EXCLUSIVAMENTE os alimentos do plano alimentar fornecido (e temperos naturais básicos como sal, alho, cebola, ervas, limão).
+  const effectiveRegion = normalizeFoodRegionalScope(foodRegion) ?? DEFAULT_BRAZIL_FOOD_REGION;
+  const regionGuidance = getRegionPromptGuidance(effectiveRegion);
+
+  const systemPrompt = `Você é um nutricionista brasileiro criando receitas rápidas, caseiras e práticas usando EXCLUSIVAMENTE os alimentos do plano alimentar fornecido (e temperos naturais básicos comuns no Brasil como sal, alho, cebola, cheiro-verde/coentro/salsinha, ervas simples, limão, azeite).
+Mantenha um estilo culinário cotidiano brasileiro compatível com a região informada (de forma natural, sem ingredientes importados/atípicos e sem estereótipos).
 Retorne JSON válido no formato:
 {
   "recipes": [
@@ -41,6 +52,7 @@ Retorne JSON válido no formato:
 
   const userPrompt = JSON.stringify({
     restricoes: restrictions || "nenhuma",
+    regiaoCulinaria: regionGuidance.regionLabel,
     refeicoes: meals,
     quantidadeReceitas: 4,
   });

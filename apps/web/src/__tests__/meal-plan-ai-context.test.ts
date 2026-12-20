@@ -173,4 +173,83 @@ describe("meal-plan-ai-context helpers", () => {
     expect(categories.has("Cereais")).toBe(true);
     expect(categories.has("Frutas")).toBe(true);
   });
+
+  it("resolves regionalization from patient profile, clinic city, or default Norte/Nordeste", () => {
+    const defaultSnap = buildAvailableAiContext(makePatient(), new Date("2026-12-20T00:00:00Z"));
+    expect(defaultSnap.regionalization.region).toBe("NORTE_NORDESTE");
+    expect(defaultSnap.regionalization.source).toBe("default");
+
+    const clinicSnap = buildAvailableAiContext(makePatient(), new Date("2026-12-20T00:00:00Z"), {
+      clinicCity: "Belém - PA",
+    });
+    expect(clinicSnap.regionalization.region).toBe("NORTE");
+    expect(clinicSnap.regionalization.source).toBe("clinic");
+
+    const patWithRegion = makePatient();
+    patWithRegion.profile!.region = "NORDESTE";
+    const patientSnap = buildAvailableAiContext(patWithRegion, new Date("2026-12-20T00:00:00Z"), {
+      clinicCity: "São Paulo - SP",
+    });
+    expect(patientSnap.regionalization.region).toBe("NORDESTE");
+    expect(patientSnap.regionalization.source).toBe("patient_profile");
+  });
+
+  it("filters out atypical/raw/other-region foods and balances everyday Brazilian + Norte/Nordeste staples", () => {
+    const realisticPool = [
+      // Atypical & raw alphabetical A-items that previously starved the catalog
+      { id: "bad-1", name: "Abadejo, filé, congelado, assado", category: "Pescados e frutos do mar", priority: 100 },
+      { id: "bad-2", name: "Abiu, cru", category: "Frutas e derivados", priority: 100 },
+      { id: "bad-3", name: "Atemóia, crua", category: "Frutas e derivados", priority: 100 },
+      { id: "bad-4", name: "Aipo, cru", category: "Verduras, hortaliças e derivados", priority: 100 },
+      { id: "bad-5", name: "Leite, de cabra", category: "Leite e derivados", priority: 100 },
+      { id: "bad-6", name: "Arroz, tipo 1, cru", category: "Cereais e derivados", priority: 100 },
+      { id: "bad-7", name: "Frango, peito, sem pele, cru", category: "Carnes e derivados", priority: 100 },
+      { id: "bad-8", name: "Barreado", category: "Alimentos preparados", priority: 100 },
+      { id: "bad-9", name: "Caldo de carne, tablete", category: "Carnes e derivados", priority: 100 },
+      { id: "other-sul", name: "Pinhão, cozido", category: "Nozes e sementes", priority: 100 },
+      // Everyday national & Norte/Nordeste staples (later in alphabet / priority 95)
+      { id: "g-1", name: "Arroz, tipo 1, cozido", category: "Cereais e derivados", priority: 100 },
+      { id: "g-2", name: "Feijão, carioca, cozido", category: "Leguminosas e derivados", priority: 100 },
+      { id: "g-3", name: "Feijão, fradinho, cozido", category: "Leguminosas e derivados", priority: 100 },
+      { id: "g-4", name: "Frango, peito, sem pele, grelhado", category: "Carnes e derivados", priority: 100 },
+      { id: "g-5", name: "Carne, bovina, patinho, sem gordura, grelhado", category: "Carnes e derivados", priority: 100 },
+      { id: "g-6", name: "Tilápia, filé, grelhado", category: "Pescados e frutos do mar", priority: 95 },
+      { id: "g-7", name: "Ovo, de galinha, inteiro, cozido/10minutos", category: "Ovos e derivados", priority: 100 },
+      { id: "g-8", name: "Iogurte natural integral (2 ingredientes)", category: "Leite e derivados", priority: 95 },
+      { id: "g-9", name: "Queijo, minas, frescal", category: "Leite e derivados", priority: 100 },
+      { id: "g-10", name: "Tapioca, goma hidratada, pronta para frigideira", category: "Cereais e derivados", priority: 95 },
+      { id: "g-11", name: "Cuscuz de milho, cozido com sal", category: "Cereais e derivados", priority: 95 },
+      { id: "g-12", name: "Mandioca, cozida", category: "Verduras, hortaliças e derivados", priority: 100 },
+      { id: "g-13", name: "Banana, prata, crua", category: "Frutas e derivados", priority: 100 },
+      { id: "g-14", name: "Mamão, Formosa, cru", category: "Frutas e derivados", priority: 100 },
+      { id: "g-15", name: "Açaí, polpa pura congelada (sem açúcar)", category: "Frutas e derivados", priority: 95 },
+      { id: "g-16", name: "Acerola, crua", category: "Frutas e derivados", priority: 100 },
+      { id: "g-17", name: "Alface, crespa, crua", category: "Verduras, hortaliças e derivados", priority: 100 },
+      { id: "g-18", name: "Tomate, salada", category: "Verduras, hortaliças e derivados", priority: 100 },
+      { id: "g-19", name: "Abóbora, cabotian, cozida", category: "Verduras, hortaliças e derivados", priority: 100 },
+      { id: "g-20", name: "Azeite, de oliva, extra virgem", category: "Gorduras e óleos", priority: 100 },
+      { id: "g-21", name: "Castanha-de-caju, torrada, salgada", category: "Nozes e sementes", priority: 100 },
+      { id: "g-22", name: "Castanha-do-Brasil, crua", category: "Nozes e sementes", priority: 100 },
+      { id: "g-23", name: "Pão, trigo, francês", category: "Cereais e derivados", priority: 100 },
+      { id: "g-24", name: "Aveia, flocos, crua", category: "Cereais e derivados", priority: 100 },
+      { id: "g-25", name: "Batata, doce, cozida", category: "Verduras, hortaliças e derivados", priority: 100 },
+    ];
+
+    const picked = selectBalancedCandidateFoods(realisticPool, { limit: 25, region: "NORTE_NORDESTE" });
+    const ids = new Set(picked.map((f) => f.id));
+
+    expect(ids.has("bad-1")).toBe(false);
+    expect(ids.has("bad-2")).toBe(false);
+    expect(ids.has("bad-5")).toBe(false);
+    expect(ids.has("bad-6")).toBe(false);
+    expect(ids.has("bad-7")).toBe(false);
+    expect(ids.has("other-sul")).toBe(false);
+
+    expect(ids.has("g-1")).toBe(true);
+    expect(ids.has("g-4")).toBe(true);
+    expect(ids.has("g-7")).toBe(true);
+    expect(ids.has("g-10")).toBe(true);
+    expect(ids.has("g-11")).toBe(true);
+    expect(ids.has("g-15")).toBe(true);
+  });
 });

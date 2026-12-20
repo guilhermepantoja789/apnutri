@@ -11,6 +11,7 @@ import {
   PaymentStatus,
   prisma,
 } from "@apnutri/db";
+import { normalizeBrazilRegion } from "@apnutri/nutrition";
 import { requirePatient } from "@/lib/session";
 import { getSettings } from "@/lib/settings";
 import { calendarQueue, waitlistQueue } from "@/lib/queue";
@@ -195,6 +196,8 @@ async function persistPatientPreferences(userId: string, formData: FormData) {
   const sexRaw = String(formData.get("biologicalSex") || "");
   const biologicalSex = sexRaw === "MALE" || sexRaw === "FEMALE" ? (sexRaw as BiologicalSex) : undefined;
   const dobRaw = String(formData.get("dateOfBirth") || "");
+  const hasRegionField = formData.has("region");
+  const region = hasRegionField ? normalizeBrazilRegion(String(formData.get("region") || "")) : undefined;
 
   const existingProfile = await prisma.patientProfile.findUnique({
     where: { userId },
@@ -214,12 +217,14 @@ async function persistPatientPreferences(userId: string, formData: FormData) {
       communityOptIn,
       communityAlias,
       ...(biologicalSex ? { biologicalSex } : {}),
+      ...(hasRegionField ? { region } : {}),
     },
     create: {
       userId,
       communityOptIn,
       communityAlias,
       biologicalSex: biologicalSex || null,
+      region: region ?? null,
     },
   });
 

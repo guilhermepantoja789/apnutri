@@ -25,6 +25,10 @@ vi.mock("@/lib/admin-labels", async () => vi.importActual("../lib/admin-labels")
 
 vi.mock("@/lib/meal-plan-ai-context", async () => vi.importActual("../lib/meal-plan-ai-context"));
 
+vi.mock("@/lib/settings", () => ({
+  getSettings: vi.fn().mockResolvedValue({ content: { city: "" } }),
+}));
+
 vi.mock("@apnutri/db", () => ({
   prisma: {
     mealPlan: { findUnique: mockMealPlanFindUnique },
@@ -168,9 +172,11 @@ describe("ai-draft context & generation routes", () => {
     expect(body.snapshot.bodyComposition.available).toBe(true);
     expect(body.snapshot.goals.count).toBe(1);
     expect(body.snapshot.allergies).toBe("amendoim");
+    expect(body.regionalization.region).toBe("NORTE_NORDESTE");
+    expect(body.regionalization.source).toBe("default");
   });
 
-  it("passes anamnesis, BIA, fiber/water and lab summary to AI, excludes clinicalNotes by default, and logs metadata-only AuditLog", async () => {
+  it("passes anamnesis, BIA, fiber/water, foodRegion and lab summary to AI, excludes clinicalNotes by default, and logs metadata-only AuditLog", async () => {
     mockGetAuthenticatedApiUser.mockResolvedValue({ user: { id: "nutri_1", role: "NUTRITIONIST" } });
     mockMealPlanFindUnique.mockResolvedValue(basePlan);
 
@@ -178,6 +184,7 @@ describe("ai-draft context & generation routes", () => {
       method: "POST",
       body: JSON.stringify({
         mealsCount: 5,
+        region: "NORTE",
         labSummary: "Ferritina 18 ng/mL, LDL 145 mg/dL",
       }),
       headers: { "Content-Type": "application/json" },
@@ -188,6 +195,7 @@ describe("ai-draft context & generation routes", () => {
 
     expect(res.status).toBe(200);
     expect(body.clinicalRationale).toContain("hipertrofia");
+    expect(body.foodRegion).toBe("NORTE");
     expect(body.sourcesUsed).toContain("anamnese");
     expect(body.sourcesUsed).toContain("bioimpedancia");
     expect(body.sourcesUsed).toContain("exames");
@@ -196,6 +204,7 @@ describe("ai-draft context & generation routes", () => {
     const aiCallInput = mockGenerateGroundedMealPlanDraft.mock.calls[0][1];
     expect(aiCallInput.allergies).toBe("amendoim");
     expect(aiCallInput.restrictions).toBe("sem glúten");
+    expect(aiCallInput.foodRegion).toBe("NORTE");
     expect(aiCallInput.targetFiberG).toBe(28);
     expect(aiCallInput.waterMl).toBe(2400);
     expect(aiCallInput.anamnesisSummary).toEqual([{ question: "Objetivo", answer: "Ganho de massa magra" }]);
@@ -206,6 +215,7 @@ describe("ai-draft context & generation routes", () => {
     expect(mockAuditLogCreate).toHaveBeenCalledTimes(1);
     const auditData = mockAuditLogCreate.mock.calls[0][0].data;
     expect(auditData.action).toBe("meal_plan.ai_draft_generated");
+    expect(auditData.meta.foodRegion).toBe("NORTE");
     expect(JSON.stringify(auditData.meta)).not.toContain("Ferritina");
     expect(JSON.stringify(auditData.meta)).not.toContain("Nota clínica privada");
   });

@@ -3,17 +3,20 @@
 import { useActionState, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { CheckCircle2, ShieldCheck } from "lucide-react";
+import { PATIENT_REGION_OPTIONS } from "@apnutri/nutrition";
 import { savePatientPreferences, type PatientActionState } from "@/app/conta/actions";
 import { ActionFeedback, SubmitButton } from "@/components/admin/form-controls";
 
 export function PreferencesForm({
   initialBiologicalSex,
   initialDateOfBirth,
+  initialRegion,
   initialCommunityAlias,
   initialCommunityOptIn,
 }: {
   initialBiologicalSex: string;
   initialDateOfBirth: string;
+  initialRegion: string;
   initialCommunityAlias: string;
   initialCommunityOptIn: boolean;
 }) {
@@ -22,6 +25,7 @@ export function PreferencesForm({
 
   const [biologicalSex, setBiologicalSex] = useState(initialBiologicalSex || "FEMALE");
   const [dateOfBirth, setDateOfBirth] = useState(initialDateOfBirth || "");
+  const [region, setRegion] = useState(initialRegion || "");
   const [communityAlias, setCommunityAlias] = useState(initialCommunityAlias || "");
   const [communityOptIn, setCommunityOptIn] = useState(initialCommunityOptIn);
 
@@ -83,6 +87,22 @@ export function PreferencesForm({
             value={dateOfBirth}
             onChange={(e) => setDateOfBirth(e.target.value)}
           />
+        </label>
+        <label className="block space-y-1.5 text-xs font-semibold text-[var(--ink)] md:col-span-2">
+          <span>Região do Brasil (opcional — ajuda a sugerir alimentos comuns na sua rotina)</span>
+          <select
+            className="input"
+            name="region"
+            value={region}
+            onChange={(e) => setRegion(e.target.value)}
+          >
+            <option value="">Não informada (padrão automático)</option>
+            {PATIENT_REGION_OPTIONS.map((r) => (
+              <option key={r.value} value={r.value}>
+                {r.label}
+              </option>
+            ))}
+          </select>
         </label>
         <label className="block space-y-1.5 text-xs font-semibold text-[var(--ink)] md:col-span-2">
           <span>Apelido na Comunidade (protege seu nome real)</span>

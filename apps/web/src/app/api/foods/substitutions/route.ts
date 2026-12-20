@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedApiUser } from "@/lib/session";
+import { isStaffRole } from "@/lib/admin-labels";
+import { getSettings } from "@/lib/settings";
 import { prisma } from "@apnutri/db";
-import { suggestSubstitutions, type SubstitutionMode } from "@apnutri/nutrition";
+import { resolveEffectiveFoodRegion, suggestSubstitutions, type SubstitutionMode } from "@apnutri/nutrition";
 
 export async function GET(req: NextRequest) {
   const auth = await getAuthenticatedApiUser();
@@ -10,12 +12,32 @@ export async function GET(req: NextRequest) {
   const foodId = req.nextUrl.searchParams.get("foodId") || "";
   const grams = Number(req.nextUrl.searchParams.get("grams") || 100);
   const modeParam = req.nextUrl.searchParams.get("mode") as SubstitutionMode | null;
+  const regionParam = req.nextUrl.searchParams.get("region");
+  const requestedPatientId = req.nextUrl.searchParams.get("patientId");
 
-  const sourceFood = await prisma.food.findUnique({
-    where: { id: foodId },
-    include: { measures: true, substitutionGroup: true },
-  });
+  const targetProfileUserId =
+    isStaffRole(auth.user.role) && requestedPatientId ? requestedPatientId : auth.user.id;
+
+  const [sourceFood, patientProfile, settings] = await Promise.all([
+    prisma.food.findUnique({
+      where: { id: foodId },
+      include: { measures: true, substitutionGroup: true },
+    }),
+    prisma.patientProfile
+      .findUnique({
+        where: { userId: targetProfileUserId },
+        select: { region: true },
+      })
+      .catch(() => null),
+    getSettings(),
+  ]);
   if (!sourceFood) return NextResponse.json({ error: "Alimento não encontrado" }, { status: 404 });
+
+  const effectiveRegion = resolveEffectiveFoodRegion({
+    explicitRegion: regionParam,
+    patientRegion: patientProfile?.region,
+    clinicCity: settings.content.city,
+  });
 
   const candidates = await prisma.food.findMany({
     where: {
@@ -27,7 +49,7 @@ export async function GET(req: NextRequest) {
     },
     include: { measures: true },
     orderBy: [{ priority: "desc" }, { name: "asc" }],
-    take: 60,
+    take: 250,
   });
 
   const mode = (modeParam || sourceFood.substitutionGroup?.primaryMacro || undefined) as SubstitutionMode | undefined;
@@ -35,6 +57,7 @@ export async function GET(req: NextRequest) {
     {
       id: sourceFood.id,
       name: sourceFood.name,
+      category: sourceFood.category,
       energyKcal: sourceFood.energyKcal,
       proteinG: sourceFood.proteinG,
       carbsG: sourceFood.carbsG,
@@ -46,6 +69,7 @@ export async function GET(req: NextRequest) {
     candidates.map((c) => ({
       id: c.id,
       name: c.name,
+      category: c.category,
       energyKcal: c.energyKcal,
       proteinG: c.proteinG,
       carbsG: c.carbsG,
@@ -55,6 +79,7 @@ export async function GET(req: NextRequest) {
     })),
     mode,
     8,
+    { region: effectiveRegion.region },
   );
 
   const candidateById = new Map(candidates.map((c) => [c.id, c]));

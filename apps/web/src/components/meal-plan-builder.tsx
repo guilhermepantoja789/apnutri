@@ -377,7 +377,12 @@ export function MealPlanBuilder({
   async function openSubstitutions(mealIdx: number, itemIdx: number) {
     const item = meals[mealIdx]?.items[itemIdx];
     if (!item) return;
-    const res = await fetch(`/api/foods/substitutions?foodId=${encodeURIComponent(item.foodId)}&grams=${item.grams}`);
+    const params = new URLSearchParams({
+      foodId: item.foodId,
+      grams: String(item.grams),
+    });
+    if (patientId) params.set("patientId", patientId);
+    const res = await fetch(`/api/foods/substitutions?${params.toString()}`);
     if (!res.ok) return;
     const data = await res.json();
     setSubModal({
