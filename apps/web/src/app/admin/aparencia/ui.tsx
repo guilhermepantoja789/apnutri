@@ -1,7 +1,19 @@
 "use client";
 
-import { useActionState, useState } from "react";
-import { Palette, FileText, Briefcase, HelpCircle, Plus, Trash2, ArrowUp, ArrowDown, RotateCcw } from "lucide-react";
+import { useActionState, useRef, useState } from "react";
+import {
+  Palette,
+  FileText,
+  Briefcase,
+  HelpCircle,
+  Plus,
+  Trash2,
+  ArrowUp,
+  ArrowDown,
+  RotateCcw,
+  Upload,
+  Loader2,
+} from "lucide-react";
 import type { Branding, SiteContent } from "@/lib/settings";
 import { saveBrandingSettings, saveContentSettings } from "@/app/admin/actions";
 import { ActionFeedback, FormField, SubmitButton, type ActionState } from "@/components/admin/form-controls";
@@ -33,6 +45,33 @@ export function AparenciaFormClient({ branding, content }: { branding: Branding;
   });
   const [clinicName, setClinicName] = useState(branding.clinicName || "Apnutri");
   const [tagline, setTagline] = useState(branding.tagline || "");
+  const [logoUrl, setLogoUrl] = useState(branding.logoUrl || "");
+  const [uploadingLogo, setUploadingLogo] = useState(false);
+  const [logoUploadError, setLogoUploadError] = useState<string | null>(null);
+  const logoInputRef = useRef<HTMLInputElement | null>(null);
+
+  async function handleLogoFileChange(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setLogoUploadError(null);
+    setUploadingLogo(true);
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      const res = await fetch("/api/admin/branding/upload", { method: "POST", body: fd });
+      const data = (await res.json()) as { url?: string; error?: string };
+      if (!res.ok || !data.url) {
+        setLogoUploadError(data.error || "Não foi possível enviar a logo.");
+      } else {
+        setLogoUrl(data.url);
+      }
+    } catch {
+      setLogoUploadError("Falha de conexão ao enviar a logo.");
+    } finally {
+      setUploadingLogo(false);
+      if (logoInputRef.current) logoInputRef.current.value = "";
+    }
+  }
 
   const [services, setServices] = useState<Array<{ title: string; description: string }>>(
     Array.isArray(content.services) ? content.services : [],
@@ -118,19 +157,127 @@ export function AparenciaFormClient({ branding, content }: { branding: Branding;
                 </FormField>
               </div>
 
-              <div className="grid gap-4 sm:grid-cols-2">
-                <FormField label="URL do Logo (opcional)" hint="Link HTTPS para imagem PNG/SVG/WebP">
-                  <input className="input" name="logoUrl" defaultValue={branding.logoUrl || ""} placeholder="https://…" />
-                </FormField>
-                <FormField label="URL da imagem de capa (opcional)">
-                  <input
-                    className="input"
-                    name="heroImageUrl"
-                    defaultValue={branding.heroImageUrl || ""}
-                    placeholder="https://…"
-                  />
-                </FormField>
+              <div className="rounded-2xl border border-[color-mix(in_oklab,var(--ink)_10%,transparent)] bg-[var(--paper)]/45 p-4 space-y-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <p className="text-xs font-semibold text-[var(--ink)]">Logo do App & Ícone do PWA</p>
+                    <p className="text-[11px] text-[var(--muted)]">
+                      Usada no cabeçalho, painel admin, área do paciente, favicon, Apple Touch Icon e ícone de instalação do PWA.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      ref={logoInputRef}
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      onChange={handleLogoFileChange}
+                      className="hidden"
+                    />
+                    <button
+                      type="button"
+                      disabled={uploadingLogo}
+                      onClick={() => logoInputRef.current?.click()}
+                      className="btn btn-outline btn-sm"
+                    >
+                      {uploadingLogo ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}
+                      {uploadingLogo ? "Enviando…" : "Enviar imagem"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLogoUploadError(null);
+                        setLogoUrl("/brand/icon.png");
+                      }}
+                      className="btn btn-ghost btn-sm"
+                    >
+                      Ícone padrão
+                    </button>
+                    {logoUrl && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLogoUploadError(null);
+                          setLogoUrl("");
+                        }}
+                        className="btn btn-outline btn-sm text-rose-700 hover:bg-rose-50"
+                      >
+                        Remover
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {logoUploadError && (
+                  <p className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
+                    {logoUploadError}
+                  </p>
+                )}
+
+                <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
+                  <div className="flex items-center gap-3 shrink-0">
+                    <div className="flex flex-col items-center gap-1">
+                      {logoUrl ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={logoUrl}
+                          alt="Prévia do ícone do app"
+                          className="h-14 w-14 rounded-2xl border border-[color-mix(in_oklab,var(--ink)_10%,transparent)] bg-black object-cover shadow-sm"
+                        />
+                      ) : (
+                        <div
+                          className="flex h-14 w-14 items-center justify-center rounded-2xl text-lg font-bold text-white shadow-sm"
+                          style={{ backgroundColor: colors.primaryColor }}
+                        >
+                          {(clinicName || "A").slice(0, 1).toUpperCase()}
+                        </div>
+                      )}
+                      <span className="text-[10px] text-[var(--muted)]">App / iOS</span>
+                    </div>
+                    <div className="flex flex-col items-center gap-1">
+                      {logoUrl ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={logoUrl}
+                          alt="Prévia circular PWA"
+                          className="h-14 w-14 rounded-full border border-[color-mix(in_oklab,var(--ink)_10%,transparent)] bg-black object-cover shadow-sm"
+                        />
+                      ) : (
+                        <div
+                          className="flex h-14 w-14 items-center justify-center rounded-full text-lg font-bold text-white shadow-sm"
+                          style={{ backgroundColor: colors.primaryColor }}
+                        >
+                          {(clinicName || "A").slice(0, 1).toUpperCase()}
+                        </div>
+                      )}
+                      <span className="text-[10px] text-[var(--muted)]">Android</span>
+                    </div>
+                  </div>
+
+                  <div className="min-w-0 flex-1 space-y-2">
+                    <FormField
+                      label="Caminho ou URL da Logo"
+                      hint="Use o botão Enviar imagem acima ou informe um caminho (/brand/icon.png) ou link HTTPS."
+                    >
+                      <input
+                        className="input text-sm"
+                        name="logoUrl"
+                        value={logoUrl}
+                        onChange={(e) => setLogoUrl(e.target.value)}
+                        placeholder="/brand/icon.png ou https://…"
+                      />
+                    </FormField>
+                  </div>
+                </div>
               </div>
+
+              <FormField label="URL da imagem de capa (opcional)" hint="Imagem decorativa opcional para o topo do site.">
+                <input
+                  className="input"
+                  name="heroImageUrl"
+                  defaultValue={branding.heroImageUrl || ""}
+                  placeholder="https://…"
+                />
+              </FormField>
 
               <div className="space-y-2">
                 <p className="text-xs font-semibold text-[var(--ink)]">Cores do tema</p>
@@ -185,14 +332,29 @@ export function AparenciaFormClient({ branding, content }: { branding: Branding;
                 className="rounded-xl border p-4 shadow-sm"
                 style={{ backgroundColor: colors.surfaceColor }}
               >
-                <span
-                  className="inline-block rounded-full px-2.5 py-0.5 text-[10px] font-semibold text-white"
-                  style={{ backgroundColor: colors.accentColor }}
-                >
-                  Destaque
-                </span>
-                <h3 className="font-heading mt-2 text-2xl">{clinicName || "Apnutri"}</h3>
-                <p className="mt-1 text-xs" style={{ color: colors.mutedColor }}>
+                <div className="flex items-center gap-2.5">
+                  {logoUrl ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={logoUrl} alt="" className="h-10 w-10 shrink-0 rounded-xl object-cover shadow-sm" />
+                  ) : (
+                    <span
+                      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-sm font-bold text-white shadow-sm"
+                      style={{ backgroundColor: colors.primaryColor }}
+                    >
+                      {(clinicName || "A").slice(0, 1).toUpperCase()}
+                    </span>
+                  )}
+                  <div className="min-w-0">
+                    <span
+                      className="inline-block rounded-full px-2 py-0.5 text-[10px] font-semibold text-white"
+                      style={{ backgroundColor: colors.accentColor }}
+                    >
+                      Destaque
+                    </span>
+                    <h3 className="font-heading mt-0.5 truncate text-xl">{clinicName || "Apnutri"}</h3>
+                  </div>
+                </div>
+                <p className="mt-2 text-xs" style={{ color: colors.mutedColor }}>
                   {tagline || "Nutrição com acompanhamento de verdade"}
                 </p>
                 <div className="mt-4 flex gap-2">

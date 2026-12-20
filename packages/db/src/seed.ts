@@ -16,7 +16,7 @@ const DEFAULT_BRANDING = {
   mutedColor: "#5C6B63",
   fontHeading: "Fraunces",
   fontBody: "Figtree",
-  logoUrl: "",
+  logoUrl: "/brand/icon.png",
   heroImageUrl: "",
 };
 

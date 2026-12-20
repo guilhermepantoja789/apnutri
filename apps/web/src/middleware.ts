@@ -11,6 +11,7 @@ export function middleware(request: NextRequest) {
     pathname.startsWith("/apple-icon") ||
     pathname.startsWith("/_next") ||
     pathname.startsWith("/uploads") ||
+    pathname.startsWith("/brand") ||
     pathname === "/manifest.webmanifest" ||
     pathname === "/sw.js";
 

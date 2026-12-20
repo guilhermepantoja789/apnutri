@@ -169,10 +169,16 @@ export default async function HomePage() {
 
       <footer className="border-t border-[color-mix(in_oklab,var(--ink)_8%,transparent)] bg-[var(--surface)]/50">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-4 py-8 pb-[calc(2rem+env(safe-area-inset-bottom,0px))] text-sm text-[var(--muted)] sm:px-6">
-          <p className="font-medium text-[var(--ink)]">
-            {branding.clinicName}
-            {content.city ? <span className="font-normal text-[var(--muted)]"> · {content.city}</span> : ""}
-          </p>
+          <div className="flex items-center gap-2.5">
+            {branding.logoUrl ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={branding.logoUrl} alt="" className="h-7 w-7 shrink-0 rounded-lg object-cover shadow-xs" />
+            ) : null}
+            <p className="font-medium text-[var(--ink)]">
+              {branding.clinicName}
+              {content.city ? <span className="font-normal text-[var(--muted)]"> · {content.city}</span> : ""}
+            </p>
+          </div>
           <nav aria-label="Links legais" className="flex flex-wrap items-center gap-4 text-xs sm:text-sm">
             <LegalLink href={lgpd.privacyUrl} fallback={DEFAULT_PRIVACY_PATH} className="underline hover:text-[var(--ink)]">
               Política de Privacidade

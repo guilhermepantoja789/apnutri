@@ -3,6 +3,7 @@ import { connection } from "next/server";
 import { Figtree, Fraunces } from "next/font/google";
 import "./globals.css";
 import { getSettings } from "@/lib/settings";
+import { getBrandIconVersion } from "@/lib/brand-icon";
 import { MarketingTags } from "@/components/marketing-tags";
 import { ConsentBanner } from "@/components/consent-banner";
 import { InstallPrompt } from "@/components/install-prompt";
@@ -26,6 +27,7 @@ const body = Figtree({
 
 export async function generateMetadata(): Promise<Metadata> {
   const { branding, content } = await getSettings();
+  const v = getBrandIconVersion(branding);
   return {
     title: { default: branding.clinicName, template: `%s · ${branding.clinicName}` },
     description: content.heroSubtitle || branding.tagline,
@@ -47,10 +49,11 @@ export async function generateMetadata(): Promise<Metadata> {
     },
     icons: {
       icon: [
-        { url: "/icon", sizes: "32x32", type: "image/png" },
-        { url: "/icon/192", sizes: "192x192", type: "image/png" },
+        { url: `/icon?v=${v}`, sizes: "32x32", type: "image/png" },
+        { url: `/icon/192?v=${v}`, sizes: "192x192", type: "image/png" },
       ],
-      apple: [{ url: "/apple-icon", sizes: "180x180", type: "image/png" }],
+      shortcut: [{ url: `/icon?v=${v}`, type: "image/png" }],
+      apple: [{ url: `/apple-icon?v=${v}`, sizes: "180x180", type: "image/png" }],
     },
   };
 }
@@ -97,7 +100,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
           privacyUrl={settings.lgpd.privacyUrl}
           termsUrl={settings.lgpd.termsUrl}
         />
-        <InstallPrompt name={b.clinicName} />
+        <InstallPrompt name={b.clinicName} logoUrl={b.logoUrl} />
         <FloatingWhatsapp
           phone={settings.content.whatsappDisplay}
           enabled={settings.content.floatingWhatsapp}

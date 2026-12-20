@@ -8,7 +8,7 @@ interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
 }
 
-export function InstallPrompt({ name }: { name: string }) {
+export function InstallPrompt({ name, logoUrl }: { name: string; logoUrl?: string | null }) {
   const pathname = usePathname() || "/";
   const isHiddenRoute =
     pathname.startsWith("/admin") ||
@@ -72,9 +72,14 @@ export function InstallPrompt({ name }: { name: string }) {
     return (
       <div className={`hide-on-keyboard fixed inset-x-3 ${bottomOffsetClass} z-40 mx-auto max-w-md animate-sheet-up md:left-auto md:right-5`}>
         <div className="card flex items-center gap-3 p-3.5 shadow-xl">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[color-mix(in_oklab,var(--brand)_12%,transparent)] text-[var(--brand)]">
-            <Smartphone className="h-5 w-5" />
-          </div>
+          {logoUrl ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={logoUrl} alt="" className="h-10 w-10 shrink-0 rounded-xl object-cover shadow-sm" />
+          ) : (
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[color-mix(in_oklab,var(--brand)_12%,transparent)] text-[var(--brand)]">
+              <Smartphone className="h-5 w-5" />
+            </div>
+          )}
           <div className="min-w-0 flex-1">
             <p className="truncate text-sm font-semibold text-[var(--ink)]">Instalar {name}</p>
             <p className="truncate text-xs text-[var(--muted)]">Acesso em tela cheia e modo offline</p>
@@ -109,9 +114,14 @@ export function InstallPrompt({ name }: { name: string }) {
         <div className="card p-4 shadow-xl">
           <div className="flex items-start justify-between gap-3">
             <div className="flex items-start gap-3">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[color-mix(in_oklab,var(--brand)_12%,transparent)] text-[var(--brand)]">
-                <Smartphone className="h-5 w-5" />
-              </div>
+              {logoUrl ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={logoUrl} alt="" className="h-10 w-10 shrink-0 rounded-xl object-cover shadow-sm" />
+              ) : (
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[color-mix(in_oklab,var(--brand)_12%,transparent)] text-[var(--brand)]">
+                  <Smartphone className="h-5 w-5" />
+                </div>
+              )}
               <div className="text-xs leading-relaxed">
                 <p className="text-sm font-semibold text-[var(--ink)]">Instale o {name} no iPhone</p>
                 <p className="mt-1 text-[var(--muted)]">

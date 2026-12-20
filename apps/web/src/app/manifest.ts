@@ -1,10 +1,12 @@
 import type { MetadataRoute } from "next";
 import { getSettings } from "@/lib/settings";
+import { getBrandIconVersion } from "@/lib/brand-icon";
 
 export const dynamic = "force-dynamic";
 
 export default async function manifest(): Promise<MetadataRoute.Manifest> {
   const { branding } = await getSettings();
+  const v = getBrandIconVersion(branding);
   return {
     id: "/",
     name: branding.clinicName,
@@ -22,35 +24,35 @@ export default async function manifest(): Promise<MetadataRoute.Manifest> {
     prefer_related_applications: false,
     categories: ["health", "lifestyle", "medical"],
     icons: [
-      { src: "/icon/192", sizes: "192x192", type: "image/png", purpose: "any" },
-      { src: "/icon/512", sizes: "512x512", type: "image/png", purpose: "any" },
-      { src: "/icon/192?maskable=1", sizes: "192x192", type: "image/png", purpose: "maskable" },
-      { src: "/icon/512?maskable=1", sizes: "512x512", type: "image/png", purpose: "maskable" },
+      { src: `/icon/192?v=${v}`, sizes: "192x192", type: "image/png", purpose: "any" },
+      { src: `/icon/512?v=${v}`, sizes: "512x512", type: "image/png", purpose: "any" },
+      { src: `/icon/192?maskable=1&v=${v}`, sizes: "192x192", type: "image/png", purpose: "maskable" },
+      { src: `/icon/512?maskable=1&v=${v}`, sizes: "512x512", type: "image/png", purpose: "maskable" },
     ],
     shortcuts: [
       {
         name: "Meu Plano",
         short_name: "Plano",
         url: "/conta/plano",
-        icons: [{ src: "/icon/192", sizes: "192x192", type: "image/png" }],
+        icons: [{ src: `/icon/192?v=${v}`, sizes: "192x192", type: "image/png" }],
       },
       {
         name: "Diário & Água",
         short_name: "Diário",
         url: "/conta/diario",
-        icons: [{ src: "/icon/192", sizes: "192x192", type: "image/png" }],
+        icons: [{ src: `/icon/192?v=${v}`, sizes: "192x192", type: "image/png" }],
       },
       {
         name: "Agendar Consulta",
         short_name: "Agendar",
         url: "/conta/agenda",
-        icons: [{ src: "/icon/192", sizes: "192x192", type: "image/png" }],
+        icons: [{ src: `/icon/192?v=${v}`, sizes: "192x192", type: "image/png" }],
       },
       {
         name: "Falar com a Nutri",
         short_name: "Chat",
         url: "/conta/chat",
-        icons: [{ src: "/icon/192", sizes: "192x192", type: "image/png" }],
+        icons: [{ src: `/icon/192?v=${v}`, sizes: "192x192", type: "image/png" }],
       },
     ],
     share_target: {

@@ -18,6 +18,7 @@ const nextConfig: NextConfig = {
     "ioredis",
     "@googleapis/calendar",
     "@react-pdf/renderer",
+    "sharp",
   ],
   poweredByHeader: false,
   async headers() {
