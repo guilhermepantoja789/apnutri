@@ -20,8 +20,10 @@ const serwist = new Serwist({
     {
       matcher: ({ url }) =>
         url.pathname === "/api/patient/plan-snapshot" ||
+        url.pathname === "/conta" ||
         url.pathname === "/conta/plano" ||
-        url.pathname === "/conta/diario",
+        url.pathname === "/conta/diario" ||
+        url.pathname === "/conta/evolucao",
       handler: new NetworkFirst({
         cacheName: "apnutri-patient-offline",
         networkTimeoutSeconds: 4,

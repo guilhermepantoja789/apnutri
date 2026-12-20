@@ -31,23 +31,56 @@ export async function GET(req: NextRequest) {
   return new NextResponse(challenge, { status: 200 });
 }
 
+function brazilianPhoneCandidates(raw: string): string[] {
+  const digits = raw.replace(/\D/g, "");
+  if (!digits) return [];
+  const candidates = new Set<string>([digits]);
+  if (digits.startsWith("55")) {
+    if (digits.length === 12) {
+      candidates.add(`${digits.slice(0, 4)}9${digits.slice(4)}`);
+    } else if (digits.length === 13 && digits[4] === "9") {
+      candidates.add(`${digits.slice(0, 4)}${digits.slice(5)}`);
+    }
+  }
+  return Array.from(candidates);
+}
+
 export async function POST(req: NextRequest) {
   const rawBody = await req.text();
   const sig = req.headers.get("x-hub-signature-256");
   const config = getConfigFromEnv();
 
   if ((config?.provider || "meta") === "meta" && !verifyMetaSignature(rawBody, sig, process.env.WHATSAPP_APP_SECRET)) {
+    console.warn("[whatsapp webhook] Assinatura X-Hub-Signature-256 inválida");
     return NextResponse.json({ error: "Assinatura inválida" }, { status: 401 });
   }
 
-  const body = JSON.parse(rawBody || "{}");
+  let body: unknown = {};
+  try {
+    body = JSON.parse(rawBody || "{}");
+  } catch {
+    console.warn("[whatsapp webhook] Corpo JSON inválido");
+    return NextResponse.json({ error: "JSON inválido" }, { status: 400 });
+  }
+
   const messages = parseIncoming(body);
-  if (!config) return NextResponse.json({ ok: true, skipped: true });
+  if (!config) {
+    console.warn("[whatsapp webhook] Ignorado: credenciais do provedor WhatsApp não configuradas no .env");
+    return NextResponse.json({ ok: true, skipped: true });
+  }
+  if (messages.length > 0) {
+    console.log(`[whatsapp webhook] Recebida(s) ${messages.length} mensagem(ns) via ${config.provider || "meta"}`);
+  }
 
   for (const msg of messages) {
     if (!(await rateLimit(`wa:${msg.from}`, 30, 60))) continue;
-    await markRead(config, msg.messageId).catch(() => null);
-    const user = await prisma.user.findUnique({ where: { phone: msg.from } });
+    await markRead(config, msg.messageId).catch((err) => {
+      console.error("[whatsapp webhook] Erro ao marcar como lida:", err instanceof Error ? err.message : err);
+    });
+    const candidates = brazilianPhoneCandidates(msg.from);
+    const user = candidates.length
+      ? await prisma.user.findFirst({ where: { phone: { in: candidates } } })
+      : null;
 
     if (msg.imageId || msg.documentId) {
       const mediaId = msg.imageId || msg.documentId!;
@@ -125,13 +158,20 @@ export async function POST(req: NextRequest) {
       msg.buttonId,
     );
     for (const out of result.messages) {
-      if (out.type === "buttons" && out.options?.length) {
-        if (out.options.length <= 3) await sendButtons(config, msg.from, out.text, out.options);
-        else await sendList(config, msg.from, out.text, "Opções", out.options);
-      } else if (out.type === "list" && out.options?.length) {
-        await sendList(config, msg.from, out.text, "Ver lista", out.options);
-      } else if (out.text) {
-        await sendText(config, msg.from, out.text);
+      try {
+        if (out.type === "buttons" && out.options?.length) {
+          if (out.options.length <= 3) await sendButtons(config, msg.from, out.text, out.options);
+          else await sendList(config, msg.from, out.text, "Opções", out.options);
+        } else if (out.type === "list" && out.options?.length) {
+          await sendList(config, msg.from, out.text, "Ver lista", out.options);
+        } else if (out.text) {
+          await sendText(config, msg.from, out.text);
+        }
+      } catch (err) {
+        console.error(
+          `[whatsapp webhook] Falha ao enviar resposta para ${msg.from}:`,
+          err instanceof Error ? err.message : err,
+        );
       }
     }
   }

@@ -44,6 +44,10 @@ export const auth = betterAuth({
   advanced: {
     cookiePrefix: "apnutri",
     useSecureCookies: (process.env.APP_URL || "").startsWith("https://"),
+    ipAddress: {
+      ipAddressHeaders: ["cf-connecting-ip", "x-forwarded-for", "x-real-ip"],
+      trustedProxies: ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.1/32", "::1/128"],
+    },
   },
 });
 

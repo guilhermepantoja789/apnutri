@@ -4,6 +4,15 @@ import { prisma } from "@apnutri/db";
 import { getAiConfigFromEnv } from "@apnutri/ai";
 import { getConfigFromEnv as getWhatsappConfigFromEnv } from "@apnutri/whatsapp";
 import { getSettings } from "@/lib/settings";
+import { uploadRoot } from "@/lib/uploads";
+import {
+  DEFAULT_PRIVACY_PATH,
+  DEFAULT_TERMS_PATH,
+  getAppBaseUrl,
+  isPublicHttpsUrl,
+  normalizePublicLegalUrl,
+  resolveAbsolutePublicUrl,
+} from "@/lib/legal";
 
 import {
   computeSetupSummary,
@@ -80,7 +89,7 @@ async function checkRedis(): Promise<{ ok: boolean; latencyMs?: number; error?: 
 }
 
 async function checkUploadDir(): Promise<{ ok: boolean; path: string; error?: string }> {
-  const dir = process.env.UPLOAD_DIR || "/tmp/apnutri-uploads";
+  const dir = uploadRoot();
   try {
     await mkdir(dir, { recursive: true });
     await access(dir, constants.R_OK | constants.W_OK);
@@ -145,6 +154,18 @@ export async function getSystemDiagnostics(currentAdminId?: string): Promise<Sys
     settings.marketing.gtmId || settings.marketing.ga4Id || settings.marketing.metaPixelId || settings.marketing.googleAdsId,
   );
   const failingWebhooks = webhooks.filter((w) => w.lastError || (w.lastStatus && w.lastStatus >= 400));
+
+  const privacyCheck = normalizePublicLegalUrl(settings.lgpd.privacyUrl, DEFAULT_PRIVACY_PATH);
+  const termsCheck = normalizePublicLegalUrl(settings.lgpd.termsUrl, DEFAULT_TERMS_PATH);
+  const resolvedPrivacyUrl = resolveAbsolutePublicUrl(privacyCheck.href, getAppBaseUrl());
+  const privacyValid = privacyCheck.valid && termsCheck.valid;
+  const privacyHint = !privacyValid
+    ? "Corrija a URL da Política de Privacidade ou dos Termos de Uso em Marketing & LGPD."
+    : !isPublicHttpsUrl(resolvedPrivacyUrl)
+      ? "Para verificação no Google OAuth e Meta, defina APP_URL com domínio público https:// no .env."
+      : !settings.lgpd.contactEmail
+        ? "Opcional: informe um e-mail de contato LGPD/Encarregado em Marketing & LGPD."
+        : undefined;
 
   const checks: DiagnosticCheck[] = [
     // 1. Infraestrutura & Segurança
@@ -287,6 +308,20 @@ export async function getSystemDiagnostics(currentAdminId?: string): Promise<Sys
       hint: activeFlows.length > 0 && hasWelcomeFlow ? undefined : "Rode `npm run db:seed` ou ative o fluxo de boas-vindas.",
       actionHref: "/admin/fluxos",
       actionLabel: "Gerenciar fluxos",
+    },
+    {
+      id: "privacy_policy",
+      category: "clinic",
+      title: "Política de Privacidade & Termos Públicos",
+      description: "Link público acessível sem login para pacientes, LGPD, Google OAuth e Meta/WhatsApp.",
+      required: true,
+      status: privacyValid ? "ok" : "warning",
+      detail: privacyValid
+        ? `Ativa em ${resolvedPrivacyUrl}`
+        : "URL da Política de Privacidade ou dos Termos configurada em formato inválido",
+      hint: privacyHint,
+      actionHref: "/admin/marketing",
+      actionLabel: "Revisar privacidade",
     },
 
     // 3. Pagamentos & Canais

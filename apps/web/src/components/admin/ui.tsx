@@ -164,7 +164,7 @@ export function SectionCard({
           {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
         </div>
       )}
-      <div className={`p-5 ${bodyClassName}`}>{children}</div>
+      <div className={`p-4 sm:p-5 ${bodyClassName}`}>{children}</div>
     </section>
   );
 }

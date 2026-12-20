@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { Download } from "lucide-react";
 import { exportMyData } from "@/app/conta/actions";
 
 export function ExportDataButton() {
@@ -23,8 +24,9 @@ export function ExportDataButton() {
   }
 
   return (
-    <button type="button" className="btn btn-ghost text-sm" disabled={busy} onClick={handleExport}>
-      {busy ? "Exportando…" : "Exportar meus dados (JSON)"}
+    <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={handleExport}>
+      <Download className="h-4 w-4" />
+      {busy ? "Exportando…" : "Exportar dados (JSON)"}
     </button>
   );
 }

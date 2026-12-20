@@ -11,16 +11,32 @@ services:
     build:
       context: .
       dockerfile: docker/Dockerfile
-      target: app
+      target: dev
     ports:
       - "${APP_PORT:-3001}:3000"
     environment:
+      NODE_ENV: development
       APP_URL: http://${DEV_HOST:-localhost}:${CADDY_PORT:-8081}
       BETTER_AUTH_URL: http://${DEV_HOST:-localhost}:${CADDY_PORT:-8081}
+    volumes:
+      - ./apps/web/src:/app/apps/web/src
+      - ./apps/web/public:/app/apps/web/public
+      - ./packages:/app/packages
+    healthcheck:
+      start_period: 45s
 
   worker:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+      target: dev
+    command: ["npm", "run", "dev:worker"]
     environment:
+      NODE_ENV: development
       APP_URL: http://${DEV_HOST:-localhost}:${CADDY_PORT:-8081}
+    volumes:
+      - ./apps/worker/src:/app/apps/worker/src
+      - ./packages:/app/packages
 
   caddy:
     ports:

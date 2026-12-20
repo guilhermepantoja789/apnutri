@@ -41,11 +41,8 @@ export async function AdminShell({ children }: { children: React.ReactNode }) {
   const data = await getAdminShellData(session.user.id);
 
   return (
-    <div className="min-h-dvh lg:flex">
-      <AdminNav clinicName={data.clinicName} user={data.user} badges={data.badges} />
-      <main className="min-w-0 flex-1 px-4 py-6 sm:px-6 lg:px-10 lg:py-8">
-        <div className="mx-auto max-w-6xl">{children}</div>
-      </main>
-    </div>
+    <AdminNav clinicName={data.clinicName} user={data.user} badges={data.badges}>
+      {children}
+    </AdminNav>
   );
 }

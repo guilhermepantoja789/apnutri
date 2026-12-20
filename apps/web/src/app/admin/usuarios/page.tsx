@@ -134,9 +134,78 @@ export default async function AdminUsuariosPage({
           action={hasFilters ? { label: "Limpar filtros", href: "/admin/usuarios" } : <CreateUserModal />}
         />
       ) : (
-        <div className="card overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[760px] text-left text-sm">
+        <>
+          {/* Mobile card list (zero horizontal table scroll) */}
+          <div className="space-y-3 md:hidden">
+            {users.map((u) => {
+              const roleMeta = getStatusMeta(ROLE_META, u.role);
+              const isDisabled = Boolean(u.deletedAt);
+              return (
+                <div key={u.id} className="card p-4 space-y-3">
+                  <div className="flex items-start gap-3">
+                    <div
+                      className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
+                        isDisabled
+                          ? "bg-stone-200 text-stone-600"
+                          : u.role === "ADMIN"
+                            ? "bg-[var(--brand)] text-white"
+                            : "bg-[color-mix(in_oklab,var(--accent)_18%,transparent)] text-[var(--accent)]"
+                      }`}
+                    >
+                      {getInitials(u.name)}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <Link
+                        href={`/admin/usuarios/${u.id}`}
+                        className="block truncate font-semibold text-sm text-[var(--ink)]"
+                      >
+                        {u.name}
+                      </Link>
+                      <p className="truncate text-xs text-[var(--muted)]">
+                        {u.email}
+                        {u.phone ? ` · ${u.phone}` : ""}
+                      </p>
+                      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                        <StatusBadge tone={roleMeta.tone}>{roleMeta.label}</StatusBadge>
+                        <StatusBadge tone={isDisabled ? "danger" : "success"} dot>
+                          {isDisabled ? "Desativado" : "Ativo"}
+                        </StatusBadge>
+                        {u.twoFactorEnabled && <StatusBadge tone="info">2FA</StatusBadge>}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 border-t border-[color-mix(in_oklab,var(--ink)_7%,transparent)] pt-3 text-xs text-[var(--muted)]">
+                    <span>
+                      {u._count.appointments} cons. · {u._count.mealPlans} plano(s)
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      {u.role === "PATIENT" && !isDisabled && (
+                        <Link
+                          href={`/admin/pacientes/${u.id}`}
+                          className="btn btn-outline btn-sm !px-2.5 text-xs"
+                        >
+                          <Stethoscope className="h-3.5 w-3.5" />
+                          Prontuário
+                        </Link>
+                      )}
+                      <Link
+                        href={`/admin/usuarios/${u.id}`}
+                        className="btn btn-ghost btn-sm !px-2.5 text-xs"
+                      >
+                        Gerenciar
+                        <ArrowRight className="h-3.5 w-3.5" />
+                      </Link>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Desktop data table */}
+          <div className="card hidden overflow-hidden md:block">
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[760px] text-left text-sm">
               <thead className="border-b border-[color-mix(in_oklab,var(--ink)_8%,transparent)] bg-[var(--paper)]/60 text-xs uppercase tracking-wider text-[var(--muted)]">
                 <tr>
                   <th className="px-4 py-3 font-semibold">Usuário</th>
@@ -226,7 +295,8 @@ export default async function AdminUsuariosPage({
               </tbody>
             </table>
           </div>
-        </div>
+          </div>
+        </>
       )}
     </AdminShell>
   );

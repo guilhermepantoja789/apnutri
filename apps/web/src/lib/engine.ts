@@ -346,7 +346,7 @@ async function runAction(
   return { data, extraMessages };
 }
 
-export async function getOrCreateSession(ctx: EngineContext, slug = "welcome") {
+async function findOrCreateSession(ctx: EngineContext, slug = "welcome") {
   const existing = await prisma.flowSession.findFirst({
     where: {
       status: "ACTIVE",
@@ -356,11 +356,11 @@ export async function getOrCreateSession(ctx: EngineContext, slug = "welcome") {
     },
     orderBy: { updatedAt: "desc" },
   });
-  if (existing) return existing;
+  if (existing) return { session: existing, isNew: false as const, initialMessages: [] as OutgoingMessage[] };
   const flow = await loadFlow(slug);
   const def = asDef(flow.definition);
   const started = startSession(def, { clinicName: (await getSettings()).branding.clinicName });
-  return prisma.flowSession.create({
+  const created = await prisma.flowSession.create({
     data: {
       channel: ctx.channel,
       userId: ctx.userId || undefined,
@@ -370,18 +370,31 @@ export async function getOrCreateSession(ctx: EngineContext, slug = "welcome") {
       data: started.data as object,
     },
   });
+  return { session: created, isNew: true as const, initialMessages: started.messages };
+}
+
+export async function getOrCreateSession(ctx: EngineContext, slug = "welcome") {
+  const { session } = await findOrCreateSession(ctx, slug);
+  return session;
 }
 
 export async function handleTurn(ctx: EngineContext, text: string, optionId?: string) {
   const input = optionId || text;
-  let session = await getOrCreateSession(ctx);
+  const found = await findOrCreateSession(ctx);
+  let session = found.session;
+
+  await persistMessages(session.id, "IN", [], text || optionId || "");
+
+  if (found.isNew && !optionId) {
+    await persistMessages(session.id, "OUT", found.initialMessages);
+    return { sessionId: session.id, messages: found.initialMessages };
+  }
+
   let flow = await prisma.flow.findUnique({ where: { id: session.flowId } });
   if (!flow) throw new Error("Fluxo ausente");
   let def: FlowDefinition = asDef(flow.definition);
   const settings = await getSettings();
   const baseData = { ...(session.data as object), clinicName: settings.branding.clinicName } as Record<string, unknown>;
-
-  await persistMessages(session.id, "IN", [], text || optionId || "");
 
   if (optionId) {
     baseData.lastChoiceId = optionId;

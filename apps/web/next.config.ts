@@ -1,3 +1,4 @@
+import path from "path";
 import type { NextConfig } from "next";
 import withSerwistInit from "@serwist/next";
 
@@ -8,8 +9,16 @@ const withSerwist = withSerwistInit({
 });
 
 const nextConfig: NextConfig = {
+  output: "standalone",
+  outputFileTracingRoot: path.join(__dirname, "../../"),
   transpilePackages: ["@apnutri/db", "@apnutri/flows", "@apnutri/whatsapp", "@apnutri/nutrition", "@apnutri/ai"],
-  serverExternalPackages: ["@prisma/client", "prisma", "bullmq", "ioredis", "googleapis", "@react-pdf/renderer"],
+  serverExternalPackages: [
+    "@prisma/client",
+    "bullmq",
+    "ioredis",
+    "@googleapis/calendar",
+    "@react-pdf/renderer",
+  ],
   poweredByHeader: false,
   async headers() {
     return [

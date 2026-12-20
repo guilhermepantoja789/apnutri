@@ -1,32 +1,50 @@
 "use client";
 
 import { useState } from "react";
+import { Bot, MessageCircle } from "lucide-react";
 import { DirectChat } from "@/components/direct-chat";
 import { ChatPanel } from "@/components/chat-panel";
+import { vibrateLight } from "@/lib/device";
 
 export function PatientChatTabs() {
   const [tab, setTab] = useState<"nutri" | "bot">("nutri");
 
   return (
-    <div className="space-y-4">
-      <div className="flex gap-2">
+    <div className="flex min-h-0 flex-1 flex-col gap-2.5">
+      <div className="segmented shrink-0" role="tablist" aria-label="Tipo de conversa">
         <button
           type="button"
-          className={`btn text-sm ${tab === "nutri" ? "btn-primary" : "btn-ghost"}`}
-          onClick={() => setTab("nutri")}
+          role="tab"
+          aria-selected={tab === "nutri"}
+          data-active={tab === "nutri"}
+          className="segmented-item"
+          onClick={() => {
+            vibrateLight(8);
+            setTab("nutri");
+          }}
         >
-          Nutricionista (1:1)
+          <MessageCircle className="h-4 w-4" />
+          <span>Nutricionista</span>
         </button>
         <button
           type="button"
-          className={`btn text-sm ${tab === "bot" ? "btn-primary" : "btn-ghost"}`}
-          onClick={() => setTab("bot")}
+          role="tab"
+          aria-selected={tab === "bot"}
+          data-active={tab === "bot"}
+          className="segmented-item"
+          onClick={() => {
+            vibrateLight(8);
+            setTab("bot");
+          }}
         >
-          Assistente automático
+          <Bot className="h-4 w-4" />
+          <span>Assistente</span>
         </button>
       </div>
 
-      {tab === "nutri" ? <DirectChat viewerRole="PATIENT" /> : <ChatPanel />}
+      <div className="flex min-h-0 flex-1 flex-col">
+        {tab === "nutri" ? <DirectChat viewerRole="PATIENT" fillHeight /> : <ChatPanel fillHeight />}
+      </div>
     </div>
   );
 }

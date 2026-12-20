@@ -7,6 +7,7 @@ import { MarketingTags } from "@/components/marketing-tags";
 import { ConsentBanner } from "@/components/consent-banner";
 import { InstallPrompt } from "@/components/install-prompt";
 import { FloatingWhatsapp } from "@/components/floating-whatsapp";
+import { PwaRuntime } from "@/components/pwa-runtime";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -29,19 +30,41 @@ export async function generateMetadata(): Promise<Metadata> {
     title: { default: branding.clinicName, template: `%s · ${branding.clinicName}` },
     description: content.heroSubtitle || branding.tagline,
     applicationName: branding.clinicName,
-    appleWebApp: { capable: true, title: branding.clinicName, statusBarStyle: "default" },
-    formatDetection: { telephone: false },
-    icons: { icon: "/icon", apple: "/apple-icon" },
+    appleWebApp: {
+      capable: true,
+      title: branding.clinicName,
+      statusBarStyle: "default",
+    },
+    formatDetection: {
+      telephone: false,
+      date: false,
+      email: false,
+      address: false,
+    },
+    other: {
+      "mobile-web-app-capable": "yes",
+      "msapplication-tap-highlight": "no",
+    },
+    icons: {
+      icon: [
+        { url: "/icon", sizes: "32x32", type: "image/png" },
+        { url: "/icon/192", sizes: "192x192", type: "image/png" },
+      ],
+      apple: [{ url: "/apple-icon", sizes: "180x180", type: "image/png" }],
+    },
   };
 }
 
 export async function generateViewport(): Promise<Viewport> {
   const { branding } = await getSettings();
   return {
-    themeColor: branding.primaryColor,
+    themeColor: branding.surfaceColor || branding.bgColor || "#fffcf7",
     width: "device-width",
     initialScale: 1,
+    maximumScale: 1,
+    userScalable: false,
     viewportFit: "cover",
+    interactiveWidget: "resizes-content",
   };
 }
 
@@ -66,11 +89,21 @@ export default async function RootLayout({ children }: { children: React.ReactNo
           } as React.CSSProperties
         }
       >
+        <PwaRuntime />
         <MarketingTags marketing={settings.marketing} />
         {children}
-        <ConsentBanner text={settings.lgpd.consentText} />
+        <ConsentBanner
+          text={settings.lgpd.consentText}
+          privacyUrl={settings.lgpd.privacyUrl}
+          termsUrl={settings.lgpd.termsUrl}
+        />
         <InstallPrompt name={b.clinicName} />
-        <FloatingWhatsapp phone={settings.content.whatsappDisplay} enabled={settings.content.floatingWhatsapp} />
+        <FloatingWhatsapp
+          phone={settings.content.whatsappDisplay}
+          enabled={settings.content.floatingWhatsapp}
+          message={settings.content.whatsappMessage}
+          clinicName={b.clinicName}
+        />
       </body>
     </html>
   );

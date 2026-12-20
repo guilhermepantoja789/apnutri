@@ -24,6 +24,7 @@ export type SiteContent = {
   city: string;
   instagram: string;
   whatsappDisplay: string;
+  whatsappMessage?: string;
   floatingWhatsapp: boolean;
   faq: { q: string; a: string }[];
   services: { title: string; description: string }[];
@@ -49,7 +50,14 @@ export type MarketingSettings = {
 
 export type LgpdSettings = {
   privacyUrl: string;
+  termsUrl?: string;
   consentText: string;
+  controllerName?: string;
+  controllerDocument?: string;
+  contactEmail?: string;
+  privacyCustomText?: string;
+  termsCustomText?: string;
+  policyUpdatedAt?: string;
 };
 
 export const getSettings = cache(async () => {
@@ -76,6 +84,7 @@ export const getSettings = cache(async () => {
       city: "",
       instagram: "",
       whatsappDisplay: "",
+      whatsappMessage: "",
       floatingWhatsapp: true,
       faq: [],
       services: [],
@@ -90,7 +99,17 @@ export const getSettings = cache(async () => {
       googleAdsSignupLabel: "",
       googleAdsPurchaseLabel: "",
     } satisfies MarketingSettings,
-    lgpd: { privacyUrl: "/privacidade", consentText: "" } satisfies LgpdSettings,
+    lgpd: {
+      privacyUrl: "/privacidade",
+      termsUrl: "/termos",
+      consentText: "",
+      controllerName: "",
+      controllerDocument: "",
+      contactEmail: "",
+      privacyCustomText: "",
+      termsCustomText: "",
+      policyUpdatedAt: "",
+    } satisfies LgpdSettings,
     integrations: { googleCalendarConnected: false, whatsappConnected: false },
   };
   try {
@@ -98,10 +117,10 @@ export const getSettings = cache(async () => {
     if (!row) return fallback;
     return {
       branding: row.branding as Branding,
-      content: row.content as SiteContent,
+      content: { ...fallback.content, ...((row.content as Partial<SiteContent> | null) || {}) },
       pix: row.pix as PixSettings,
       marketing: row.marketing as MarketingSettings,
-      lgpd: row.lgpd as LgpdSettings,
+      lgpd: { ...fallback.lgpd, ...((row.lgpd as Partial<LgpdSettings> | null) || {}) },
       integrations: row.integrations as { googleCalendarConnected: boolean; whatsappConnected: boolean },
     };
   } catch {

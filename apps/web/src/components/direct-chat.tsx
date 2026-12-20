@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Camera, Mic, Square, SendHorizontal, Check, CheckCheck, MessageCircle } from "lucide-react";
 import { compressImageFile, vibrateLight } from "@/lib/device";
 
 interface DirectMsg {
@@ -17,9 +18,11 @@ interface DirectMsg {
 export function DirectChat({
   patientId,
   viewerRole,
+  fillHeight = false,
 }: {
   patientId?: string;
   viewerRole: "ADMIN" | "PATIENT";
+  fillHeight?: boolean;
 }) {
   const [messages, setMessages] = useState<DirectMsg[]>([]);
   const [mode, setMode] = useState<"BOT" | "HUMAN">("HUMAN");
@@ -31,7 +34,7 @@ export function DirectChat({
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const recStartRef = useRef<number>(0);
-  const bottomRef = useRef<HTMLDivElement>(null);
+  const scrollerRef = useRef<HTMLDivElement>(null);
 
   const load = useCallback(async () => {
     const q = patientId ? `?patientId=${encodeURIComponent(patientId)}` : "";
@@ -49,7 +52,9 @@ export function DirectChat({
   }, [load]);
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+    const el = scrollerRef.current;
+    if (!el) return;
+    el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
   }, [messages.length]);
 
   async function sendText(e: React.FormEvent) {
@@ -66,7 +71,7 @@ export function DirectChat({
       if (!res.ok) setError("Não foi possível enviar.");
       else {
         setText("");
-        vibrateLight();
+        vibrateLight(12);
         await load();
       }
     } finally {
@@ -89,7 +94,7 @@ export function DirectChat({
       const res = await fetch("/api/messages", { method: "POST", body: fd });
       if (res.ok) {
         setText("");
-        vibrateLight();
+        vibrateLight(12);
         await load();
       } else {
         setError("Erro ao enviar imagem.");
@@ -132,7 +137,7 @@ export function DirectChat({
       recorderRef.current = rec;
       rec.start();
       setRecording(true);
-      vibrateLight(25);
+      vibrateLight(22);
     } catch {
       setError("Permita o acesso ao microfone para enviar áudio.");
     }
@@ -148,85 +153,132 @@ export function DirectChat({
   }
 
   return (
-    <div className="card flex flex-col p-4 md:p-5">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
-        <div>
-          <p className="font-heading text-lg">
-            {viewerRole === "ADMIN" ? "Conversa direta 1:1" : "Falar diretamente com a nutricionista"}
+    <div
+      className={`card flex flex-col overflow-hidden ${
+        fillHeight ? "min-h-0 flex-1" : "h-[min(68dvh,620px)] min-h-[380px]"
+      }`}
+    >
+      {/* Header */}
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[color-mix(in_oklab,var(--ink)_7%,transparent)] bg-[var(--paper)]/45 px-4 py-3">
+        <div className="min-w-0">
+          <p className="font-heading truncate text-base leading-tight text-[var(--ink)] sm:text-lg">
+            {viewerRole === "ADMIN" ? "Conversa direta 1:1" : "Chat com a nutricionista"}
           </p>
-          <p className="text-xs text-[var(--muted)]">Texto, fotos de refeições e áudios curtos</p>
+          <p className="text-[11px] text-[var(--muted)]">Texto, fotos de refeições e áudios curtos</p>
         </div>
         {viewerRole === "ADMIN" && (
           <div className="flex gap-1">
             <button
               type="button"
-              className={`btn !px-3 !py-1 text-xs ${mode === "HUMAN" ? "btn-primary" : "btn-ghost"}`}
+              className={`btn btn-sm ${mode === "HUMAN" ? "btn-primary" : "btn-ghost"}`}
               onClick={() => switchMode("HUMAN")}
             >
-              Atendimento humano
+              Humano
             </button>
             <button
               type="button"
-              className={`btn !px-3 !py-1 text-xs ${mode === "BOT" ? "btn-primary" : "btn-ghost"}`}
+              className={`btn btn-sm ${mode === "BOT" ? "btn-primary" : "btn-ghost"}`}
               onClick={() => switchMode("BOT")}
             >
-              Modo bot
+              Bot
             </button>
           </div>
         )}
       </div>
 
-      <div className="my-4 flex max-h-[52vh] min-h-[260px] flex-col gap-3 overflow-y-auto pr-1">
+      {/* Messages scroller */}
+      <div
+        ref={scrollerRef}
+        className="pwa-scroll flex flex-col gap-2.5 bg-[color-mix(in_oklab,var(--paper)_55%,transparent)] px-3.5 py-4 sm:px-4"
+      >
         {messages.length === 0 && (
-          <p className="text-center text-sm text-[var(--muted)] py-8">
-            Nenhuma mensagem ainda. Envie uma dúvida, foto do prato ou áudio curto!
-          </p>
+          <div className="my-auto flex flex-col items-center justify-center py-8 text-center">
+            <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-[color-mix(in_oklab,var(--brand)_12%,transparent)] text-[var(--brand)]">
+              <MessageCircle className="h-6 w-6" />
+            </div>
+            <p className="text-sm font-semibold text-[var(--ink)]">Nenhuma mensagem ainda</p>
+            <p className="mt-1 max-w-xs text-xs text-[var(--muted)]">
+              Envie uma dúvida, a foto do seu prato ou um áudio curto para começar.
+            </p>
+          </div>
         )}
         {messages.map((m) => {
           const mine = m.senderRole === viewerRole;
           return (
             <div key={m.id} className={`flex flex-col ${mine ? "items-end" : "items-start"}`}>
-              <div className={`max-w-[82%] p-3 text-sm ${mine ? "chat-bubble-out" : "chat-bubble-in border"}`}>
+              <div className={`max-w-[84%] px-3.5 py-2.5 text-sm leading-relaxed ${mine ? "chat-bubble-out" : "chat-bubble-in"}`}>
                 {m.mediaPath && (m.type === "IMAGE" || m.type === "MEAL_PHOTO") && (
-                  <img src={m.mediaPath} alt="Foto enviada" className="mb-2 max-h-56 rounded-lg object-cover" />
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={m.mediaPath} alt="Foto enviada" className="mb-2 max-h-60 w-full rounded-xl object-cover" />
                 )}
                 {m.mediaPath && m.type === "AUDIO" && (
-                  <audio controls src={m.mediaPath} className="mb-1 max-w-full" />
+                  <audio controls src={m.mediaPath} className="mb-1.5 h-10 w-56 max-w-full" />
                 )}
-                {m.text && <p className="whitespace-pre-wrap">{m.text}</p>}
-                <p className="mt-1 text-[10px] text-[var(--muted)] text-right">
-                  {new Date(m.createdAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}
-                  {mine && m.readAt ? " · lido" : ""}
-                </p>
+                {m.text && <p className="whitespace-pre-wrap break-words">{m.text}</p>}
+                <div className="mt-1 flex items-center justify-end gap-1 text-[10px] text-[var(--muted)]">
+                  <span>{new Date(m.createdAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</span>
+                  {mine &&
+                    (m.readAt ? (
+                      <CheckCheck className="h-3 w-3 text-[var(--brand)]" />
+                    ) : (
+                      <Check className="h-3 w-3 opacity-60" />
+                    ))}
+                </div>
               </div>
             </div>
           );
         })}
-        <div ref={bottomRef} />
       </div>
 
-      {error && <p className="mb-2 text-xs text-red-700">{error}</p>}
+      {error && (
+        <div className="shrink-0 border-t border-rose-200 bg-rose-50 px-4 py-1.5 text-xs font-medium text-rose-800">
+          {error}
+        </div>
+      )}
 
-      <form onSubmit={sendText} className="flex flex-wrap items-center gap-2">
-        <label className="btn btn-ghost cursor-pointer !px-3 !py-2 text-xs" title="Enviar foto">
-          Foto
+      {/* Docked Native Composer Bar */}
+      <form
+        onSubmit={sendText}
+        className="flex shrink-0 items-center gap-1.5 border-t border-[color-mix(in_oklab,var(--ink)_8%,transparent)] bg-[var(--surface)] px-2.5 py-2 sm:px-3"
+      >
+        <label
+          className="btn-icon shrink-0 cursor-pointer text-[var(--muted)] hover:bg-[var(--paper)] hover:text-[var(--brand)]"
+          title="Enviar foto"
+          aria-label="Enviar foto"
+        >
+          <Camera className="h-5 w-5" />
           <input type="file" accept="image/*" capture="environment" className="hidden" onChange={sendPhoto} />
         </label>
+
         <button
           type="button"
-          className={`btn !px-3 !py-2 text-xs ${recording ? "bg-red-600 text-white" : "btn-ghost"}`}
+          className={`btn-icon shrink-0 ${
+            recording
+              ? "animate-pulse bg-rose-600 text-white"
+              : "text-[var(--muted)] hover:bg-[var(--paper)] hover:text-[var(--brand)]"
+          }`}
           onClick={toggleAudio}
+          title={recording ? "Parar gravação" : "Gravar áudio"}
+          aria-label={recording ? "Parar gravação de áudio" : "Gravar áudio"}
         >
-          {recording ? "Parar áudio" : "Áudio"}
+          {recording ? <Square className="h-4 w-4 fill-current" /> : <Mic className="h-5 w-5" />}
         </button>
+
         <input
-          className="input flex-1 !py-2 text-sm"
+          className="input !min-h-[42px] flex-1 !rounded-full !bg-[var(--paper)]/70 !px-4 !py-2"
           value={text}
           onChange={(e) => setText(e.target.value)}
-          placeholder="Escreva sua mensagem…"
+          placeholder={recording ? "Gravando áudio…" : "Escreva sua mensagem…"}
+          disabled={recording}
         />
-        <button className="btn btn-primary !px-4 !py-2 text-sm" disabled={sending}>
-          Enviar
+
+        <button
+          type="submit"
+          disabled={sending || !text.trim()}
+          className="btn-icon shrink-0 bg-[var(--brand)] text-white shadow-sm disabled:opacity-40"
+          aria-label="Enviar mensagem"
+        >
+          <SendHorizontal className="h-4 w-4" />
         </button>
       </form>
     </div>

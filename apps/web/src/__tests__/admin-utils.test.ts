@@ -7,6 +7,7 @@ import {
   validateUserLifecycleGuard,
 } from "../lib/admin-labels";
 import { computeSetupSummary } from "../lib/setup-summary";
+import { buildWhatsappUrl, defaultWhatsappMessage } from "../lib/utils";
 
 describe("admin-labels helpers", () => {
   it("converts HH:MM strings to minutes and back", () => {
@@ -125,5 +126,21 @@ describe("computeSetupSummary", () => {
     ]);
     expect(summary.readinessPct).toBe(100);
     expect(summary.essentialPending).toBe(0);
+  });
+});
+
+describe("WhatsApp URL helpers", () => {
+  it("builds a wa.me URL with a default message including the clinic name", () => {
+    const url = buildWhatsappUrl("+55 (11) 99999-8888", "", "Apnutri");
+    expect(url).toBe(
+      `https://wa.me/5511999998888?text=${encodeURIComponent(defaultWhatsappMessage("Apnutri"))}`,
+    );
+  });
+
+  it("uses the custom message when provided and returns null for empty phone", () => {
+    expect(buildWhatsappUrl("5511999998888", "Quero agendar!", "Apnutri")).toBe(
+      `https://wa.me/5511999998888?text=${encodeURIComponent("Quero agendar!")}`,
+    );
+    expect(buildWhatsappUrl("", "Oi")).toBeNull();
   });
 });

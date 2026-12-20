@@ -1,3 +1,4 @@
+import { Heart, Bookmark, PlayCircle, Pin, Newspaper, SendHorizontal } from "lucide-react";
 import { PatientShell } from "@/components/patient-shell";
 import { requirePatient } from "@/lib/session";
 import { prisma } from "@apnutri/db";
@@ -30,60 +31,95 @@ export default async function FeedPage() {
 
   return (
     <PatientShell>
-      <h1 className="font-heading text-4xl">Feed da Clínica</h1>
-      <p className="mt-1 text-sm text-[var(--muted)]">Dicas, receitas práticas e orientações da nutricionista.</p>
+      <div className="space-y-4">
+        <div className="hidden md:block">
+          <h1 className="font-heading text-4xl">Feed da Clínica</h1>
+          <p className="mt-1 text-sm text-[var(--muted)]">Dicas, receitas práticas e orientações da nutricionista.</p>
+        </div>
 
-      <div className="mt-6 space-y-5">
-        {posts.map((p) => {
-          const liked = p.reactions.some((r) => r.userId === session.user.id);
-          const saved = p.bookmarks.some((b) => b.userId === session.user.id);
-          return (
-            <article key={p.id} className="card p-6 space-y-3">
-              <div className="flex items-center justify-between text-xs text-[var(--muted)]">
-                <span className="font-semibold uppercase text-[var(--accent)]">
-                  {KIND_LABELS[p.kind] || p.kind} {p.pinned ? "· Fixado" : ""}
-                </span>
-                <span>{p.createdAt.toLocaleDateString("pt-BR")}</span>
-              </div>
-              <h2 className="font-heading text-2xl">{p.title}</h2>
-              <p className="whitespace-pre-wrap text-sm leading-relaxed">{p.bodyMd}</p>
-              {p.videoUrl && (
-                <a href={p.videoUrl} target="_blank" rel="noreferrer" className="btn btn-ghost !py-1.5 text-xs">
-                  Assistir vídeo →
-                </a>
-              )}
+        {posts.length === 0 ? (
+          <div className="card flex flex-col items-center justify-center px-6 py-12 text-center">
+            <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-[color-mix(in_oklab,var(--brand)_12%,transparent)] text-[var(--brand)]">
+              <Newspaper className="h-6 w-6" />
+            </div>
+            <h2 className="font-heading text-2xl">Ainda sem publicações</h2>
+            <p className="mt-1.5 max-w-sm text-sm text-[var(--muted)]">
+              Dicas, receitas e novidades da nutricionista aparecerão aqui.
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-4">
+            {posts.map((p) => {
+              const liked = p.reactions.some((r) => r.userId === session.user.id);
+              const saved = p.bookmarks.some((b) => b.userId === session.user.id);
+              return (
+                <article key={p.id} className="card p-4 sm:p-6 space-y-3.5">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="inline-flex items-center gap-1 rounded-full bg-[color-mix(in_oklab,var(--accent)_14%,transparent)] px-2.5 py-0.5 font-semibold uppercase tracking-wide text-[var(--accent)]">
+                      {p.pinned && <Pin className="h-3 w-3" />}
+                      {KIND_LABELS[p.kind] || p.kind}
+                    </span>
+                    <span className="text-[var(--muted)]">{p.createdAt.toLocaleDateString("pt-BR")}</span>
+                  </div>
 
-              <div className="flex flex-wrap gap-2 pt-2 border-t">
-                <form action={toggleFeedReaction}>
-                  <input type="hidden" name="postId" value={p.id} />
-                  <button className={`btn !px-3 !py-1 text-xs ${liked ? "btn-primary" : "btn-ghost"}`}>
-                    ♥ Curtir ({p.reactions.length})
-                  </button>
-                </form>
-                <form action={toggleFeedBookmark}>
-                  <input type="hidden" name="postId" value={p.id} />
-                  <button className={`btn !px-3 !py-1 text-xs ${saved ? "btn-primary" : "btn-ghost"}`}>
-                    {saved ? "★ Salvo" : "☆ Salvar"}
-                  </button>
-                </form>
-              </div>
+                  <h2 className="font-heading text-2xl leading-snug text-[var(--ink)]">{p.title}</h2>
+                  <p className="whitespace-pre-wrap text-sm leading-relaxed text-[var(--ink)]/90">{p.bodyMd}</p>
 
-              <div className="space-y-2 pt-2">
-                {p.comments.map((c) => (
-                  <p key={c.id} className="rounded-xl bg-[var(--paper)] px-3 py-2 text-xs">
-                    <strong>{c.user.profile?.communityAlias || c.user.name.split(" ")[0]}:</strong> {c.body}
-                  </p>
-                ))}
-                <form action={addFeedComment} className="flex gap-2">
-                  <input type="hidden" name="postId" value={p.id} />
-                  <input className="input !py-1.5 text-xs" name="body" placeholder="Deixar um comentário ou dúvida…" required />
-                  <button className="btn btn-ghost !px-3 !py-1.5 text-xs">Enviar</button>
-                </form>
-              </div>
-            </article>
-          );
-        })}
-        {posts.length === 0 && <p className="text-sm text-[var(--muted)]">Ainda não há publicações no feed.</p>}
+                  {p.videoUrl && (
+                    <a href={p.videoUrl} target="_blank" rel="noreferrer" className="btn btn-ghost btn-sm">
+                      <PlayCircle className="h-4 w-4" />
+                      Assistir vídeo
+                    </a>
+                  )}
+
+                  <div className="flex items-center gap-2 border-t border-[color-mix(in_oklab,var(--ink)_7%,transparent)] pt-3">
+                    <form action={toggleFeedReaction}>
+                      <input type="hidden" name="postId" value={p.id} />
+                      <button type="submit" className={`btn btn-sm ${liked ? "btn-primary" : "btn-ghost"}`}>
+                        <Heart className={`h-3.5 w-3.5 ${liked ? "fill-current" : ""}`} />
+                        <span>{p.reactions.length}</span>
+                      </button>
+                    </form>
+                    <form action={toggleFeedBookmark}>
+                      <input type="hidden" name="postId" value={p.id} />
+                      <button type="submit" className={`btn btn-sm ${saved ? "btn-primary" : "btn-outline"}`}>
+                        <Bookmark className={`h-3.5 w-3.5 ${saved ? "fill-current" : ""}`} />
+                        <span>{saved ? "Salvo" : "Salvar"}</span>
+                      </button>
+                    </form>
+                  </div>
+
+                  <div className="space-y-2 pt-1">
+                    {p.comments.map((c) => (
+                      <div key={c.id} className="rounded-2xl bg-[var(--paper)]/75 px-3.5 py-2.5 text-xs leading-relaxed">
+                        <strong className="text-[var(--ink)]">
+                          {c.user.profile?.communityAlias || c.user.name.split(" ")[0]}
+                        </strong>{" "}
+                        <span className="text-[var(--ink)]/85">{c.body}</span>
+                      </div>
+                    ))}
+                    <form action={addFeedComment} className="flex items-center gap-2 pt-1">
+                      <input type="hidden" name="postId" value={p.id} />
+                      <input
+                        className="input !min-h-[42px] !rounded-full !bg-[var(--paper)]/70 !px-4"
+                        name="body"
+                        placeholder="Escreva um comentário ou dúvida…"
+                        required
+                      />
+                      <button
+                        type="submit"
+                        className="btn-icon shrink-0 bg-[var(--brand)] text-white"
+                        aria-label="Enviar comentário"
+                      >
+                        <SendHorizontal className="h-4 w-4" />
+                      </button>
+                    </form>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        )}
       </div>
     </PatientShell>
   );

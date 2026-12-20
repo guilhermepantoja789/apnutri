@@ -763,8 +763,8 @@ export function MealPlanBuilder({ planId, patientId, patientName, patientWeightK
       </div>
 
       {subModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="card max-h-[85vh] w-full max-w-lg overflow-y-auto p-6">
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 backdrop-blur-[2px] sm:items-center sm:p-4">
+          <div className="animate-sheet-up pb-safe card max-h-[85dvh] w-full max-w-lg overflow-y-auto rounded-t-[1.75rem] rounded-b-none p-5 sm:rounded-3xl sm:p-6">
             <div className="flex items-start justify-between">
               <div>
                 <h3 className="font-heading text-xl">Substituições automáticas</h3>

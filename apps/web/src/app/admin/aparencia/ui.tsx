@@ -251,6 +251,18 @@ export function AparenciaFormClient({ branding, content }: { branding: Branding;
               </FormField>
             </div>
 
+            <FormField
+              label="Mensagem padrão ao clicar no botão do WhatsApp"
+              hint="Deixe em branco para usar a mensagem padrão automática com o nome da clínica."
+            >
+              <input
+                className="input"
+                name="whatsappMessage"
+                defaultValue={content.whatsappMessage || ""}
+                placeholder={`Olá! Vim pelo site da ${clinicName || "Apnutri"} e gostaria de atendimento.`}
+              />
+            </FormField>
+
             <label className="flex items-center gap-2.5 rounded-xl border border-[color-mix(in_oklab,var(--ink)_10%,transparent)] bg-[var(--paper)]/60 p-3.5 text-sm">
               <input
                 type="checkbox"

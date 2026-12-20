@@ -12,7 +12,7 @@ cp .env.example .env
 docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
 ```
 
-App: http://localhost:3000 (ou :8080 via Caddy)
+App: http://localhost:3001 (ou :8081 via Caddy)
 
 Na primeira subida o seed cria o admin (`ADMIN_EMAIL` / `ADMIN_PASSWORD`).
 
@@ -43,7 +43,7 @@ docker compose --profile prod up -d --build
 - `apps/worker` — lembretes, follow-up, espera, Calendar, push, webhooks n8n
 - `packages/db` — Prisma, base TACO 4ª ed. + IBGE/POF (medidas caseiras), Open Food Facts, USDA, agenda, Pix EMV
 - `packages/nutrition` — fórmulas clínicas adultas (TMB/GET, dobras cutâneas, substituições, lista de compras, parser CSV bioimpedância)
-- `packages/ai` — IA nutricional grounded (`gemini-3.8-flash` padrão, OpenAI, Ollama) com anonimização LGPD
+- `packages/ai` — IA nutricional grounded (`gemini-2.5-flash` padrão, OpenAI, Ollama) com anonimização LGPD
 - `packages/flows` — runtime dos fluxos
 - `packages/whatsapp` — adaptador multi-provedor (`meta` com HMAC + `evolution` + `waha`)
 

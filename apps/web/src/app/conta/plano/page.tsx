@@ -1,3 +1,5 @@
+import { UtensilsCrossed } from "lucide-react";
+import Link from "next/link";
 import { PatientShell } from "@/components/patient-shell";
 import { requirePatient } from "@/lib/session";
 import { prisma } from "@apnutri/db";
@@ -40,9 +42,15 @@ export default async function PlanoPage() {
 
   return (
     <PatientShell>
-      <h1 className="font-heading text-4xl">Meu Plano Alimentar</h1>
-      {active ? (
-        <div className="mt-6">
+      <div className="space-y-4">
+        <div className="hidden md:block">
+          <h1 className="font-heading text-4xl">Meu Plano Alimentar</h1>
+          <p className="mt-1 text-sm text-[var(--muted)]">
+            Consulte refeições, substituições inteligentes, receitas e sua lista de compras offline.
+          </p>
+        </div>
+
+        {active ? (
           <PatientPlanViewer
             plan={{
               id: active.id,
@@ -52,8 +60,15 @@ export default async function PlanoPage() {
               filePath: active.filePath,
               waterMl: active.waterMl,
               recipes:
-                ((active.recipesJson as { recipes?: Array<{ title: string; prepTimeMin: number; ingredients: string[]; steps: string[]; tip?: string }> } | null)
-                  ?.recipes) || [],
+                ((active.recipesJson as {
+                  recipes?: Array<{
+                    title: string;
+                    prepTimeMin: number;
+                    ingredients: string[];
+                    steps: string[];
+                    tip?: string;
+                  }>;
+                } | null)?.recipes) || [],
               meals: active.meals.map((m) => ({
                 id: m.id,
                 name: m.name,
@@ -91,10 +106,21 @@ export default async function PlanoPage() {
             }
             shopping={shopping}
           />
-        </div>
-      ) : (
-        <p className="mt-6 text-[var(--muted)]">Seu plano alimentar aparece aqui assim que a nutricionista publicar.</p>
-      )}
+        ) : (
+          <div className="card flex flex-col items-center justify-center px-6 py-12 text-center">
+            <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-[color-mix(in_oklab,var(--brand)_12%,transparent)] text-[var(--brand)]">
+              <UtensilsCrossed className="h-6 w-6" />
+            </div>
+            <h2 className="font-heading text-2xl">Nenhum plano publicado ainda</h2>
+            <p className="mt-1.5 max-w-sm text-sm text-[var(--muted)]">
+              Seu plano alimentar personalizado aparece aqui assim que a nutricionista publicar após sua consulta.
+            </p>
+            <Link href="/conta/agenda" className="btn btn-primary btn-sm mt-5">
+              Agendar consulta
+            </Link>
+          </div>
+        )}
+      </div>
     </PatientShell>
   );
 }

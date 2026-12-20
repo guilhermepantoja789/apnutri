@@ -1,4 +1,4 @@
-import { google } from "googleapis";
+import { auth, calendar as googleCalendar } from "@googleapis/calendar";
 import { prisma } from "@apnutri/db";
 
 export function googleClient() {
@@ -6,7 +6,7 @@ export function googleClient() {
   const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
   const redirectUri = process.env.GOOGLE_REDIRECT_URI;
   if (!clientId || !clientSecret || !redirectUri) return null;
-  return new google.auth.OAuth2(clientId, clientSecret, redirectUri);
+  return new auth.OAuth2(clientId, clientSecret, redirectUri);
 }
 
 export function googleAuthUrl(state: string) {
@@ -40,7 +40,7 @@ async function authedCalendar(userId: string) {
       },
     });
   });
-  return { calendar: google.calendar({ version: "v3", auth: client }), conn };
+  return { calendar: googleCalendar({ version: "v3", auth: client }), conn };
 }
 
 export async function upsertAppointmentEvent(appointmentId: string) {

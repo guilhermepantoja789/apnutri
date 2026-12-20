@@ -3,7 +3,7 @@ import { AdminShell } from "@/components/admin-shell";
 import { EmptyState, PageHeader, SectionCard, StatusBadge } from "@/components/admin/ui";
 import { prisma } from "@apnutri/db";
 import { requireAdmin } from "@/lib/session";
-import { getAiConfigFromEnv } from "@apnutri/ai";
+import { DEFAULT_GEMINI_MODEL, getAiConfigFromEnv } from "@apnutri/ai";
 import { getConfigFromEnv } from "@apnutri/whatsapp";
 import { deleteWebhookEndpoint, saveWebhookEndpoint } from "@/app/admin/actions";
 import { IntegrationTestButtons } from "./ui";
@@ -38,7 +38,7 @@ export default async function AdminIntegracoesPage() {
             </div>
             <p className="text-sm">
               Provedor: <strong>{ai?.provider || process.env.AI_PROVIDER || "gemini"}</strong> · Modelo:{" "}
-              <strong>{ai?.model || process.env.AI_MODEL || "gemini-3.8-flash"}</strong>
+              <strong>{ai?.model || process.env.AI_MODEL || DEFAULT_GEMINI_MODEL}</strong>
             </p>
             <p className="text-xs text-[var(--muted)]">
               {ai

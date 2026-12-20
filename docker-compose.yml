@@ -1,7 +1,14 @@
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   postgres:
     image: postgres:16-alpine
     restart: unless-stopped
+    mem_limit: 512m
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-apnutri}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-apnutri}
@@ -15,11 +22,22 @@ services:
       retries: 20
     networks:
       - internal
+    logging: *default-logging
 
   redis:
     image: redis:7-alpine
     restart: unless-stopped
-    command: ["redis-server", "--appendonly", "yes"]
+    mem_limit: 300m
+    command:
+      [
+        "redis-server",
+        "--appendonly",
+        "yes",
+        "--maxmemory",
+        "256mb",
+        "--maxmemory-policy",
+        "noeviction",
+      ]
     volumes:
       - redis_data:/data
     healthcheck:
@@ -29,6 +47,26 @@ services:
       retries: 20
     networks:
       - internal
+    logging: *default-logging
+
+  migrate:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+      target: migrate
+    restart: "no"
+    mem_limit: 512m
+    env_file: .env
+    environment:
+      TZ: ${TZ:-America/Sao_Paulo}
+    volumes:
+      - uploads_data:/data/uploads
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - internal
+    logging: *default-logging
 
   app:
     build:
@@ -36,11 +74,9 @@ services:
       dockerfile: docker/Dockerfile
       target: app
     restart: unless-stopped
+    mem_limit: 1g
     env_file: .env
     environment:
-      DATABASE_URL: ${DATABASE_URL}
-      REDIS_URL: ${REDIS_URL}
-      APP_URL: ${APP_URL}
       BETTER_AUTH_URL: ${BETTER_AUTH_URL:-${APP_URL}}
       TZ: ${TZ:-America/Sao_Paulo}
     volumes:
@@ -50,14 +86,23 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/health"]
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
       interval: 15s
       timeout: 5s
       retries: 10
-      start_period: 40s
+      start_period: 15s
     networks:
       - internal
+    logging: *default-logging
 
   worker:
     build:
@@ -65,11 +110,9 @@ services:
       dockerfile: docker/Dockerfile
       target: worker
     restart: unless-stopped
+    mem_limit: 512m
     env_file: .env
     environment:
-      DATABASE_URL: ${DATABASE_URL}
-      REDIS_URL: ${REDIS_URL}
-      APP_URL: ${APP_URL}
       TZ: ${TZ:-America/Sao_Paulo}
     volumes:
       - uploads_data:/data/uploads
@@ -78,14 +121,28 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
-      app:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "const fs=require('fs');const ts=Number(fs.readFileSync(process.env.WORKER_HEARTBEAT_FILE||'/tmp/apnutri-worker-heartbeat','utf8'));process.exit(Date.now()-ts<180000?0:1)",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
     networks:
       - internal
+    logging: *default-logging
 
   caddy:
     image: caddy:2-alpine
     restart: unless-stopped
+    mem_limit: 256m
     volumes:
       - ./docker/Caddyfile:/etc/caddy/Caddyfile:ro
       - uploads_data:/data/uploads:ro
@@ -93,28 +150,39 @@ services:
     depends_on:
       app:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:80/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
     networks:
       - internal
       - edge
     expose:
       - "80"
+    logging: *default-logging
 
   cloudflared:
-    image: cloudflare/cloudflared:latest
+    image: cloudflare/cloudflared:${CLOUDFLARED_VERSION:-2026.8.2}
     restart: unless-stopped
+    mem_limit: 256m
     command: tunnel --no-autoupdate run --token ${TUNNEL_TOKEN}
     environment:
       TUNNEL_TOKEN: ${TUNNEL_TOKEN}
     depends_on:
-      - caddy
+      caddy:
+        condition: service_healthy
     networks:
       - edge
     profiles:
       - prod
+    logging: *default-logging
 
   n8n:
-    image: docker.n8n.io/n8nio/n8n:latest
+    image: docker.n8n.io/n8nio/n8n:${N8N_VERSION:-stable}
     restart: unless-stopped
+    mem_limit: 1g
     environment:
       GENERIC_TIMEZONE: ${TZ:-America/Sao_Paulo}
       TZ: ${TZ:-America/Sao_Paulo}
@@ -124,6 +192,7 @@ services:
       - internal
     profiles:
       - automation
+    logging: *default-logging
 
 volumes:
   postgres_data:

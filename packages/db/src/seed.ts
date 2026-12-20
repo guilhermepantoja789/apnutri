@@ -30,6 +30,7 @@ const DEFAULT_CONTENT = {
   city: "",
   instagram: "",
   whatsappDisplay: "",
+  whatsappMessage: "",
   floatingWhatsapp: true,
   faq: [
     {
@@ -68,8 +69,15 @@ const DEFAULT_MARKETING = {
 
 const DEFAULT_LGPD = {
   privacyUrl: "/privacidade",
+  termsUrl: "/termos",
   consentText:
     "Usamos cookies e tags de medição (Google e Meta) para entender o que funciona e melhorar o atendimento. Você escolhe o que aceitar.",
+  controllerName: "",
+  controllerDocument: "",
+  contactEmail: "",
+  privacyCustomText: "",
+  termsCustomText: "",
+  policyUpdatedAt: "",
 };
 
 const DEFAULT_INTEGRATIONS = {

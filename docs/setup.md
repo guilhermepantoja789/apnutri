@@ -11,7 +11,7 @@ O Compose não publica porta na internet. Só o container `cloudflared` (perfil 
    - Hostname: `app.seudominio.com` (ou o que estiver em `APP_URL`)
    - Service: `http://caddy:80`
 5. Confira `APP_URL` e `BETTER_AUTH_URL` iguais a `https://app.seudominio.com`.
-6. (Opcional) Cloudflare Access na rota `/admin` — e-mail só da nutri.
+6. (Opcional) Cloudflare Access na rota `/admin` — e-mail só da nutri. **Atenção:** não proteja `/`, `/privacidade` nem `/termos`, pois precisam ficar públicos para pacientes, Google OAuth e Meta/WhatsApp.
 
 Suba:
 
@@ -37,14 +37,26 @@ Health: `https://app.seudominio.com/api/health`
    - `vaga_lista_espera`
    - `codigo_acesso` — código OTP
 6. Sem template, o worker tenta mensagem livre (só funciona na janela de 24h).
+7. Em **Configurações do app → Básico** no painel Meta for Developers, preencha:
+   - **URL da Política de Privacidade:** `https://app.seudominio.com/privacidade`
+   - **Instruções de exclusão de dados:** `https://app.seudominio.com/privacidade#exclusao-de-dados`
+   - **URL dos Termos de Serviço:** `https://app.seudominio.com/termos`
 
 ## 3. Google Calendar
 
-1. Google Cloud → OAuth client (Web).
-2. Authorized redirect: `https://app.seudominio.com/api/integrations/google/callback`
+1. Google Cloud → Google Auth Platform (ou APIs e Serviços → Tela de permissão OAuth):
+   - Em **Branding** (Domínio do aplicativo):
+     - **Página inicial do aplicativo:** `https://app.seudominio.com`
+     - **Link da Política de Privacidade do aplicativo:** `https://app.seudominio.com/privacidade`
+     - **Link dos Termos de Serviço do aplicativo:** `https://app.seudominio.com/termos`
+   - Em **Público / Audience**:
+     - Se mantiver em **Teste (Testing)**, adicione o(s) e-mail(s) da clínica em **Usuários de teste** (caso contrário, o Google retorna `Erro 403: access_denied`). Atenção: em modo Teste, o *refresh token* expira após 7 dias.
+     - Para evitar expiração de 7 dias, clique em **Publicar aplicativo (In production)**. Como o escopo de agenda é sensível, ao autorizar aparecerá o aviso "O Google não verificou este app" → clique em **Avançado → Acessar (não seguro)** para autorizar a sua própria conta (ou use tipo **Interno** se a conta for Google Workspace).
+2. Google Cloud → Clientes (OAuth client Web):
+   - Authorized redirect URI: `https://app.seudominio.com/api/integrations/google/callback`
 3. Escopo: `https://www.googleapis.com/auth/calendar`
 4. `.env`: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI`
-5. No admin: **Google** → Conectar.
+5. No admin: **Google Calendar** → Conectar.
 
 Consultas do app criam/atualizam eventos. Eventos externos viram bloqueios de horário.
 
@@ -97,15 +109,15 @@ Crie um cron diário no servidor. Guarde `backups/*.sql.gz` fora da máquina, se
 - Headers: nosniff, frame deny, referrer
 - Rate limit Redis em OTP e webhook
 - Uploads: tipos e tamanho limitados
-- LGPD: consentimento no cadastro, exclusão na área do paciente
+- LGPD: política de privacidade pública (`/privacidade`), termos de uso (`/termos`), consentimento no cadastro, exportação e exclusão na área do paciente (`/conta/dados`)
 
 ## 10. Checklist rápido
 
 - [ ] `.env` preenchido, `APP_URL` https
 - [ ] `docker compose --profile prod up -d --build`
-- [ ] `/api/health` 200
+- [ ] `/api/health` 200 e `/privacidade` + `/termos` acessíveis sem login
 - [ ] Login admin + 2FA
-- [ ] Aparência/horários/tipos/Pix
+- [ ] Aparência/horários/tipos/Pix e dados do controlador LGPD em **Marketing & LGPD**
 - [ ] Webhook WhatsApp verificado
 - [ ] Google Calendar conectado
 - [ ] VAPID e teste de push

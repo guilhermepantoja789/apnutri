@@ -13,11 +13,13 @@ export default async function DiarioPage() {
 
   return (
     <PatientShell>
-      <h1 className="font-heading text-4xl">Diário Alimentar & Água</h1>
-      <p className="mt-1 text-sm text-[var(--muted)]">
-        Registre refeições pela base TACO/IBGE, leia códigos de barras ou envie a foto do prato.
-      </p>
-      <div className="mt-6">
+      <div className="space-y-4">
+        <div className="hidden md:block">
+          <h1 className="font-heading text-4xl">Diário Alimentar & Água</h1>
+          <p className="mt-1 text-sm text-[var(--muted)]">
+            Registre refeições pela base TACO/IBGE, leia códigos de barras ou envie a foto do prato.
+          </p>
+        </div>
         <PatientDiaryClient
           targets={{
             kcal: plan?.targetKcal || 1900,

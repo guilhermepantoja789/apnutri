@@ -4,20 +4,22 @@
   "private": true,
   "scripts": {
     "dev": "tsx watch src/index.ts",
-    "build": "tsc -p tsconfig.json",
-    "start": "node dist/index.js"
+    "build": "esbuild src/index.ts --bundle --platform=node --target=node20 --format=cjs --outfile=dist/index.cjs --external:@prisma/client --external:bullmq --external:ioredis --external:web-push --external:@googleapis/calendar",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "start": "node dist/index.cjs"
   },
   "dependencies": {
     "@apnutri/db": "*",
     "@apnutri/whatsapp": "*",
+    "@googleapis/calendar": "^9.7.0",
     "bullmq": "^5.56.4",
-    "googleapis": "^156.0.0",
     "ioredis": "^5.7.0",
     "web-push": "^3.6.7"
   },
   "devDependencies": {
     "@types/node": "^24.3.0",
     "@types/web-push": "^3.6.4",
+    "esbuild": "^0.28.0",
     "tsx": "^4.20.3",
     "typescript": "^5.9.2"
   }

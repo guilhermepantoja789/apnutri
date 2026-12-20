@@ -10,7 +10,8 @@
   "scripts": {
     "dev": "npm run dev --workspace=@apnutri/web",
     "dev:worker": "npm run dev --workspace=@apnutri/worker",
-    "build": "npm run db:generate && npm run build --workspaces --if-present",
+    "build": "npm run db:generate && npm run build --workspace=@apnutri/worker && npm run build --workspace=@apnutri/web",
+    "typecheck": "npm run typecheck --workspace=@apnutri/worker && npx tsc --noEmit -p apps/web/tsconfig.json",
     "db:generate": "npm run generate --workspace=@apnutri/db",
     "db:migrate": "npm run migrate --workspace=@apnutri/db",
     "db:push": "npm run push --workspace=@apnutri/db",

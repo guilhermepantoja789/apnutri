@@ -1,8 +1,9 @@
 import { createHmac } from "crypto";
+import { writeFile } from "fs/promises";
 import { Queue, Worker } from "bullmq";
 import IORedis from "ioredis";
 import webpush from "web-push";
-import { google } from "googleapis";
+import { auth, calendar as googleCalendar } from "@googleapis/calendar";
 import {
   prisma,
   AppointmentStatus,
@@ -161,7 +162,7 @@ function createGoogleOAuthClient(conn: { id: string; accessToken: string; refres
   const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
   const redirectUri = process.env.GOOGLE_REDIRECT_URI;
   if (!clientId || !clientSecret || !redirectUri) return null;
-  const client = new google.auth.OAuth2(clientId, clientSecret, redirectUri);
+  const client = new auth.OAuth2(clientId, clientSecret, redirectUri);
   client.setCredentials({
     access_token: conn.accessToken,
     refresh_token: conn.refreshToken,
@@ -189,7 +190,7 @@ async function pullGoogle() {
   const client = createGoogleOAuthClient(conn);
   if (!client) return;
   lastGooglePullAt = Date.now();
-  const calendar = google.calendar({ version: "v3", auth: client });
+  const calendar = googleCalendar({ version: "v3", auth: client });
   const timeMin = new Date().toISOString();
   const timeMax = new Date(Date.now() + 60 * 86400000).toISOString();
   const res = await calendar.events.list({
@@ -229,7 +230,7 @@ async function upsertGoogleEvent(appointmentId: string) {
   if (!appt) return;
   const client = createGoogleOAuthClient(conn);
   if (!client) return;
-  const calendar = google.calendar({ version: "v3", auth: client });
+  const calendar = googleCalendar({ version: "v3", auth: client });
   const body = {
     summary: `${appt.type.name} — ${appt.patient.name}`,
     description: `Apnutri · ${appt.patient.email}`,
@@ -306,22 +307,30 @@ async function dispatchWebhooks(event: string, payload: Record<string, unknown>)
 const calendarQ = new Queue("calendar", { connection });
 const waitlistQ = new Queue("waitlist", { connection });
 
-new Worker("calendar", async (job) => upsertGoogleEvent(job.data.appointmentId), { connection });
-new Worker("waitlist", async (job) => offerWaitlist(job.data.typeId), { connection });
-new Worker(
-  "push",
-  async (job) => {
-    await pushUser(job.data.userId, job.data.title, job.data.body, job.data.url);
-  },
-  { connection },
-);
-new Worker(
-  "webhooks",
-  async (job) => {
-    await dispatchWebhooks(String(job.data.event), (job.data.payload || {}) as Record<string, unknown>);
-  },
-  { connection },
-);
+const workers = [
+  new Worker("calendar", async (job) => upsertGoogleEvent(job.data.appointmentId), { connection }),
+  new Worker("waitlist", async (job) => offerWaitlist(job.data.typeId), { connection }),
+  new Worker(
+    "push",
+    async (job) => {
+      await pushUser(job.data.userId, job.data.title, job.data.body, job.data.url);
+    },
+    { connection },
+  ),
+  new Worker(
+    "webhooks",
+    async (job) => {
+      await dispatchWebhooks(String(job.data.event), (job.data.payload || {}) as Record<string, unknown>);
+    },
+    { connection },
+  ),
+];
+
+const HEARTBEAT_FILE = process.env.WORKER_HEARTBEAT_FILE || "/tmp/apnutri-worker-heartbeat";
+
+async function writeHeartbeat() {
+  await writeFile(HEARTBEAT_FILE, String(Date.now())).catch(() => null);
+}
 
 async function tick() {
   try {
@@ -329,16 +338,41 @@ async function tick() {
     await followups();
     await expireWaitlist();
     await pullGoogle().catch((e) => console.error("google", e));
+    await writeHeartbeat();
   } catch (e) {
     console.error("tick", e);
   }
 }
 
-void calendarQ;
-void waitlistQ;
 void PaymentStatus;
 void TZ_OFFSET_CHECK;
 
 console.log("Apnutri worker iniciado");
-tick();
-setInterval(tick, 60_000);
+void writeHeartbeat();
+void tick();
+const tickInterval = setInterval(() => {
+  void tick();
+}, 60_000);
+
+let shuttingDown = false;
+async function shutdown(signal: string) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`Apnutri worker encerrando (${signal})...`);
+  clearInterval(tickInterval);
+  await Promise.allSettled([
+    ...workers.map((w) => w.close()),
+    calendarQ.close(),
+    waitlistQ.close(),
+  ]);
+  await connection.quit().catch(() => connection.disconnect());
+  await prisma.$disconnect().catch(() => null);
+  process.exit(0);
+}
+
+process.on("SIGTERM", () => {
+  void shutdown("SIGTERM");
+});
+process.on("SIGINT", () => {
+  void shutdown("SIGINT");
+});

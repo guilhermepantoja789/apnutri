@@ -25,6 +25,12 @@ import { randomBytes } from "crypto";
 import { sanitizePixEmvText, timeStringToMinutes } from "@/lib/admin-labels";
 import type { ActionState } from "@/components/admin/form-controls";
 import { getSettings } from "@/lib/settings";
+import {
+  DEFAULT_PRIVACY_PATH,
+  DEFAULT_TERMS_PATH,
+  isValidOptionalEmail,
+  normalizePublicLegalUrl,
+} from "@/lib/legal";
 
 async function admin() {
   return requireAdmin();
@@ -313,6 +319,7 @@ export async function saveContentSettings(_prev: ActionState, formData: FormData
     city: String(formData.get("city") ?? current.content.city).trim(),
     instagram: String(formData.get("instagram") ?? current.content.instagram).trim(),
     whatsappDisplay: String(formData.get("whatsappDisplay") ?? current.content.whatsappDisplay).trim(),
+    whatsappMessage: String(formData.get("whatsappMessage") ?? current.content.whatsappMessage ?? "").trim(),
     floatingWhatsapp: formData.has("floatingWhatsappPresent")
       ? formData.get("floatingWhatsapp") === "on"
       : current.content.floatingWhatsapp,
@@ -339,9 +346,43 @@ export async function saveMarketingAndLgpdSettings(_prev: ActionState, formData:
     googleAdsPurchaseLabel: String(formData.get("googleAdsPurchaseLabel") || "").trim(),
   };
 
+  const rawPrivacyUrl = String(formData.get("privacyUrl") || "").trim();
+  const rawTermsUrl = String(formData.get("termsUrl") || "").trim();
+  const contactEmail = String(formData.get("contactEmail") || "").trim();
+
+  const privacyCheck = normalizePublicLegalUrl(rawPrivacyUrl, DEFAULT_PRIVACY_PATH);
+  if (!privacyCheck.valid) {
+    return {
+      ok: false,
+      message: "URL da Política de Privacidade inválida. Use um caminho interno (ex.: /privacidade) ou uma URL https:// válida.",
+    };
+  }
+
+  const termsCheck = normalizePublicLegalUrl(rawTermsUrl, DEFAULT_TERMS_PATH);
+  if (!termsCheck.valid) {
+    return {
+      ok: false,
+      message: "URL dos Termos de Uso inválida. Use um caminho interno (ex.: /termos) ou uma URL https:// válida.",
+    };
+  }
+
+  if (!isValidOptionalEmail(contactEmail)) {
+    return {
+      ok: false,
+      message: "Informe um e-mail de contato LGPD válido (ou deixe em branco).",
+    };
+  }
+
   const lgpd = {
-    privacyUrl: String(formData.get("privacyUrl") || "/privacidade").trim() || "/privacidade",
+    privacyUrl: privacyCheck.href,
+    termsUrl: termsCheck.href,
     consentText: String(formData.get("consentText") || "").trim(),
+    controllerName: String(formData.get("controllerName") || "").trim(),
+    controllerDocument: String(formData.get("controllerDocument") || "").trim(),
+    contactEmail,
+    privacyCustomText: String(formData.get("privacyCustomText") || "").trim(),
+    termsCustomText: String(formData.get("termsCustomText") || "").trim(),
+    policyUpdatedAt: new Date().toISOString().slice(0, 10),
   };
 
   await ensureSiteSettingsRow();
@@ -351,9 +392,15 @@ export async function saveMarketingAndLgpdSettings(_prev: ActionState, formData:
   });
 
   revalidatePath("/admin/marketing");
+  revalidatePath("/admin/calendario");
   revalidatePath("/admin/setup");
+  revalidatePath("/privacidade");
+  revalidatePath("/termos");
+  revalidatePath("/cadastro");
+  revalidatePath("/entrar");
+  revalidatePath("/conta/dados");
   revalidatePath("/");
-  return { ok: true, message: "Tags de marketing e configurações LGPD salvas com sucesso." };
+  return { ok: true, message: "Tags de marketing, Política de Privacidade e Termos salvos com sucesso." };
 }
 
 export async function saveAnamnesisStructured(_prev: ActionState, formData: FormData): Promise<ActionState> {

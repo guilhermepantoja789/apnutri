@@ -153,17 +153,17 @@ export default async function AdminAgenda({
                     )}
                   </div>
 
-                  <div className="flex flex-wrap gap-3">
+                  <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:gap-3">
                     <form action={updateAppointmentStatus} className="flex items-center gap-2">
                       <input type="hidden" name="id" value={a.id} />
-                      <select name="status" className="input !w-40 !py-1.5 text-xs" defaultValue={a.status}>
+                      <select name="status" className="input flex-1 sm:!w-40 !py-1.5 text-xs" defaultValue={a.status}>
                         {(["SCHEDULED", "CONFIRMED", "COMPLETED", "CANCELLED", "NO_SHOW"] as const).map((s) => (
                           <option key={s} value={s}>
                             {APPOINTMENT_STATUS_META[s]?.label || s}
                           </option>
                         ))}
                       </select>
-                      <button type="submit" className="btn btn-ghost btn-sm">
+                      <button type="submit" className="btn btn-ghost btn-sm shrink-0">
                         Salvar
                       </button>
                     </form>
@@ -172,7 +172,7 @@ export default async function AdminAgenda({
                       <input type="hidden" name="id" value={a.id} />
                       <select
                         name="paymentStatus"
-                        className="input !w-44 !py-1.5 text-xs"
+                        className="input flex-1 sm:!w-44 !py-1.5 text-xs"
                         defaultValue={a.paymentStatus}
                       >
                         {(["PENDING", "SUBMITTED", "PAID", "REJECTED", "WAIVED"] as const).map((s) => (
@@ -181,7 +181,7 @@ export default async function AdminAgenda({
                           </option>
                         ))}
                       </select>
-                      <button type="submit" className="btn btn-primary btn-sm">
+                      <button type="submit" className="btn btn-primary btn-sm shrink-0">
                         Atualizar Pix
                       </button>
                     </form>

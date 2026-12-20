@@ -11,38 +11,45 @@ export async function SiteHeader() {
     session = null;
   }
   const role = (session?.user as { role?: string } | undefined)?.role;
+
   return (
-    <header className="mx-auto flex w-full max-w-6xl items-center justify-between px-5 py-5">
-      <Link href="/" className="flex items-center gap-3">
-        {branding.logoUrl ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img src={branding.logoUrl} alt="" className="h-10 w-10 rounded-2xl object-cover" />
-        ) : (
-          <span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[var(--brand)] text-lg font-bold text-white">
-            {branding.clinicName.slice(0, 1)}
-          </span>
-        )}
-        <span className="font-heading text-xl">{branding.clinicName}</span>
-      </Link>
-      <nav className="flex items-center gap-3 text-sm">
-        <Link href="/#como-funciona" className="hidden sm:inline text-[var(--muted)]">
-          Como funciona
+    <header className="pt-safe sticky top-0 z-30 border-b border-[color-mix(in_oklab,var(--ink)_7%,transparent)] bg-[var(--surface)]/88 backdrop-blur-xl">
+      <div className="mx-auto flex h-16 w-full max-w-6xl items-center justify-between gap-3 px-4 sm:px-6">
+        <Link href="/" className="flex min-w-0 items-center gap-2.5">
+          {branding.logoUrl ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={branding.logoUrl} alt="" className="h-9 w-9 shrink-0 rounded-xl object-cover" />
+          ) : (
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--brand)] text-base font-bold text-white shadow-sm">
+              {branding.clinicName.slice(0, 1).toUpperCase()}
+            </span>
+          )}
+          <span className="font-heading truncate text-lg text-[var(--ink)] sm:text-xl">{branding.clinicName}</span>
         </Link>
-        {session?.user ? (
-          <Link href={role === "ADMIN" ? "/admin" : "/conta"} className="btn btn-primary">
-            {role === "ADMIN" ? "Painel" : "Minha conta"}
+
+        <nav className="flex shrink-0 items-center gap-2 text-sm">
+          <Link
+            href="/#como-funciona"
+            className="hidden px-2 text-sm font-medium text-[var(--muted)] hover:text-[var(--ink)] md:inline"
+          >
+            Como funciona
           </Link>
-        ) : (
-          <>
-            <Link href="/entrar" className="btn btn-ghost">
-              Entrar
+          {session?.user ? (
+            <Link href={role === "ADMIN" ? "/admin" : "/conta"} className="btn btn-primary btn-sm">
+              {role === "ADMIN" ? "Painel" : "Minha conta"}
             </Link>
-            <Link href="/cadastro" className="btn btn-primary">
-              Criar conta
-            </Link>
-          </>
-        )}
-      </nav>
+          ) : (
+            <>
+              <Link href="/entrar" className="btn btn-ghost btn-sm">
+                Entrar
+              </Link>
+              <Link href="/cadastro" className="btn btn-primary btn-sm">
+                Começar
+              </Link>
+            </>
+          )}
+        </nav>
+      </div>
     </header>
   );
 }
