@@ -1,8 +1,31 @@
 import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
 import { getAuthenticatedApiUser } from "@/lib/session";
 import { isStaffRole } from "@/lib/admin-labels";
 import { prisma } from "@apnutri/db";
 import { generateGroundedMealPlanDraft, getAiConfigFromEnv } from "@apnutri/ai";
+import {
+  buildAvailableAiContext,
+  PATIENT_AI_CONTEXT_SELECT,
+  resolveSelectedAiContext,
+  selectBalancedCandidateFoods,
+} from "@/lib/meal-plan-ai-context";
+
+const AiDraftBodySchema = z.object({
+  mealsCount: z.number().int().min(2).max(8).optional(),
+  clinicalNotes: z.string().max(1000).optional(),
+  labSummary: z.string().max(1000).optional(),
+  include: z
+    .object({
+      profile: z.boolean().optional(),
+      anamnesis: z.boolean().optional(),
+      bodyComposition: z.boolean().optional(),
+      goals: z.boolean().optional(),
+      clinicalNotes: z.boolean().optional(),
+      labSummary: z.boolean().optional(),
+    })
+    .optional(),
+});
 
 export async function POST(req: NextRequest, context: { params: Promise<{ id: string }> }) {
   const auth = await getAuthenticatedApiUser();
@@ -21,19 +44,44 @@ export async function POST(req: NextRequest, context: { params: Promise<{ id: st
   const { id } = await context.params;
   const plan = await prisma.mealPlan.findUnique({
     where: { id },
-    include: {
-      patient: { include: { profile: true } },
+    select: {
+      id: true,
+      patientId: true,
+      isTemplate: true,
+      notes: true,
+      targetKcal: true,
+      targetProteinG: true,
+      targetCarbsG: true,
+      targetFatG: true,
+      targetFiberG: true,
+      waterMl: true,
+      patient: { select: PATIENT_AI_CONTEXT_SELECT },
     },
   });
   if (!plan) return NextResponse.json({ error: "Plano não encontrado" }, { status: 404 });
 
-  const body = (await req.json().catch(() => ({}))) as { mealsCount?: number; clinicalNotes?: string };
+  const rawBody = await req.json().catch(() => ({}));
+  const parsedBody = AiDraftBodySchema.safeParse(rawBody);
+  const body = parsedBody.success ? parsedBody.data : {};
 
-  const candidates = await prisma.food.findMany({
-    where: { active: true, priority: { gte: 80 } },
+  const snapshot = buildAvailableAiContext(plan.isTemplate ? null : plan.patient);
+  const selected = resolveSelectedAiContext(snapshot, {
+    include: body.include,
+    clinicalNotes: body.clinicalNotes ?? plan.notes,
+    labSummary: body.labSummary,
+  });
+
+  // Fetch a broader pool and balance across categories/substitution groups so no group is cut alphabetically.
+  const foodPool = await prisma.food.findMany({
+    where: { active: true, priority: { gte: 70 } },
     include: { measures: { orderBy: [{ isDefault: "desc" }, { grams: "asc" }] } },
     orderBy: [{ priority: "desc" }, { name: "asc" }],
-    take: 90,
+    take: 450,
+  });
+
+  const candidates = selectBalancedCandidateFoods(foodPool, {
+    limit: 120,
+    allergies: selected.allergies,
   });
 
   const result = await generateGroundedMealPlanDraft(config, {
@@ -41,10 +89,18 @@ export async function POST(req: NextRequest, context: { params: Promise<{ id: st
     targetProteinG: plan.targetProteinG || 130,
     targetCarbsG: plan.targetCarbsG || 210,
     targetFatG: plan.targetFatG || 55,
+    targetFiberG: plan.targetFiberG,
+    waterMl: plan.waterMl,
     mealsCount: body.mealsCount || 5,
-    allergies: plan.patient?.profile?.allergies,
-    restrictions: plan.patient?.profile?.restrictions,
-    clinicalNotes: body.clinicalNotes || plan.notes,
+    allergies: selected.allergies,
+    restrictions: selected.restrictions,
+    clinicalNotes: selected.clinicalNotes,
+    patientContext: selected.patientContext,
+    anamnesisSummary: selected.anamnesisSummary,
+    bodyComposition: selected.bodyComposition,
+    goals: selected.goals,
+    recentClinicalNotes: selected.recentClinicalNotes,
+    labSummary: selected.labSummary,
     candidates: candidates.map((c) => ({
       id: c.id,
       name: c.name,
@@ -57,6 +113,28 @@ export async function POST(req: NextRequest, context: { params: Promise<{ id: st
       measures: c.measures,
     })),
   });
+
+  // Audit metadata only (never persist raw clinical text or patient identifiers in AuditLog).
+  await prisma.auditLog
+    .create({
+      data: {
+        userId: auth.user.id,
+        actorRole: auth.user.role,
+        action: "meal_plan.ai_draft_generated",
+        entity: "MealPlan",
+        entityId: plan.id,
+        meta: {
+          patientId: plan.patientId,
+          provider: config.provider,
+          model: config.model,
+          sourcesUsed: selected.sourcesUsed,
+          mealsCount: result.draft.meals.length,
+        },
+      },
+    })
+    .catch(() => {
+      // Non-blocking audit fallback
+    });
 
   // Map back measures for convenience
   const foodById = new Map(candidates.map((c) => [c.id, c]));
@@ -81,5 +159,12 @@ export async function POST(req: NextRequest, context: { params: Promise<{ id: st
     }),
   }));
 
-  return NextResponse.json({ title: result.draft.title, notes: result.draft.notes, meals, summary: result.summary });
+  return NextResponse.json({
+    title: result.draft.title,
+    notes: result.draft.notes,
+    clinicalRationale: result.draft.clinicalRationale || null,
+    sourcesUsed: selected.sourcesUsed,
+    meals,
+    summary: result.summary,
+  });
 }

@@ -26,6 +26,7 @@ import {
   X,
 } from "lucide-react";
 import { buildShoppingList, nutrientsForGrams, summarizeMealPlan, type FoodMeasureRef } from "@apnutri/nutrition";
+import { AiDraftDialog, AI_SOURCE_LABELS, type AiDraftGeneratedPayload } from "@/components/ai-draft-dialog";
 import { FoodThumbnail } from "@/components/food-thumbnail";
 import { PdfActionButton } from "@/components/pdf-action-button";
 import { ResponsiveDialog } from "@/components/ui/responsive-dialog";
@@ -190,6 +191,10 @@ export function MealPlanBuilder({
   const [status, setStatus] = useState<{ tone: "ok" | "err" | "info"; text: string } | null>(null);
   const [saving, setSaving] = useState(false);
   const [aiBusy, setAiBusy] = useState(false);
+  const [aiDialogOpen, setAiDialogOpen] = useState(false);
+  const [aiRationale, setAiRationale] = useState<string | null>(null);
+  const [aiSourcesUsed, setAiSourcesUsed] = useState<string[]>([]);
+  const [aiRationaleOpen, setAiRationaleOpen] = useState(true);
   const [dirty, setDirty] = useState(false);
 
   useEffect(() => {
@@ -526,28 +531,22 @@ export function MealPlanBuilder({
     }
   }
 
-  async function generateAiDraft() {
-    setAiBusy(true);
-    setStatus({ tone: "info", text: "Gerando rascunho ancorado na base TACO/IBGE com IA…" });
-    try {
-      const res = await fetch(`/api/meal-plans/${planId}/ai-draft`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mealsCount: Math.max(4, meals.length || 5), clinicalNotes: notes }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setStatus({ tone: "err", text: data.error || "Falha ao gerar com IA." });
-      } else {
-        if (data.title) setTitle(data.title);
-        if (data.notes) setNotes(data.notes);
-        if (Array.isArray(data.meals)) setMeals(data.meals);
-        setDirty(true);
-        setStatus({ tone: "ok", text: "Rascunho gerado com alimentos reais TACO/IBGE! Revise e salve." });
-      }
-    } finally {
-      setAiBusy(false);
-    }
+  function handleAiDraftGenerated(data: AiDraftGeneratedPayload) {
+    if (data.title) setTitle(data.title);
+    if (data.notes) setNotes(data.notes);
+    if (Array.isArray(data.meals)) setMeals(data.meals as BuilderMeal[]);
+    setAiRationale(data.clinicalRationale || null);
+    setAiSourcesUsed(Array.isArray(data.sourcesUsed) ? data.sourcesUsed : []);
+    setAiRationaleOpen(true);
+    setDirty(true);
+    const sourcesText =
+      Array.isArray(data.sourcesUsed) && data.sourcesUsed.length > 0
+        ? ` Fontes: ${data.sourcesUsed.map((k) => AI_SOURCE_LABELS[k] || k).join(", ")}.`
+        : "";
+    setStatus({
+      tone: "ok",
+      text: `Rascunho gerado com alimentos reais TACO/IBGE!${sourcesText} Revise e salve.`,
+    });
   }
 
   async function generateAiRecipes() {
@@ -660,7 +659,7 @@ export function MealPlanBuilder({
                 <span>Templates</span>
               </button>
             )}
-            <button type="button" className="btn btn-ghost btn-sm" disabled={aiBusy} onClick={generateAiDraft}>
+            <button type="button" className="btn btn-ghost btn-sm" disabled={aiBusy} onClick={() => setAiDialogOpen(true)}>
               <Sparkles className="h-3.5 w-3.5" />
               <span>{aiBusy ? "IA…" : "Rascunho IA"}</span>
             </button>
@@ -758,6 +757,52 @@ export function MealPlanBuilder({
         <div className="min-w-0 space-y-3.5">
           {tab === "editor" && (
             <>
+              {(aiRationale || aiSourcesUsed.length > 0) && (
+                <section className="rounded-2xl border border-sky-200 bg-sky-50/70 p-3.5 text-xs text-sky-950">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      className="flex items-center gap-1.5 font-semibold"
+                      onClick={() => setAiRationaleOpen((v) => !v)}
+                    >
+                      <Sparkles className="h-3.5 w-3.5 text-sky-700" />
+                      <span>Justificativa da IA (revisão interna · não vai para o PDF)</span>
+                      <ChevronDown
+                        className={`h-3.5 w-3.5 transition-transform ${aiRationaleOpen ? "rotate-180" : ""}`}
+                      />
+                    </button>
+                    <button
+                      type="button"
+                      className="text-sky-800/80 hover:text-sky-950"
+                      onClick={() => {
+                        setAiRationale(null);
+                        setAiSourcesUsed([]);
+                      }}
+                      aria-label="Dispensar justificativa da IA"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                  {aiRationaleOpen && (
+                    <div className="mt-2 space-y-2">
+                      {aiRationale && <p className="leading-relaxed text-sky-950/90">{aiRationale}</p>}
+                      {aiSourcesUsed.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {aiSourcesUsed.map((src) => (
+                            <span
+                              key={src}
+                              className="rounded-full border border-sky-200 bg-white px-2 py-0.5 text-[10px] font-medium text-sky-900"
+                            >
+                              {AI_SOURCE_LABELS[src] || src}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </section>
+              )}
+
               {meals.map((meal, mealIdx) => {
                 const mTotals = summary.byMeal[mealIdx]?.totals;
                 const mealPct = mTotals ? Math.round((mTotals.energyKcal / totalKcalActual) * 100) : 0;
@@ -1630,6 +1675,16 @@ export function MealPlanBuilder({
           ))}
         </div>
       </ResponsiveDialog>
+
+      <AiDraftDialog
+        open={aiDialogOpen}
+        planId={planId}
+        initialMealsCount={Math.max(4, meals.length || 5)}
+        initialNotes={notes}
+        onClose={() => setAiDialogOpen(false)}
+        onGenerated={handleAiDraftGenerated}
+        onError={(msg) => setStatus({ tone: "err", text: msg })}
+      />
     </div>
   );
 }

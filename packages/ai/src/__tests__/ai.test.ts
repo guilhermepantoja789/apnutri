@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  buildMealPlanUserPrompt,
   DEFAULT_GEMINI_MODEL,
   groundAndScaleDraft,
   parseBiaReport,
@@ -76,5 +77,82 @@ describe("@apnutri/ai grounding & LGPD PII stripping", () => {
     expect(validateAiBaseUrl("openai", "https://api.openai.com/v1")).toBe("https://api.openai.com/v1");
     expect(() => validateAiBaseUrl("openai", "http://api.openai.com/v1")).toThrow(/HTTPS/);
     expect(() => validateAiBaseUrl("openai", "https://169.254.169.254/latest")).toThrow(/bloqueado/);
+  });
+
+  it("serializes rich clinical context with PII stripping and preserves backward compatibility", () => {
+    const basicPrompt = buildMealPlanUserPrompt(
+      {
+        targetKcal: 1900,
+        targetProteinG: 130,
+        targetCarbsG: 210,
+        targetFatG: 55,
+        candidates: [],
+      },
+      [],
+    );
+    const basic = JSON.parse(basicPrompt);
+    expect(basic.metas.kcal).toBe(1900);
+    expect(basic.anamnese).toBeUndefined();
+    expect(basic.bioimpedanciaAntropometria).toBeUndefined();
+
+    const richPrompt = buildMealPlanUserPrompt(
+      {
+        targetKcal: 1850,
+        targetProteinG: 135,
+        targetCarbsG: 190,
+        targetFatG: 55,
+        targetFiberG: 30,
+        waterMl: 2500,
+        allergies: "camarão",
+        restrictions: "lactose",
+        patientContext: { ageYears: 34, biologicalSex: "FEMALE", activityLevel: "moderate", occupation: "Médica" },
+        anamnesisSummary: [
+          { question: "Objetivo", answer: "Emagrecimento. Paciente: Ana Souza, CPF 123.456.789-01" },
+        ],
+        bodyComposition: {
+          recordedAt: "2026-12-10",
+          weightKg: 68.44,
+          bodyFatPct: 27.9,
+          leanMassKg: 49.3,
+          deltaWeightKg: -1.5,
+        },
+        goals: [{ title: "Perder gordura", target: "23%" }],
+        recentClinicalNotes: ["Contato joao@gmail.com, sono ruim"],
+        labSummary: "Glicemia 102 mg/dL, ferritina 18 ng/mL",
+        candidates: [],
+      },
+      [{ id: "f1", n: "Arroz", cat: "Cereais", kcal: 128, p: 2, c: 28, g: 0 }],
+    );
+
+    expect(richPrompt).not.toContain("Ana Souza");
+    expect(richPrompt).not.toContain("123.456.789-01");
+    expect(richPrompt).not.toContain("joao@gmail.com");
+
+    const rich = JSON.parse(richPrompt);
+    expect(rich.metas.fibraG).toBe(30);
+    expect(rich.metas.aguaMl).toBe(2500);
+    expect(rich.perfil.idadeAnos).toBe(34);
+    expect(rich.bioimpedanciaAntropometria.pesoKg).toBe(68.4);
+    expect(rich.bioimpedanciaAntropometria.deltaPesoKg).toBe(-1.5);
+    expect(rich.objetivos[0].objetivo).toBe("Perder gordura");
+    expect(rich.resumoExames).toContain("ferritina 18");
+  });
+
+  it("preserves clinicalRationale in groundAndScaleDraft output", () => {
+    const candidates: CandidateFood[] = [
+      { id: "taco-frango", name: "Peito de frango", energyKcal: 159, proteinG: 32, carbsG: 0, fatG: 2.5, fiberG: 0 },
+    ];
+    const res = groundAndScaleDraft(
+      {
+        title: "Plano Teste",
+        notes: "Nota paciente",
+        clinicalRationale: "Ajuste proteico para preservar massa magra.",
+        meals: [{ name: "Almoço", items: [{ foodId: "taco-frango", grams: 150 }] }],
+      },
+      candidates,
+      240,
+    );
+    expect(res.draft.notes).toBe("Nota paciente");
+    expect(res.draft.clinicalRationale).toBe("Ajuste proteico para preservar massa magra.");
   });
 });
