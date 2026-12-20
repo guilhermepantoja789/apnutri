@@ -1,32 +1,44 @@
 import Link from "next/link";
-import { CalendarDays, ExternalLink } from "lucide-react";
+import { CalendarDays, CheckCircle2, ExternalLink, XCircle } from "lucide-react";
 import { AdminShell } from "@/components/admin-shell";
-import { EmptyState, PageHeader, StatusBadge } from "@/components/admin/ui";
+import { EmptyState, InlineNotice, PageHeader, StatusBadge } from "@/components/admin/ui";
 import { prisma, formatWhen, formatBRL } from "@apnutri/db";
 import { requireStaff } from "@/lib/session";
 import { setPaymentStatus, updateAppointmentStatus } from "@/app/admin/actions";
-import { APPOINTMENT_STATUS_META, getStatusMeta, PAYMENT_STATUS_META } from "@/lib/admin-labels";
+import {
+  APPOINTMENT_STATUS_META,
+  PAYMENT_STATUS_META,
+  getStatusMeta,
+  shouldShowPaymentBadge,
+} from "@/lib/admin-labels";
 
 export const dynamic = "force-dynamic";
 
 export default async function AdminAgenda({
   searchParams,
 }: {
-  searchParams: Promise<{ status?: string; payment?: string }>;
+  searchParams: Promise<{ status?: string; payment?: string; erro?: string }>;
 }) {
   const session = await requireStaff();
   const isAdmin = session.role === "ADMIN";
-  const { status = "all", payment = "all" } = await searchParams;
+  const { status = "all", payment = "all", erro } = await searchParams;
 
   const where: Record<string, unknown> = {};
   if (status !== "all") where.status = status;
-  if (payment === "pending") where.paymentStatus = { in: ["PENDING", "SUBMITTED"] };
-  else if (payment !== "all") where.paymentStatus = payment;
+  if (payment === "pending") {
+    where.status = { not: "CANCELLED" };
+    where.OR = [
+      { paymentStatus: "SUBMITTED" },
+      { paymentStatus: { in: ["PENDING", "REJECTED"] }, pixPayload: { not: null } },
+    ];
+  } else if (payment !== "all") {
+    where.paymentStatus = payment;
+  }
 
   const [list, totalCount] = await Promise.all([
     prisma.appointment.findMany({
       where,
-      include: { patient: true, type: true, proofs: true },
+      include: { patient: true, type: true, proofs: { orderBy: { createdAt: "desc" } } },
       orderBy: { start: "desc" },
       take: 80,
     }),
@@ -39,7 +51,7 @@ export default async function AdminAgenda({
     <AdminShell>
       <PageHeader
         title="Agenda de Consultas"
-        description="Acompanhe agendamentos, atualize status das consultas e confirme comprovantes de pagamento Pix."
+        description="Acompanhe solicitações gratuitas, reservas com comprovante Pix e confirme consultas."
         breadcrumbs={[{ label: "Painel", href: "/admin" }, { label: "Agenda" }]}
         actions={
           <Link href="/admin/disponibilidade" className="btn btn-ghost btn-sm">
@@ -48,10 +60,28 @@ export default async function AdminAgenda({
         }
       />
 
+      {erro === "ocupado" && (
+        <div className="mb-5">
+          <InlineNotice tone="danger" title="Conflito de horário">
+            Não foi possível confirmar ou aprovar esta solicitação porque outro paciente já possui reserva neste mesmo horário.
+          </InlineNotice>
+        </div>
+      )}
+
       {/* Filter bar */}
       <div className="mb-5 flex flex-wrap items-center gap-2">
         {[
           { label: "Todas", href: "/admin/agenda", active: !hasFilters },
+          {
+            label: "Solicitadas",
+            href: "/admin/agenda?status=REQUESTED",
+            active: status === "REQUESTED",
+          },
+          {
+            label: "Comprovantes",
+            href: "/admin/agenda?payment=SUBMITTED",
+            active: payment === "SUBMITTED",
+          },
           {
             label: "Pix pendente",
             href: "/admin/agenda?payment=pending",
@@ -102,7 +132,7 @@ export default async function AdminAgenda({
           }
           description={
             totalCount === 0
-              ? "Quando pacientes agendarem pelo site ou pelo WhatsApp, todas as consultas e comprovantes Pix aparecerão organizados aqui."
+              ? "Quando pacientes solicitarem ou reservarem pelo site ou WhatsApp, todas as consultas e comprovantes Pix aparecerão aqui."
               : "Limpe o filtro selecionado para visualizar o histórico completo de consultas."
           }
           hint={
@@ -126,8 +156,15 @@ export default async function AdminAgenda({
           {list.map((a) => {
             const st = getStatusMeta(APPOINTMENT_STATUS_META, a.status);
             const pay = getStatusMeta(PAYMENT_STATUS_META, a.paymentStatus);
+            const showPayBadge = shouldShowPaymentBadge({
+              status: a.status,
+              paymentStatus: a.paymentStatus,
+              pixPayload: a.pixPayload,
+            });
+            const latestProof = a.proofs[0];
+
             return (
-              <div key={a.id} className="card p-5">
+              <div key={a.id} className="card p-5 space-y-3">
                 <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
                   <div className="space-y-1.5">
                     <div className="flex flex-wrap items-center gap-2">
@@ -138,20 +175,25 @@ export default async function AdminAgenda({
                         {a.patient.name}
                       </Link>
                       <StatusBadge tone={st.tone}>{st.label}</StatusBadge>
-                      <StatusBadge tone={pay.tone}>Pix: {pay.label}</StatusBadge>
+                      {showPayBadge ? (
+                        <StatusBadge tone={pay.tone}>Pix: {pay.label}</StatusBadge>
+                      ) : (
+                        <StatusBadge tone="neutral">Solicitação gratuita</StatusBadge>
+                      )}
                     </div>
                     <p className="text-sm text-[var(--muted)]">
                       {formatWhen(a.start)} · {a.type.name} · {formatBRL(a.type.priceCents)}
                     </p>
-                    {a.proofs[0] && (
+                    {latestProof && (
                       <a
                         className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--brand)] hover:underline"
-                        href={a.proofs[0].filePath}
+                        href={latestProof.filePath}
                         target="_blank"
                         rel="noreferrer"
                       >
                         <ExternalLink className="h-3.5 w-3.5" />
                         Ver comprovante Pix enviado
+                        {a.proofs.length > 1 ? ` (mais recente de ${a.proofs.length})` : ""}
                       </a>
                     )}
                   </div>
@@ -160,11 +202,13 @@ export default async function AdminAgenda({
                     <form action={updateAppointmentStatus} className="flex items-center gap-2">
                       <input type="hidden" name="id" value={a.id} />
                       <select name="status" className="input flex-1 sm:!w-40 !py-1.5 text-xs" defaultValue={a.status}>
-                        {(["SCHEDULED", "CONFIRMED", "COMPLETED", "CANCELLED", "NO_SHOW"] as const).map((s) => (
-                          <option key={s} value={s}>
-                            {APPOINTMENT_STATUS_META[s]?.label || s}
-                          </option>
-                        ))}
+                        {(["REQUESTED", "SCHEDULED", "CONFIRMED", "COMPLETED", "CANCELLED", "NO_SHOW"] as const).map(
+                          (s) => (
+                            <option key={s} value={s}>
+                              {APPOINTMENT_STATUS_META[s]?.label || s}
+                            </option>
+                          ),
+                        )}
                       </select>
                       <button type="submit" className="btn btn-ghost btn-sm shrink-0">
                         Salvar
@@ -190,6 +234,27 @@ export default async function AdminAgenda({
                     </form>
                   </div>
                 </div>
+
+                {a.paymentStatus === "SUBMITTED" && (
+                  <div className="flex flex-wrap items-center gap-2 border-t border-[color-mix(in_oklab,var(--ink)_7%,transparent)] pt-3">
+                    <form action={setPaymentStatus}>
+                      <input type="hidden" name="id" value={a.id} />
+                      <input type="hidden" name="paymentStatus" value="PAID" />
+                      <button type="submit" className="btn btn-primary btn-sm">
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        Aprovar Pix e Confirmar
+                      </button>
+                    </form>
+                    <form action={setPaymentStatus}>
+                      <input type="hidden" name="id" value={a.id} />
+                      <input type="hidden" name="paymentStatus" value="REJECTED" />
+                      <button type="submit" className="btn btn-outline btn-sm text-rose-700">
+                        <XCircle className="h-3.5 w-3.5" />
+                        Recusar comprovante
+                      </button>
+                    </form>
+                  </div>
+                )}
               </div>
             );
           })}

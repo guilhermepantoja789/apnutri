@@ -19,6 +19,7 @@ enum BiologicalSex {
 }
 
 enum AppointmentStatus {
+  REQUESTED
   SCHEDULED
   CONFIRMED
   COMPLETED

@@ -6,6 +6,7 @@ export interface StatusMeta {
 }
 
 export const APPOINTMENT_STATUS_META: Record<string, StatusMeta> = {
+  REQUESTED: { label: "Solicitada", tone: "warning" },
   SCHEDULED: { label: "Agendada", tone: "info" },
   CONFIRMED: { label: "Confirmada", tone: "success" },
   COMPLETED: { label: "Concluída", tone: "neutral" },
@@ -89,6 +90,31 @@ export const WEEKDAYS_FULL = [
   "Sexta-feira",
   "Sábado",
 ] as const;
+
+/** Hide misleading "Pix: Pendente" badge on free booking requests that have not started advance Pix payment. */
+export function shouldShowPaymentBadge(params: {
+  status: string;
+  paymentStatus: string;
+  pixPayload?: string | null;
+}): boolean {
+  if (params.status === "REQUESTED" && params.paymentStatus === "PENDING" && !params.pixPayload) {
+    return false;
+  }
+  return true;
+}
+
+/** Whether an appointment represents an active Pix obligation/review item (excludes free requests without Pix initiated). */
+export function isActivePixPending(params: {
+  status: string;
+  paymentStatus: string;
+  pixPayload?: string | null;
+}): boolean {
+  if (params.status === "CANCELLED") return false;
+  if (params.paymentStatus === "SUBMITTED") return true;
+  if (params.paymentStatus === "PENDING" && Boolean(params.pixPayload)) return true;
+  if (params.paymentStatus === "REJECTED" && Boolean(params.pixPayload)) return true;
+  return false;
+}
 
 export function getStatusMeta(map: Record<string, StatusMeta>, key: string): StatusMeta {
   return map[key] || { label: key, tone: "neutral" };

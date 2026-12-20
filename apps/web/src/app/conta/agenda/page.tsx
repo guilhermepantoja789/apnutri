@@ -3,6 +3,7 @@ import { CalendarDays, Clock, CheckCircle2 } from "lucide-react";
 import { PatientShell } from "@/components/patient-shell";
 import { prisma, getAvailableSlots, formatBRL } from "@apnutri/db";
 import { requirePatient } from "@/lib/session";
+import { getSettings } from "@/lib/settings";
 import { bookAppointment, joinWaitlist } from "@/app/conta/actions";
 
 function parseDayPill(isoDate: string) {
@@ -26,7 +27,11 @@ export default async function AgendaPage({
 }) {
   await requirePatient();
   const sp = await searchParams;
-  const types = await prisma.appointmentType.findMany({ where: { active: true }, orderBy: { sortOrder: "asc" } });
+  const [types, settings] = await Promise.all([
+    prisma.appointmentType.findMany({ where: { active: true }, orderBy: { sortOrder: "asc" } }),
+    getSettings(),
+  ]);
+  const pixEnabled = Boolean(settings.pix.enabled && settings.pix.key);
   const type = types.find((t) => t.id === sp.tipo) || types[0];
   const slots = type ? await getAvailableSlots({ typeId: type.id, from: new Date(), days: 14 }) : [];
   const days = [...new Set(slots.map((s) => s.label.slice(0, 10)))];
@@ -38,7 +43,9 @@ export default async function AgendaPage({
       <div className="space-y-5">
         <div className="hidden md:block">
           <h1 className="font-heading text-4xl">Agendar Consulta</h1>
-          <p className="mt-1 text-sm text-[var(--muted)]">Escolha o tipo de atendimento, o melhor dia e horário disponível.</p>
+          <p className="mt-1 text-sm text-[var(--muted)]">
+            Solicite gratuitamente o horário desejado. Ao concluir, você poderá confirmar e já reservar a vaga com pagamento antecipado via Pix.
+          </p>
         </div>
 
         {/* Step 1: Consultation Type */}
@@ -119,6 +126,11 @@ export default async function AgendaPage({
               <p className="text-xs font-bold uppercase tracking-wider text-[var(--muted)]">
                 3. Horários disponíveis ({daySlots.length})
               </p>
+              {pixEnabled && type && type.priceCents > 0 && (
+                <p className="rounded-2xl border border-[color-mix(in_oklab,var(--brand)_22%,transparent)] bg-[color-mix(in_oklab,var(--brand)_7%,var(--surface))] px-4 py-2.5 text-xs text-[var(--ink)]">
+                  A solicitação é <strong>gratuita</strong> e não bloqueia o horário. Ao concluir, você poderá confirmar e já reservar a vaga enviando o comprovante Pix.
+                </p>
+              )}
               <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-4">
                 {daySlots.map((s) => (
                   <form key={s.start.toISOString()} action={bookAppointment}>
@@ -132,7 +144,9 @@ export default async function AgendaPage({
                         <Clock className="h-4 w-4 text-[var(--brand)]" />
                         {formatTimeOnly(s.start)}
                       </span>
-                      <span className="text-[11px] font-semibold text-[var(--brand)]">Reservar</span>
+                      <span className="text-[11px] font-semibold text-[var(--brand)]">
+                        {type.priceCents > 0 ? "Solicitar" : "Agendar"}
+                      </span>
                     </button>
                   </form>
                 ))}

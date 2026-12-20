@@ -1,10 +1,14 @@
 "use server";
 
 import {
+  AppointmentStatus,
   BiologicalSex,
   ChallengeKind,
   FeedPostKind,
+  isSlotAvailable,
+  isSlotBlockingStatus,
   MeasurementSource,
+  PaymentStatus,
   prisma,
 } from "@apnutri/db";
 import {
@@ -20,6 +24,7 @@ import { requireAdmin, requireStaff } from "@/lib/session";
 import { revalidatePath } from "next/cache";
 import { calendarQueue, waitlistQueue } from "@/lib/queue";
 import { emitWebhookEvent } from "@/lib/webhooks";
+import { sendPushToUser } from "@/lib/push";
 import { redirect } from "next/navigation";
 import { randomBytes } from "crypto";
 import { sanitizePixEmvText, timeStringToMinutes } from "@/lib/admin-labels";
@@ -135,14 +140,48 @@ export async function saveType(formData: FormData) {
 export async function updateAppointmentStatus(formData: FormData) {
   await staff();
   const id = String(formData.get("id"));
-  const status = String(formData.get("status")) as "SCHEDULED" | "CONFIRMED" | "COMPLETED" | "CANCELLED" | "NO_SHOW";
-  await prisma.appointment.update({ where: { id }, data: { status } });
+  const status = String(formData.get("status")) as
+    | "REQUESTED"
+    | "SCHEDULED"
+    | "CONFIRMED"
+    | "COMPLETED"
+    | "CANCELLED"
+    | "NO_SHOW";
   const appt = await prisma.appointment.findUnique({ where: { id } });
-  if (status === "CANCELLED" && appt) {
-    await waitlistQueue().add("offer", { typeId: appt.typeId }).catch(() => null);
-    await emitWebhookEvent("appointment.cancelled", { appointmentId: id, patientId: appt.patientId });
+  if (!appt) return;
+
+  const wasBlocking = isSlotBlockingStatus(appt.status);
+  const willBlock = isSlotBlockingStatus(status as AppointmentStatus);
+
+  if (willBlock && !wasBlocking) {
+    const available = await isSlotAvailable({
+      start: appt.start,
+      end: appt.end,
+      excludeAppointmentId: appt.id,
+    });
+    if (!available) {
+      redirect("/admin/agenda?erro=ocupado");
+    }
   }
-  if (status === "COMPLETED" && appt) {
+
+  await prisma.appointment.update({
+    where: { id },
+    data: {
+      status: status as AppointmentStatus,
+      ...(status === "CONFIRMED" ? { confirmationStatus: "confirmed" } : {}),
+      ...(status === "REQUESTED" ? { confirmationStatus: "pending" } : {}),
+    },
+  });
+
+  if (status === "CANCELLED" || (wasBlocking && status === "REQUESTED")) {
+    if (wasBlocking) {
+      await waitlistQueue().add("offer", { typeId: appt.typeId }).catch(() => null);
+    }
+    if (status === "CANCELLED") {
+      await emitWebhookEvent("appointment.cancelled", { appointmentId: id, patientId: appt.patientId });
+    }
+  }
+  if (status === "COMPLETED") {
     const questions = [
       { id: "peso", label: "Como está o peso desde a consulta?" },
       { id: "adesao", label: "Conseguiu seguir o plano? O que foi mais difícil?" },
@@ -170,22 +209,91 @@ export async function updateAppointmentStatus(formData: FormData) {
     });
     await emitWebhookEvent("appointment.completed", { appointmentId: id, patientId: appt.patientId });
   }
-  await calendarQueue().add("upsert", { appointmentId: id }).catch(() => null);
+  if (willBlock || wasBlocking || appt.googleEventId) {
+    await calendarQueue().add("upsert", { appointmentId: id }).catch(() => null);
+  }
   revalidatePath("/admin/agenda");
+  revalidatePath("/admin");
+  revalidatePath("/conta/consultas");
+  revalidatePath("/conta");
 }
 
 export async function setPaymentStatus(formData: FormData) {
   await staff();
   const id = String(formData.get("id"));
-  const paymentStatus = String(formData.get("paymentStatus")) as "PAID" | "REJECTED" | "WAIVED" | "PENDING";
-  const appt = await prisma.appointment.update({
-    where: { id },
-    data: { paymentStatus },
-  });
+  const paymentStatus = String(formData.get("paymentStatus")) as
+    | "PAID"
+    | "REJECTED"
+    | "WAIVED"
+    | "PENDING"
+    | "SUBMITTED";
+  const appt = await prisma.appointment.findUnique({ where: { id } });
+  if (!appt) return;
+
+  const wasBlocking = isSlotBlockingStatus(appt.status);
+
   if (paymentStatus === "PAID") {
+    if (!wasBlocking) {
+      const available = await isSlotAvailable({
+        start: appt.start,
+        end: appt.end,
+        excludeAppointmentId: appt.id,
+      });
+      if (!available) {
+        redirect("/admin/agenda?erro=ocupado");
+      }
+    }
+    await prisma.appointment.update({
+      where: { id },
+      data: {
+        paymentStatus: PaymentStatus.PAID,
+        status: AppointmentStatus.CONFIRMED,
+        confirmationStatus: "confirmed",
+      },
+    });
+    await calendarQueue().add("upsert", { appointmentId: id }).catch(() => null);
     await emitWebhookEvent("payment.paid", { appointmentId: id, patientId: appt.patientId });
+    await sendPushToUser(
+      appt.patientId,
+      "Pagamento confirmado!",
+      "Seu comprovante Pix foi aprovado e sua consulta está confirmada.",
+      "/conta/consultas",
+    ).catch(() => null);
+  } else if (paymentStatus === "REJECTED") {
+    const releaseSlot = appt.status === AppointmentStatus.SCHEDULED;
+    await prisma.appointment.update({
+      where: { id },
+      data: {
+        paymentStatus: PaymentStatus.REJECTED,
+        ...(releaseSlot
+          ? { status: AppointmentStatus.REQUESTED, confirmationStatus: "pending" }
+          : {}),
+      },
+    });
+    if (releaseSlot || appt.googleEventId) {
+      await calendarQueue().add("upsert", { appointmentId: id }).catch(() => null);
+    }
+    if (releaseSlot) {
+      await waitlistQueue().add("offer", { typeId: appt.typeId }).catch(() => null);
+    }
+    await sendPushToUser(
+      appt.patientId,
+      "Comprovante Pix recusado",
+      "Não foi possível aprovar seu comprovante. Envie um novo comprovante ou escolha outro horário.",
+      `/conta/pagamentos?id=${appt.id}`,
+    ).catch(() => null);
+  } else {
+    await prisma.appointment.update({
+      where: { id },
+      data: { paymentStatus: paymentStatus as PaymentStatus },
+    });
   }
+
   revalidatePath("/admin/agenda");
+  revalidatePath("/admin");
+  revalidatePath("/conta/pagamentos");
+  revalidatePath("/conta/consultas");
+  revalidatePath("/conta");
 }
 
 async function ensureSiteSettingsRow() {

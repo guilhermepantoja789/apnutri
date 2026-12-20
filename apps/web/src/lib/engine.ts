@@ -1,6 +1,8 @@
 import {
   prisma,
   getAvailableSlots,
+  isSlotAvailable,
+  isSlotBlockingStatus,
   listOpenDays,
   formatWhen,
   formatBRL,
@@ -139,52 +141,119 @@ async function runAction(
       return { data, extraMessages };
     }
     const end = new Date(start.getTime() + type.durationMin * 60_000);
-    const clash = await prisma.appointment.findFirst({
-      where: {
-        start: { lt: end },
-        end: { gt: start },
-        status: { in: [AppointmentStatus.SCHEDULED, AppointmentStatus.CONFIRMED] },
-      },
-    });
-    if (clash) {
+    const available = await isSlotAvailable({ start, end });
+    if (!available) {
       extraMessages.push({ type: "text", text: "Esse horário acabou de ser ocupado. Escolha outro." });
       return { data, extraMessages };
     }
 
-    let pixPayload: string | null = null;
-    let pixTxid: string | null = null;
-    if (settings.pix.enabled && settings.pix.key) {
-      pixTxid = newTxid();
-      pixPayload = buildPixPayload({
-        key: settings.pix.key,
-        merchantName: settings.pix.merchantName,
-        merchantCity: settings.pix.merchantCity,
-        amount: type.priceCents / 100,
-        txid: pixTxid,
-      });
-    }
-
+    const isPaidType = type.priceCents > 0;
     const appt = await prisma.appointment.create({
       data: {
         patientId: user.id,
         typeId: type.id,
         start,
         end,
-        status: AppointmentStatus.SCHEDULED,
-        paymentStatus: type.priceCents > 0 ? PaymentStatus.PENDING : PaymentStatus.WAIVED,
-        pixPayload,
-        pixTxid,
+        status: isPaidType ? AppointmentStatus.REQUESTED : AppointmentStatus.SCHEDULED,
+        paymentStatus: isPaidType ? PaymentStatus.PENDING : PaymentStatus.WAIVED,
+        pixPayload: null,
+        pixTxid: null,
       },
     });
     data.appointmentId = appt.id;
-    await calendarQueue().add("upsert", { appointmentId: appt.id }).catch(() => null);
+
+    if (!isPaidType) {
+      await calendarQueue().add("upsert", { appointmentId: appt.id }).catch(() => null);
+      extraMessages.push({
+        type: "text",
+        text: `Consulta gratuita de ${type.name} agendada para ${formatWhen(start)}.`,
+      });
+    } else if (settings.pix.enabled && settings.pix.key) {
+      extraMessages.push({
+        type: "buttons",
+        text:
+          `Sua solicitação gratuita de ${type.name} para ${formatWhen(start)} (${formatBRL(type.priceCents)}) foi registrada!\n\n` +
+          `Como a solicitação gratuita ainda não bloqueia o horário, você pode confirmar e já reservar esta vaga fazendo o pagamento antecipado via Pix (com envio do comprovante para aprovação da nutri).`,
+        options: [
+          { id: "confirm_pix", title: "Confirmar com Pix" },
+          { id: "keep_free", title: "Deixar gratuita" },
+        ],
+      });
+    } else {
+      extraMessages.push({
+        type: "text",
+        text: `Solicitação gratuita de ${type.name} para ${formatWhen(start)} registrada! A clínica analisará e confirmará em breve.`,
+      });
+    }
+  }
+
+  if (action === "start_pix_payment") {
+    if (!user) {
+      extraMessages.push({ type: "text", text: "Não encontrei sua conta vinculada a este número." });
+      return { data, extraMessages };
+    }
+    if (!settings.pix.enabled || !settings.pix.key) {
+      extraMessages.push({ type: "text", text: "O pagamento via Pix não está ativo no momento." });
+      return { data, extraMessages };
+    }
+    const targetId = String(data.appointmentId || "");
+    const appt = targetId
+      ? await prisma.appointment.findFirst({
+          where: { id: targetId, patientId: user.id, status: { not: AppointmentStatus.CANCELLED } },
+          include: { type: true },
+        })
+      : await prisma.appointment.findFirst({
+          where: {
+            patientId: user.id,
+            status: { in: [AppointmentStatus.REQUESTED, AppointmentStatus.SCHEDULED] },
+            paymentStatus: { in: [PaymentStatus.PENDING, PaymentStatus.REJECTED] },
+            start: { gte: new Date() },
+            type: { priceCents: { gt: 0 } },
+          },
+          include: { type: true },
+          orderBy: { start: "desc" },
+        });
+    if (!appt || appt.type.priceCents <= 0) {
+      extraMessages.push({ type: "text", text: "Não encontrei nenhuma solicitação elegível para Pix." });
+      return { data, extraMessages };
+    }
+    const available = await isSlotAvailable({
+      start: appt.start,
+      end: appt.end,
+      excludeAppointmentId: appt.id,
+    });
+    if (!available) {
+      extraMessages.push({
+        type: "text",
+        text: "Esse horário acabou de ser reservado por outro paciente. Escolha um novo horário para continuar.",
+      });
+      return { data, extraMessages };
+    }
+
+    let pixPayload = appt.pixPayload;
+    if (!pixPayload) {
+      const pixTxid = newTxid();
+      pixPayload = buildPixPayload({
+        key: settings.pix.key,
+        merchantName: settings.pix.merchantName,
+        merchantCity: settings.pix.merchantCity,
+        amount: appt.type.priceCents / 100,
+        txid: pixTxid,
+      });
+      await prisma.appointment.update({
+        where: { id: appt.id },
+        data: { pixPayload, pixTxid, paymentStatus: PaymentStatus.PENDING },
+      });
+    }
+
+    data.appointmentId = appt.id;
     extraMessages.push({
       type: "text",
-      text: `Consulta de ${type.name} em ${formatWhen(start)} (${formatBRL(type.priceCents)}).`,
+      text:
+        `Perfeito! Pix para ${appt.type.name} em ${formatWhen(appt.start)} (${formatBRL(appt.type.priceCents)}):\n` +
+        `Envie o comprovante (foto ou PDF) nesta conversa para reservar o horário enquanto a nutri aprova.`,
     });
-    if (pixPayload) {
-      extraMessages.push({ type: "text", text: `Pix copia-e-cola:\n${pixPayload}` });
-    }
+    extraMessages.push({ type: "text", text: `Pix copia-e-cola:\n${pixPayload}` });
   }
 
   if (action === "list_my_appointments") {
@@ -196,7 +265,7 @@ async function runAction(
       where: {
         patientId: user.id,
         start: { gte: new Date() },
-        status: { in: [AppointmentStatus.SCHEDULED, AppointmentStatus.CONFIRMED] },
+        status: { in: [AppointmentStatus.REQUESTED, AppointmentStatus.SCHEDULED, AppointmentStatus.CONFIRMED] },
       },
       include: { type: true },
       orderBy: { start: "asc" },
@@ -220,12 +289,17 @@ async function runAction(
       extraMessages.push({ type: "text", text: "Não encontrei essa consulta." });
       return { data, extraMessages };
     }
+    const wasBlocking = isSlotBlockingStatus(appt.status);
     await prisma.appointment.update({
       where: { id },
       data: { status: AppointmentStatus.CANCELLED, cancelledAt: new Date(), cancelReason: "paciente" },
     });
-    await calendarQueue().add("upsert", { appointmentId: id }).catch(() => null);
-    await waitlistQueue().add("offer", { typeId: appt.typeId }).catch(() => null);
+    if (wasBlocking || appt.googleEventId) {
+      await calendarQueue().add("upsert", { appointmentId: id }).catch(() => null);
+    }
+    if (wasBlocking) {
+      await waitlistQueue().add("offer", { typeId: appt.typeId }).catch(() => null);
+    }
     extraMessages.push({ type: "text", text: "Consulta cancelada." });
   }
 
@@ -285,12 +359,58 @@ async function runAction(
       extraMessages.push({ type: "text", text: "Não encontrei sua conta." });
       return { data, extraMessages };
     }
+    if (!settings.pix.enabled || !settings.pix.key) {
+      extraMessages.push({ type: "text", text: "Não há Pix ativo no momento." });
+      return { data, extraMessages };
+    }
     const appt = await prisma.appointment.findFirst({
-      where: { patientId: user.id, paymentStatus: { in: [PaymentStatus.PENDING, PaymentStatus.SUBMITTED] } },
+      where: {
+        patientId: user.id,
+        status: { in: [AppointmentStatus.REQUESTED, AppointmentStatus.SCHEDULED] },
+        paymentStatus: { in: [PaymentStatus.PENDING, PaymentStatus.SUBMITTED, PaymentStatus.REJECTED] },
+        start: { gte: new Date() },
+        type: { priceCents: { gt: 0 } },
+      },
+      include: { type: true },
       orderBy: { start: "desc" },
     });
-    if (!appt?.pixPayload) extraMessages.push({ type: "text", text: "Não há Pix pendente." });
-    else extraMessages.push({ type: "text", text: `Pix copia-e-cola:\n${appt.pixPayload}` });
+    if (!appt) {
+      extraMessages.push({ type: "text", text: "Não há solicitação ou Pix pendente." });
+      return { data, extraMessages };
+    }
+    const available = await isSlotAvailable({
+      start: appt.start,
+      end: appt.end,
+      excludeAppointmentId: appt.id,
+    });
+    if (!available) {
+      extraMessages.push({
+        type: "text",
+        text: "Esse horário acabou de ser reservado por outro paciente. Escolha um novo horário na agenda.",
+      });
+      return { data, extraMessages };
+    }
+    let pixPayload = appt.pixPayload;
+    if (!pixPayload) {
+      const pixTxid = newTxid();
+      pixPayload = buildPixPayload({
+        key: settings.pix.key,
+        merchantName: settings.pix.merchantName,
+        merchantCity: settings.pix.merchantCity,
+        amount: appt.type.priceCents / 100,
+        txid: pixTxid,
+      });
+      await prisma.appointment.update({
+        where: { id: appt.id },
+        data: { pixPayload, pixTxid, paymentStatus: PaymentStatus.PENDING },
+      });
+    }
+    extraMessages.push({
+      type: "text",
+      text:
+        `Pix copia-e-cola para ${appt.type.name} (${formatWhen(appt.start)}):\n${pixPayload}\n\n` +
+        `Envie o comprovante (foto ou PDF) nesta conversa para reservar o horário.`,
+    });
   }
 
   if (action === "join_waitlist") {
@@ -410,6 +530,29 @@ export async function handleTurn(ctx: EngineContext, text: string, optionId?: st
       const r = await runAction("join_waitlist", baseData, ctx);
       await persistMessages(session.id, "OUT", r.extraMessages);
       return { sessionId: session.id, messages: r.extraMessages };
+    }
+    if (optionId === "confirm_pix") {
+      const r = await runAction("start_pix_payment", baseData, ctx);
+      await prisma.flowSession.update({
+        where: { id: session.id },
+        data: { data: r.data as object, status: "COMPLETED" },
+      });
+      await persistMessages(session.id, "OUT", r.extraMessages);
+      return { sessionId: session.id, messages: r.extraMessages };
+    }
+    if (optionId === "keep_free") {
+      const msgs: OutgoingMessage[] = [
+        {
+          type: "text",
+          text: "Tudo certo! Sua solicitação gratuita ficou registrada. Quando quiser confirmar e reservar o horário com Pix antecipado, acesse o menu 'Pagamento Pix' ou o aplicativo.",
+        },
+      ];
+      await prisma.flowSession.update({
+        where: { id: session.id },
+        data: { status: "COMPLETED" },
+      });
+      await persistMessages(session.id, "OUT", msgs);
+      return { sessionId: session.id, messages: msgs };
     }
   }
 

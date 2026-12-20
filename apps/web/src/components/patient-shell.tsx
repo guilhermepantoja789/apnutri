@@ -23,7 +23,7 @@ export async function PatientShell({
       .count({
         where: {
           patientId: session.user.id,
-          paymentStatus: "PENDING",
+          paymentStatus: { in: ["PENDING", "REJECTED"] },
           pixPayload: { not: null },
           status: { not: "CANCELLED" },
         },

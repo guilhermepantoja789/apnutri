@@ -43,6 +43,42 @@ function overlaps(aStart: Date, aEnd: Date, bStart: Date, bEnd: Date) {
   return aStart < bEnd && aEnd > bStart;
 }
 
+export const SLOT_BLOCKING_STATUSES: AppointmentStatus[] = [
+  AppointmentStatus.SCHEDULED,
+  AppointmentStatus.CONFIRMED,
+];
+
+export function isSlotBlockingStatus(status: AppointmentStatus): boolean {
+  return SLOT_BLOCKING_STATUSES.includes(status);
+}
+
+type SchedulingDb = Pick<typeof prisma, "appointment" | "blockedSlot">;
+
+export async function isSlotAvailable(
+  opts: { start: Date; end: Date; excludeAppointmentId?: string },
+  db: SchedulingDb = prisma,
+): Promise<boolean> {
+  const [busy, blocked] = await Promise.all([
+    db.appointment.findFirst({
+      where: {
+        start: { lt: opts.end },
+        end: { gt: opts.start },
+        status: { in: SLOT_BLOCKING_STATUSES },
+        ...(opts.excludeAppointmentId ? { id: { not: opts.excludeAppointmentId } } : {}),
+      },
+      select: { id: true },
+    }),
+    db.blockedSlot.findFirst({
+      where: {
+        start: { lt: opts.end },
+        end: { gt: opts.start },
+      },
+      select: { id: true },
+    }),
+  ]);
+  return !busy && !blocked;
+}
+
 export type Slot = { start: Date; end: Date; label: string };
 
 export async function getAvailableSlots(opts: {
@@ -61,7 +97,7 @@ export async function getAvailableSlots(opts: {
     where: {
       start: { lt: to },
       end: { gt: opts.from },
-      status: { in: [AppointmentStatus.SCHEDULED, AppointmentStatus.CONFIRMED] },
+      status: { in: SLOT_BLOCKING_STATUSES },
       ...(opts.excludeAppointmentId ? { id: { not: opts.excludeAppointmentId } } : {}),
     },
     select: { start: true, end: true },

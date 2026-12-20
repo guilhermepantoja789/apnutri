@@ -23,12 +23,21 @@ export default async function ContaHome() {
   const startOfDay = new Date();
   startOfDay.setHours(0, 0, 0, 0);
 
-  const [next, plan, todayLogs, todayWater, latestPost, thread, pendingPixCount] = await Promise.all([
+  const [nextConfirmed, nextRequested, plan, todayLogs, todayWater, latestPost, thread, pendingPixCount] = await Promise.all([
     prisma.appointment.findFirst({
       where: {
         patientId: session.user.id,
         start: { gte: new Date() },
         status: { in: ["SCHEDULED", "CONFIRMED"] },
+      },
+      include: { type: true },
+      orderBy: { start: "asc" },
+    }),
+    prisma.appointment.findFirst({
+      where: {
+        patientId: session.user.id,
+        start: { gte: new Date() },
+        status: "REQUESTED",
       },
       include: { type: true },
       orderBy: { start: "asc" },
@@ -50,12 +59,13 @@ export default async function ContaHome() {
     prisma.appointment.count({
       where: {
         patientId: session.user.id,
-        paymentStatus: "PENDING",
+        paymentStatus: { in: ["PENDING", "REJECTED"] },
         pixPayload: { not: null },
         status: { not: "CANCELLED" },
       },
     }),
   ]);
+  const next = nextConfirmed || nextRequested;
 
   const kcalToday = Math.round(todayLogs.reduce((a, b) => a + b.energyKcal, 0));
   const proteinToday = Math.round(todayLogs.reduce((a, b) => a + b.proteinG, 0));
@@ -222,7 +232,9 @@ export default async function ContaHome() {
                   <CalendarDays className="h-5 w-5" />
                 </div>
                 <div className="min-w-0">
-                  <p className="text-xs font-medium text-[var(--muted)]">Próxima consulta</p>
+                  <p className="text-xs font-medium text-[var(--muted)]">
+                    {next?.status === "REQUESTED" ? "Solicitação aguardando confirmação" : "Próxima consulta"}
+                  </p>
                   {next ? (
                     <>
                       <p className="font-heading text-lg leading-snug text-[var(--ink)]">{formatWhen(next.start)}</p>

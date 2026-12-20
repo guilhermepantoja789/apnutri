@@ -18,7 +18,12 @@ import { EmptyState, PageHeader, SectionCard, StatCard, StatusBadge } from "@/co
 import { prisma, formatWhen } from "@apnutri/db";
 import { requireStaff } from "@/lib/session";
 import { getSystemDiagnostics } from "@/lib/setup-diagnostics";
-import { APPOINTMENT_STATUS_META, getStatusMeta, PAYMENT_STATUS_META } from "@/lib/admin-labels";
+import {
+  APPOINTMENT_STATUS_META,
+  getStatusMeta,
+  PAYMENT_STATUS_META,
+  shouldShowPaymentBadge,
+} from "@/lib/admin-labels";
 
 export const dynamic = "force-dynamic";
 
@@ -40,14 +45,20 @@ export default async function AdminHome() {
       where: { start: { gte: new Date() }, status: { in: ["SCHEDULED", "CONFIRMED"] } },
     }),
     prisma.appointment.count({
-      where: { paymentStatus: { in: ["PENDING", "SUBMITTED"] }, status: { not: "CANCELLED" } },
+      where: {
+        status: { not: "CANCELLED" },
+        OR: [
+          { paymentStatus: "SUBMITTED" },
+          { paymentStatus: { in: ["PENDING", "REJECTED"] }, pixPayload: { not: null } },
+        ],
+      },
     }),
     prisma.waitlistEntry.count({ where: { status: "ACTIVE" } }),
     prisma.user.count({ where: { role: "PATIENT", deletedAt: null } }),
     isAdmin ? prisma.user.count({ where: { deletedAt: null } }) : Promise.resolve(0),
     prisma.directThread.aggregate({ _sum: { unreadByAdmin: true } }),
     prisma.appointment.findMany({
-      where: { start: { gte: new Date() }, status: { in: ["SCHEDULED", "CONFIRMED"] } },
+      where: { start: { gte: new Date() }, status: { in: ["REQUESTED", "SCHEDULED", "CONFIRMED"] } },
       include: { patient: true, type: true },
       orderBy: { start: "asc" },
       take: 6,
@@ -232,6 +243,11 @@ export default async function AdminHome() {
               {nextAppointments.map((a) => {
                 const st = getStatusMeta(APPOINTMENT_STATUS_META, a.status);
                 const pay = getStatusMeta(PAYMENT_STATUS_META, a.paymentStatus);
+                const showPayBadge = shouldShowPaymentBadge({
+                  status: a.status,
+                  paymentStatus: a.paymentStatus,
+                  pixPayload: a.pixPayload,
+                });
                 return (
                   <div key={a.id} className="flex flex-wrap items-center justify-between gap-3 py-3.5 first:pt-0 last:pb-0">
                     <div>
@@ -247,7 +263,7 @@ export default async function AdminHome() {
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5">
                       <StatusBadge tone={st.tone}>{st.label}</StatusBadge>
-                      <StatusBadge tone={pay.tone}>Pix: {pay.label}</StatusBadge>
+                      {showPayBadge && <StatusBadge tone={pay.tone}>Pix: {pay.label}</StatusBadge>}
                     </div>
                   </div>
                 );

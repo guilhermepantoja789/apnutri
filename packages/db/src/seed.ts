@@ -20,6 +20,16 @@ const DEFAULT_BRANDING = {
   heroImageUrl: "",
 };
 
+const LEGACY_BOOKING_CONFIRM_TEXT =
+  "Consulta reservada! Segue o Pix para confirmar o pagamento, se estiver ativo. Você também pode entrar na lista de espera se não houver vaga.";
+const NEW_BOOKING_CONFIRM_TEXT =
+  "Solicitação registrada! Se desejar, você pode confirmar e já reservar este horário com pagamento antecipado via Pix.";
+
+const LEGACY_PAYMENT_FAQ_ANSWER =
+  "Pix com QR Code na hora do agendamento. Você envia o comprovante e a nutri confirma manualmente.";
+const NEW_PAYMENT_FAQ_ANSWER =
+  "Você pode solicitar o agendamento gratuitamente. Ao concluir, pode optar por confirmar e já reservar o horário pagando antecipadamente via Pix, com envio do comprovante para aprovação da nutri.";
+
 const DEFAULT_CONTENT = {
   heroTitle: "Cuidado nutricional que cabe na sua rotina",
   heroSubtitle:
@@ -43,7 +53,7 @@ const DEFAULT_CONTENT = {
     },
     {
       q: "Como é o pagamento?",
-      a: "Pix com QR Code na hora do agendamento. Você envia o comprovante e a nutri confirma manualmente.",
+      a: NEW_PAYMENT_FAQ_ANSWER,
     },
   ],
   services: [],
@@ -165,7 +175,7 @@ function bookingFlow() {
         id: "confirm",
         type: "action",
         action: "create_appointment",
-        text: "Consulta reservada! Segue o Pix para confirmar o pagamento, se estiver ativo. Você também pode entrar na lista de espera se não houver vaga.",
+        text: NEW_BOOKING_CONFIRM_TEXT,
       },
     ],
   };
@@ -300,7 +310,23 @@ async function main() {
       lgpd: DEFAULT_LGPD,
     },
   });
-  void settings;
+  const currentContent = settings.content as { faq?: Array<{ q: string; a: string }> } | null;
+  if (Array.isArray(currentContent?.faq)) {
+    let faqChanged = false;
+    const nextFaq = currentContent.faq.map((item) => {
+      if (item?.a === LEGACY_PAYMENT_FAQ_ANSWER) {
+        faqChanged = true;
+        return { ...item, a: NEW_PAYMENT_FAQ_ANSWER };
+      }
+      return item;
+    });
+    if (faqChanged) {
+      await prisma.siteSettings.update({
+        where: { id: "default" },
+        data: { content: { ...currentContent, faq: nextFaq } },
+      });
+    }
+  }
 
   const types = [
     {
@@ -387,6 +413,28 @@ async function main() {
         isDefault: Boolean(f.isDefault),
       },
     });
+  }
+
+  // Upgrade untouched legacy booking confirm text without overwriting custom clinic copy.
+  const existingBooking = await prisma.flow.findUnique({ where: { slug: "booking" } });
+  const existingDef = existingBooking?.definition as
+    | { start?: string; nodes?: Array<{ id?: string; text?: string }> }
+    | null;
+  if (existingBooking && Array.isArray(existingDef?.nodes)) {
+    let flowChanged = false;
+    const nextNodes = existingDef.nodes.map((node) => {
+      if (node?.id === "confirm" && node.text === LEGACY_BOOKING_CONFIRM_TEXT) {
+        flowChanged = true;
+        return { ...node, text: NEW_BOOKING_CONFIRM_TEXT };
+      }
+      return node;
+    });
+    if (flowChanged) {
+      await prisma.flow.update({
+        where: { slug: "booking" },
+        data: { definition: { ...existingDef, nodes: nextNodes } as object },
+      });
+    }
   }
 
   const adminEmail = (process.env.ADMIN_EMAIL || "nutri@apnutri.local").toLowerCase();

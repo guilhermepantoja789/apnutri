@@ -14,10 +14,12 @@ import {
 } from "@apnutri/whatsapp";
 import { analyzePlatePhoto, getAiConfigFromEnv } from "@apnutri/ai";
 import { handleTurn } from "@/lib/engine";
-import { FoodLogSource, PaymentStatus, prisma, searchFoods } from "@apnutri/db";
+import { AppointmentStatus, FoodLogSource, isSlotAvailable, PaymentStatus, prisma, searchFoods } from "@apnutri/db";
 import { nutrientsForGrams } from "@apnutri/nutrition";
 import { rateLimit } from "@/lib/rate-limit";
 import { uploadRoot } from "@/lib/uploads";
+import { calendarQueue } from "@/lib/queue";
+import { emitWebhookEvent } from "@/lib/webhooks";
 
 export async function GET(req: NextRequest) {
   const url = req.nextUrl;
@@ -87,18 +89,54 @@ export async function POST(req: NextRequest) {
       const downloaded = await downloadWhatsappMedia(config.token, mediaId).catch(() => null);
       if (downloaded && user) {
         const appt = await prisma.appointment.findFirst({
-          where: { patientId: user.id, paymentStatus: { in: [PaymentStatus.PENDING, PaymentStatus.SUBMITTED] } },
+          where: {
+            patientId: user.id,
+            status: { not: AppointmentStatus.CANCELLED },
+            pixPayload: { not: null },
+            paymentStatus: { in: [PaymentStatus.PENDING, PaymentStatus.SUBMITTED, PaymentStatus.REJECTED] },
+          },
           orderBy: { start: "desc" },
         });
         if (appt) {
-          await prisma.paymentProof.create({
-            data: { appointmentId: appt.id, userId: user.id, filePath: downloaded.filePath, source: "WHATSAPP" },
+          const reserved = await prisma.$transaction(async (tx) => {
+            const available = await isSlotAvailable(
+              { start: appt.start, end: appt.end, excludeAppointmentId: appt.id },
+              tx,
+            );
+            if (!available) return false;
+
+            await tx.paymentProof.create({
+              data: { appointmentId: appt.id, userId: user.id, filePath: downloaded.filePath, source: "WHATSAPP" },
+            });
+            await tx.appointment.update({
+              where: { id: appt.id },
+              data: {
+                status: appt.status === AppointmentStatus.CONFIRMED ? AppointmentStatus.CONFIRMED : AppointmentStatus.SCHEDULED,
+                paymentStatus: PaymentStatus.SUBMITTED,
+              },
+            });
+            return true;
           });
-          await prisma.appointment.update({
-            where: { id: appt.id },
-            data: { paymentStatus: PaymentStatus.SUBMITTED },
+          if (!reserved) {
+            await sendText(
+              config,
+              msg.from,
+              "Este horário acabou de ser reservado por outro paciente. Escolha um novo horário pelo menu de agendamento ou no aplicativo.",
+            );
+            continue;
+          }
+          await calendarQueue().add("upsert", { appointmentId: appt.id }).catch(() => null);
+          await emitWebhookEvent("payment.submitted", {
+            appointmentId: appt.id,
+            patientId: user.id,
+            filePath: downloaded.filePath,
+            source: "WHATSAPP",
           });
-          await sendText(config, msg.from, "Comprovante recebido. A nutri confirma o Pix no painel.");
+          await sendText(
+            config,
+            msg.from,
+            "Comprovante recebido! Seu horário foi reservado e está aguardando aprovação da nutricionista.",
+          );
           continue;
         }
 

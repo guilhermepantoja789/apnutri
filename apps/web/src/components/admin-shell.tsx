@@ -14,7 +14,15 @@ const getAdminShellData = cache(async (userId: string, role: "ADMIN" | "NUTRITIO
     }),
     prisma.directThread.aggregate({ _sum: { unreadByAdmin: true } }).catch(() => ({ _sum: { unreadByAdmin: 0 } })),
     prisma.appointment
-      .count({ where: { paymentStatus: { in: ["PENDING", "SUBMITTED"] }, status: { not: "CANCELLED" } } })
+      .count({
+        where: {
+          status: { not: "CANCELLED" },
+          OR: [
+            { paymentStatus: "SUBMITTED" },
+            { paymentStatus: { in: ["PENDING", "REJECTED"] }, pixPayload: { not: null } },
+          ],
+        },
+      })
       .catch(() => 0),
     prisma.waitlistEntry.count({ where: { status: "ACTIVE" } }).catch(() => 0),
     role === "ADMIN" ? getQuickSetupPendingCount(userId) : Promise.resolve(0),

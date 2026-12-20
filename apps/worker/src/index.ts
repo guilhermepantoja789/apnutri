@@ -237,9 +237,12 @@ async function upsertGoogleEvent(appointmentId: string) {
     start: { dateTime: appt.start.toISOString(), timeZone: APP_TZ },
     end: { dateTime: appt.end.toISOString(), timeZone: APP_TZ },
   };
-  if (appt.status === AppointmentStatus.CANCELLED && appt.googleEventId) {
+  if ((appt.status === AppointmentStatus.CANCELLED || appt.status === AppointmentStatus.REQUESTED) && appt.googleEventId) {
     await calendar.events.delete({ calendarId: conn.calendarId, eventId: appt.googleEventId }).catch(() => null);
     await prisma.appointment.update({ where: { id: appt.id }, data: { googleEventId: null } });
+    return;
+  }
+  if (appt.status === AppointmentStatus.CANCELLED || appt.status === AppointmentStatus.REQUESTED) {
     return;
   }
   if (appt.googleEventId) {

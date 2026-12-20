@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
+  APPOINTMENT_STATUS_META,
   getInitials,
+  isActivePixPending,
   isStaffRole,
   minutesToTimeString,
   ROLE_META,
   sanitizePixEmvText,
+  shouldShowPaymentBadge,
   timeStringToMinutes,
   validateUserLifecycleGuard,
 } from "../lib/admin-labels";
@@ -120,6 +123,28 @@ describe("admin-labels helpers", () => {
     expect(ROLE_META.ADMIN.label).toBe("Administrador");
     expect(ROLE_META.NUTRITIONIST.label).toBe("Nutricionista");
     expect(ROLE_META.PATIENT.label).toBe("Paciente");
+  });
+
+  it("handles REQUESTED free booking requests and Pix badge visibility accurately", () => {
+    expect(APPOINTMENT_STATUS_META.REQUESTED).toEqual({ label: "Solicitada", tone: "warning" });
+
+    // Free request without Pix initiated should not show "Pix: Pendente" nor count as active Pix pending
+    expect(shouldShowPaymentBadge({ status: "REQUESTED", paymentStatus: "PENDING", pixPayload: null })).toBe(false);
+    expect(isActivePixPending({ status: "REQUESTED", paymentStatus: "PENDING", pixPayload: null })).toBe(false);
+
+    // Once patient starts Pix (pixPayload generated), it shows and counts
+    expect(shouldShowPaymentBadge({ status: "REQUESTED", paymentStatus: "PENDING", pixPayload: "000201..." })).toBe(true);
+    expect(isActivePixPending({ status: "REQUESTED", paymentStatus: "PENDING", pixPayload: "000201..." })).toBe(true);
+
+    // Submitted proof always shows and counts (unless cancelled)
+    expect(shouldShowPaymentBadge({ status: "SCHEDULED", paymentStatus: "SUBMITTED", pixPayload: "000201..." })).toBe(true);
+    expect(isActivePixPending({ status: "SCHEDULED", paymentStatus: "SUBMITTED", pixPayload: "000201..." })).toBe(true);
+    expect(isActivePixPending({ status: "CANCELLED", paymentStatus: "SUBMITTED", pixPayload: "000201..." })).toBe(false);
+
+    // Rejected Pix after initiating counts for retry; waived free appointment does not
+    expect(isActivePixPending({ status: "REQUESTED", paymentStatus: "REJECTED", pixPayload: "000201..." })).toBe(true);
+    expect(isActivePixPending({ status: "SCHEDULED", paymentStatus: "WAIVED", pixPayload: null })).toBe(false);
+    expect(shouldShowPaymentBadge({ status: "SCHEDULED", paymentStatus: "WAIVED", pixPayload: null })).toBe(true);
   });
 });
 

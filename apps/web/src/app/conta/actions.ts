@@ -5,6 +5,8 @@ import {
   BiologicalSex,
   buildPixPayload,
   getAvailableSlots,
+  isSlotAvailable,
+  isSlotBlockingStatus,
   newTxid,
   PaymentStatus,
   prisma,
@@ -25,32 +27,94 @@ export async function bookAppointment(formData: FormData) {
   const slots = await getAvailableSlots({ typeId, from: new Date(), days: 16 });
   if (!slots.some((s) => s.start.getTime() === start.getTime())) throw new Error("Horário indisponível");
   const end = new Date(start.getTime() + type.durationMin * 60_000);
-  const settings = await getSettings();
-  let pixPayload: string | null = null;
-  let pixTxid: string | null = null;
-  if (settings.pix.enabled && settings.pix.key && type.priceCents > 0) {
-    pixTxid = newTxid();
-    pixPayload = buildPixPayload({
-      key: settings.pix.key,
-      merchantName: settings.pix.merchantName,
-      merchantCity: settings.pix.merchantCity,
-      amount: type.priceCents / 100,
-      txid: pixTxid,
-    });
-  }
+  const isPaidType = type.priceCents > 0;
+
   const appt = await prisma.appointment.create({
     data: {
       patientId: session.user.id,
       typeId,
       start,
       end,
-      pixPayload,
-      pixTxid,
-      paymentStatus: type.priceCents > 0 ? PaymentStatus.PENDING : PaymentStatus.WAIVED,
+      status: isPaidType ? AppointmentStatus.REQUESTED : AppointmentStatus.SCHEDULED,
+      pixPayload: null,
+      pixTxid: null,
+      paymentStatus: isPaidType ? PaymentStatus.PENDING : PaymentStatus.WAIVED,
     },
   });
-  await calendarQueue().add("upsert", { appointmentId: appt.id }).catch(() => null);
-  await emitWebhookEvent("appointment.created", { appointmentId: appt.id, patientId: session.user.id, start: appt.start });
+
+  if (!isPaidType) {
+    await calendarQueue().add("upsert", { appointmentId: appt.id }).catch(() => null);
+  }
+  await emitWebhookEvent("appointment.created", {
+    appointmentId: appt.id,
+    patientId: session.user.id,
+    start: appt.start,
+    status: appt.status,
+  });
+  revalidatePath("/conta/consultas");
+  revalidatePath("/conta");
+  revalidatePath("/admin/agenda");
+  revalidatePath("/admin");
+
+  if (isPaidType) {
+    redirect(`/conta/consultas?solicitada=${appt.id}`);
+  }
+  redirect(`/conta/consultas?agendada=${appt.id}`);
+}
+
+export async function startAdvancePixPayment(formData: FormData) {
+  const session = await requirePatient();
+  const appointmentId = String(formData.get("appointmentId") || "");
+  const appt = await prisma.appointment.findUnique({
+    where: { id: appointmentId },
+    include: { type: true },
+  });
+  if (!appt || appt.patientId !== session.user.id) throw new Error("Consulta não encontrada");
+  if (appt.status === AppointmentStatus.CANCELLED || appt.status === AppointmentStatus.COMPLETED) {
+    redirect(`/conta/consultas`);
+  }
+  if (appt.type.priceCents <= 0) {
+    redirect(`/conta/consultas`);
+  }
+
+  const settings = await getSettings();
+  if (!settings.pix.enabled || !settings.pix.key) {
+    redirect(`/conta/consultas?solicitada=${appt.id}`);
+  }
+
+  const available = await isSlotAvailable({
+    start: appt.start,
+    end: appt.end,
+    excludeAppointmentId: appt.id,
+  });
+  if (!available) {
+    redirect(`/conta/consultas?erro=ocupado&tipo=${appt.typeId}`);
+  }
+
+  if (!appt.pixPayload) {
+    const pixTxid = newTxid();
+    const pixPayload = buildPixPayload({
+      key: settings.pix.key,
+      merchantName: settings.pix.merchantName,
+      merchantCity: settings.pix.merchantCity,
+      amount: appt.type.priceCents / 100,
+      txid: pixTxid,
+    });
+    await prisma.appointment.update({
+      where: { id: appt.id },
+      data: {
+        pixTxid,
+        pixPayload,
+        paymentStatus: PaymentStatus.PENDING,
+      },
+    });
+    revalidatePath("/conta/pagamentos");
+    revalidatePath("/conta/consultas");
+    revalidatePath("/conta");
+    revalidatePath("/admin/agenda");
+    revalidatePath("/admin");
+  }
+
   redirect(`/conta/pagamentos?id=${appt.id}`);
 }
 
@@ -68,14 +132,23 @@ export async function cancelAppointment(formData: FormData) {
   const id = String(formData.get("id"));
   const appt = await prisma.appointment.findUnique({ where: { id } });
   if (!appt || appt.patientId !== session.user.id) throw new Error("Consulta não encontrada");
+  const wasBlocking = isSlotBlockingStatus(appt.status);
   await prisma.appointment.update({
     where: { id },
     data: { status: AppointmentStatus.CANCELLED, cancelledAt: new Date(), cancelReason: "paciente" },
   });
-  await calendarQueue().add("upsert", { appointmentId: id }).catch(() => null);
-  await waitlistQueue().add("offer", { typeId: appt.typeId }).catch(() => null);
+  if (wasBlocking || appt.googleEventId) {
+    await calendarQueue().add("upsert", { appointmentId: id }).catch(() => null);
+  }
+  if (wasBlocking) {
+    await waitlistQueue().add("offer", { typeId: appt.typeId }).catch(() => null);
+  }
   await emitWebhookEvent("appointment.cancelled", { appointmentId: id, patientId: session.user.id });
   revalidatePath("/conta/consultas");
+  revalidatePath("/conta/pagamentos");
+  revalidatePath("/conta");
+  revalidatePath("/admin/agenda");
+  revalidatePath("/admin");
 }
 
 export async function saveAnamnesis(formData: FormData) {

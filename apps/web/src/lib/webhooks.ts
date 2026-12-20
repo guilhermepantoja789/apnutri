@@ -4,6 +4,7 @@ export type WebhookEventName =
   | "appointment.created"
   | "appointment.cancelled"
   | "appointment.completed"
+  | "payment.submitted"
   | "payment.paid"
   | "mealplan.published"
   | "measurement.recorded"
