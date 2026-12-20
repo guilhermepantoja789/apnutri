@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from "fs/promises";
+import { mkdir, unlink, writeFile } from "fs/promises";
 import path from "path";
 import { randomBytes } from "crypto";
 import sharp from "sharp";
@@ -98,6 +98,13 @@ export function matchesMagicBytes(buf: Buffer, ext: string): boolean {
 export interface SaveUploadOptions {
   allowedExts?: ReadonlySet<string>;
   maxBytes?: number;
+  resize?: {
+    width: number;
+    height: number;
+    fit?: "cover" | "inside";
+    format?: "webp" | "jpeg" | "png";
+    quality?: number;
+  };
 }
 
 export async function saveUpload(file: File, folder: string, opts: SaveUploadOptions = {}) {
@@ -146,13 +153,29 @@ export async function saveBufferUpload(
   }
 
   let outputBuf = buf;
+  let outputExt = safeExt;
   // Strip EXIF/GPS metadata from raster images (LGPD privacy) while preserving orientation
   if (RASTER_STRIP_EXIF.has(safeExt)) {
     try {
-      const pipeline = sharp(buf, { failOn: "error" }).rotate();
-      if (safeExt === "png") outputBuf = await pipeline.png().toBuffer();
-      else if (safeExt === "webp") outputBuf = await pipeline.webp({ quality: 88 }).toBuffer();
-      else outputBuf = await pipeline.jpeg({ quality: 88, mozjpeg: true }).toBuffer();
+      let pipeline = sharp(buf, { failOn: "error" }).rotate();
+      if (opts.resize) {
+        pipeline = pipeline.resize(opts.resize.width, opts.resize.height, {
+          fit: opts.resize.fit ?? "cover",
+          withoutEnlargement: true,
+        });
+      }
+      const targetFormat = opts.resize?.format ?? (safeExt === "png" ? "png" : safeExt === "webp" ? "webp" : "jpeg");
+      const quality = opts.resize?.quality ?? 88;
+      if (targetFormat === "png") {
+        outputBuf = await pipeline.png().toBuffer();
+        outputExt = "png";
+      } else if (targetFormat === "webp") {
+        outputBuf = await pipeline.webp({ quality }).toBuffer();
+        outputExt = "webp";
+      } else {
+        outputBuf = await pipeline.jpeg({ quality, mozjpeg: true }).toBuffer();
+        outputExt = "jpg";
+      }
     } catch {
       throw new Error("Imagem inválida ou corrompida");
     }
@@ -160,7 +183,7 @@ export async function saveBufferUpload(
 
   const safeFolder = folder.replace(/[^a-zA-Z0-9_-]/g, "");
   if (!safeFolder) throw new Error("Diretório de upload inválido");
-  const name = `${randomBytes(12).toString("hex")}.${safeExt}`;
+  const name = `${randomBytes(12).toString("hex")}.${outputExt}`;
   const dir = path.join(uploadRoot(), safeFolder);
   await mkdir(dir, { recursive: true });
   // Public brand assets must be readable by Caddy (cap_drop: ALL); clinical uploads stay 0600
@@ -172,4 +195,16 @@ export async function saveBufferUpload(
     return `/uploads/brand/${name}`;
   }
   return `/api/files/${safeFolder}/${name}`;
+}
+
+export async function deleteUploadFile(apiPath: string | null | undefined, expectedFolder?: string) {
+  if (!apiPath) return;
+  const match = /^\/api\/files\/([a-zA-Z0-9_-]{1,40})\/([a-f0-9]{24}\.[a-z0-9]{2,5})$/.exec(apiPath);
+  if (!match) return;
+  const [, folder, filename] = match;
+  if (expectedFolder && folder !== expectedFolder) return;
+  const root = path.resolve(uploadRoot());
+  const target = path.resolve(root, folder, filename);
+  if (!target.startsWith(`${root}${path.sep}`)) return;
+  await unlink(target).catch(() => null);
 }

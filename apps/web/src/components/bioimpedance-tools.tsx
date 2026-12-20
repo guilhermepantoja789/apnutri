@@ -4,7 +4,31 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { readBleBodyScale } from "@/lib/device";
 
-export function BioimpedanceTools({ patientId }: { patientId: string }) {
+export interface ExtractedBiaData {
+  source?: string;
+  deviceModel?: string;
+  weightKg?: number | null;
+  heightCm?: number | null;
+  bodyFatPct?: number | null;
+  fatMassKg?: number | null;
+  leanMassKg?: number | null;
+  skeletalMuscleKg?: number | null;
+  totalBodyWaterL?: number | null;
+  visceralFatLevel?: number | null;
+  boneMassKg?: number | null;
+  bmrDeviceKcal?: number | null;
+  phaseAngleDeg?: number | null;
+  reportFilePath?: string | null;
+  segmentalData?: unknown;
+}
+
+export function BioimpedanceTools({
+  patientId,
+  onExtracted,
+}: {
+  patientId: string;
+  onExtracted?: (data: ExtractedBiaData) => void;
+}) {
   const router = useRouter();
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState(false);
@@ -28,6 +52,7 @@ export function BioimpedanceTools({ patientId }: { patientId: string }) {
       }
     } finally {
       setBusy(false);
+      e.target.value = "";
     }
   }
 
@@ -35,7 +60,7 @@ export function BioimpedanceTools({ patientId }: { patientId: string }) {
     const file = e.target.files?.[0];
     if (!file) return;
     setBusy(true);
-    setMsg("Extraindo dados do laudo PDF/foto com Gemini 3.8 Flash…");
+    setMsg("Extraindo dados do laudo PDF/foto com IA…");
     try {
       const fd = new FormData();
       fd.append("file", file);
@@ -46,30 +71,30 @@ export function BioimpedanceTools({ patientId }: { patientId: string }) {
         return;
       }
       const r = data.record || {};
-      // Fill the measurement form inputs on the page automatically for 1-click review
-      const fill = (name: string, val: unknown) => {
-        if (val == null) return;
-        const el = document.querySelector<HTMLInputElement>(`input[name="${name}"]`);
-        if (el) el.value = String(val);
+      const extracted: ExtractedBiaData = {
+        source: "BIA_REPORT_AI",
+        deviceModel: r.deviceModel || "Laudo Bioimpedância (IA)",
+        weightKg: r.weightKg ?? null,
+        heightCm: r.heightCm ?? null,
+        bodyFatPct: r.bodyFatPct ?? null,
+        fatMassKg: r.fatMassKg ?? null,
+        leanMassKg: r.leanMassKg ?? null,
+        skeletalMuscleKg: r.skeletalMuscleKg ?? null,
+        totalBodyWaterL: r.totalBodyWaterL ?? null,
+        visceralFatLevel: r.visceralFatLevel ?? null,
+        boneMassKg: r.boneMassKg ?? null,
+        bmrDeviceKcal: r.bmrDeviceKcal ?? null,
+        phaseAngleDeg: r.phaseAngleDeg ?? null,
+        reportFilePath: data.reportFilePath ?? null,
+        segmentalData: r.segmentalData,
       };
-      fill("source", "BIA_REPORT_AI");
-      fill("deviceModel", r.deviceModel || "Laudo Bioimpedância (IA)");
-      fill("weightKg", r.weightKg);
-      fill("heightCm", r.heightCm);
-      fill("bodyFatPct", r.bodyFatPct);
-      fill("fatMassKg", r.fatMassKg);
-      fill("leanMassKg", r.leanMassKg);
-      fill("skeletalMuscleKg", r.skeletalMuscleKg);
-      fill("totalBodyWaterL", r.totalBodyWaterL);
-      fill("visceralFatLevel", r.visceralFatLevel);
-      fill("boneMassKg", r.boneMassKg);
-      fill("bmrDeviceKcal", r.bmrDeviceKcal);
-      fill("phaseAngleDeg", r.phaseAngleDeg);
-      fill("reportFilePath", data.reportFilePath);
-      if (r.segmentalData) fill("segmentalData", JSON.stringify(r.segmentalData));
-      setMsg("Laudo extraído! Os campos abaixo foram preenchidos para sua conferência — clique em Registrar avaliação.");
+      if (onExtracted) {
+        onExtracted(extracted);
+      }
+      setMsg("Laudo extraído! Confira os campos preenchidos abaixo e clique em Registrar avaliação.");
     } finally {
       setBusy(false);
+      e.target.value = "";
     }
   }
 
@@ -78,12 +103,13 @@ export function BioimpedanceTools({ patientId }: { patientId: string }) {
     setMsg("Aguardando balança Bluetooth…");
     try {
       const reading = await readBleBodyScale();
-      const el = document.querySelector<HTMLInputElement>('input[name="weightKg"]');
-      if (el) el.value = String(reading.weightKg);
-      const src = document.querySelector<HTMLInputElement>('input[name="source"]');
-      if (src) src.value = "WEB_BLUETOOTH";
-      const dev = document.querySelector<HTMLInputElement>('input[name="deviceModel"]');
-      if (dev) dev.value = reading.deviceName || "Balança BLE";
+      if (onExtracted) {
+        onExtracted({
+          source: "WEB_BLUETOOTH",
+          deviceModel: reading.deviceName || "Balança BLE",
+          weightKg: reading.weightKg,
+        });
+      }
       setMsg(`Peso lido via Bluetooth (${reading.deviceName}): ${reading.weightKg} kg!`);
     } catch (err) {
       setMsg(err instanceof Error ? err.message : "Erro na leitura Bluetooth.");
@@ -93,21 +119,21 @@ export function BioimpedanceTools({ patientId }: { patientId: string }) {
   }
 
   return (
-    <div className="rounded-xl border bg-[var(--paper)] p-4 space-y-3">
-      <p className="text-xs font-semibold uppercase tracking-wider text-[var(--muted)]">
-        Importação rápida de Bioimpedância (InBody, TeraScience, Biodynamics, Omron, BLE)
+    <div className="space-y-2.5 rounded-2xl border border-[color-mix(in_oklab,var(--ink)_8%,transparent)] bg-[var(--paper)]/65 p-3.5">
+      <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--muted)]">
+        Importação rápida de Bioimpedância (InBody, Omron, BLE)
       </p>
       <div className="flex flex-wrap gap-2">
-        <label className="btn btn-ghost cursor-pointer text-xs">
-          Importar CSV (InBody / Genérico)
+        <label className="btn btn-outline btn-sm cursor-pointer">
+          Importar CSV
           <input type="file" accept=".csv,text/csv" className="hidden" disabled={busy} onChange={handleCsvUpload} />
         </label>
-        <label className="btn btn-ghost cursor-pointer text-xs">
+        <label className="btn btn-outline btn-sm cursor-pointer">
           Ler Laudo PDF / Foto (IA)
           <input type="file" accept="application/pdf,image/*" className="hidden" disabled={busy} onChange={handleAiReport} />
         </label>
-        <button type="button" className="btn btn-ghost text-xs" disabled={busy} onClick={handleBleRead}>
-          Ler Balança Bluetooth (BLE)
+        <button type="button" className="btn btn-outline btn-sm" disabled={busy} onClick={handleBleRead}>
+          Balança Bluetooth (BLE)
         </button>
       </div>
       {msg && <p className="text-xs font-medium text-[var(--brand)]">{msg}</p>}

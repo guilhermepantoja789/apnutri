@@ -143,7 +143,9 @@ export async function GET(
     }
 
     const isStaff = isStaffRole(auth.user.role);
-    if (!isStaff) {
+    if (folder === "foods") {
+      // Catalog food thumbnails are shared non-PII assets readable by any authenticated user
+    } else if (!isStaff) {
       const owns = await patientOwnsFile(auth.user.id, folder, filename);
       if (!owns) {
         return NextResponse.json({ error: "Sem permissão" }, { status: 403 });
@@ -172,7 +174,7 @@ export async function GET(
     const headers: Record<string, string> = {
       "Content-Type": resolvedContentType,
       "X-Content-Type-Options": "nosniff",
-      "Cache-Control": "private, no-store",
+      "Cache-Control": folder === "foods" ? "private, max-age=86400, immutable" : "private, no-store",
       "Content-Security-Policy": "sandbox",
       "Cross-Origin-Resource-Policy": "same-origin",
     };

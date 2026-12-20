@@ -3,7 +3,7 @@ import { PatientShell } from "@/components/patient-shell";
 import { StatusBadge } from "@/components/admin/ui";
 import { requirePatient } from "@/lib/session";
 import { prisma } from "@apnutri/db";
-import { saveFollowUp } from "@/app/conta/actions";
+import { AnswerFollowUpButton } from "./ui";
 
 export default async function FollowupPage() {
   const session = await requirePatient();
@@ -48,18 +48,12 @@ export default async function FollowupPage() {
                   </div>
 
                   {!completed ? (
-                    <form action={saveFollowUp} className="space-y-3.5">
-                      <input type="hidden" name="id" value={f.id} />
-                      {questions.map((q) => (
-                        <label key={q.id} className="block space-y-1.5 text-sm">
-                          <span className="font-semibold text-[var(--ink)]">{q.label}</span>
-                          <textarea className="input min-h-24" name={q.id} placeholder="Escreva sua resposta…" required />
-                        </label>
-                      ))}
-                      <button type="submit" className="btn btn-primary w-full sm:w-auto">
-                        Enviar respostas
-                      </button>
-                    </form>
+                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-[var(--paper)]/65 p-4">
+                      <p className="text-xs text-[var(--muted)]">
+                        {questions.length} pergunta(s) rápida(s) · vence em {f.dueAt.toLocaleDateString("pt-BR")}
+                      </p>
+                      <AnswerFollowUpButton followUpId={f.id} title={f.title} questions={questions} />
+                    </div>
                   ) : (
                     <div className="space-y-2.5 rounded-2xl bg-[var(--paper)]/65 p-4 text-sm">
                       <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-800">

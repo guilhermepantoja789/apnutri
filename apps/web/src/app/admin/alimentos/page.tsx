@@ -1,6 +1,5 @@
-import { Apple } from "lucide-react";
 import { AdminShell } from "@/components/admin-shell";
-import { InlineNotice, PageHeader, StatCard } from "@/components/admin/ui";
+import { InlineNotice } from "@/components/admin/ui";
 import { prisma } from "@apnutri/db";
 import { requireStaff } from "@/lib/session";
 import { FoodCatalogClient } from "./ui";
@@ -9,22 +8,19 @@ export const dynamic = "force-dynamic";
 
 export default async function AlimentosAdminPage() {
   await requireStaff();
-  const [counts, groups] = await Promise.all([
-    prisma.food.groupBy({ by: ["source"], _count: { id: true } }),
+  const [counts, groups, categoriesRaw, withImageCount] = await Promise.all([
+    prisma.food.groupBy({ by: ["source"], where: { active: true }, _count: { id: true } }),
     prisma.substitutionGroup.findMany({ orderBy: { sortOrder: "asc" } }),
+    prisma.food.groupBy({ by: ["category"], where: { active: true }, orderBy: { category: "asc" } }),
+    prisma.food.count({ where: { active: true, imagePath: { not: null } } }),
   ]);
 
   const stats = Object.fromEntries(counts.map((c) => [c.source, c._count.id]));
   const total = counts.reduce((acc, c) => acc + c._count.id, 0);
+  const categories = categoriesRaw.map((c) => c.category).filter(Boolean);
 
   return (
     <AdminShell>
-      <PageHeader
-        title="Base Nutricional Unificada"
-        description="Gerencie alimentos TACO, IBGE, Open Food Facts, USDA e receitas próprias utilizadas nos cardápios e no diário."
-        breadcrumbs={[{ label: "Painel", href: "/admin" }, { label: "Alimentos" }]}
-      />
-
       {total === 0 && (
         <InlineNotice tone="warning" title="Base TACO/IBGE ainda não importada" className="mb-5">
           Execute <code>npm run db:import-foods</code> ou <code>npm run db:seed</code> no servidor para carregar a
@@ -32,15 +28,19 @@ export default async function AlimentosAdminPage() {
         </InlineNotice>
       )}
 
-      <div className="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-        <StatCard label="TACO (Unicamp)" value={stats.TACO || 0} icon={<Apple className="h-4 w-4" />} />
-        <StatCard label="IBGE / Clínicos" value={stats.IBGE || 0} />
-        <StatCard label="Open Food Facts" value={stats.OFF || 0} />
-        <StatCard label="USDA" value={stats.USDA || 0} />
-        <StatCard label="Próprios" value={stats.CUSTOM || 0} tone="brand" />
-      </div>
-
-      <FoodCatalogClient groups={groups} />
+      <FoodCatalogClient
+        groups={groups.map((g) => ({ id: g.id, name: g.name, slug: g.slug }))}
+        categories={categories}
+        stats={{
+          total,
+          withImage: withImageCount,
+          TACO: stats.TACO || 0,
+          IBGE: stats.IBGE || 0,
+          OFF: stats.OFF || 0,
+          USDA: stats.USDA || 0,
+          CUSTOM: stats.CUSTOM || 0,
+        }}
+      />
     </AdminShell>
   );
 }

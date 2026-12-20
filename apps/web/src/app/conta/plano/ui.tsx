@@ -15,6 +15,8 @@ import {
   RotateCcw,
 } from "lucide-react";
 import { requestWakeLock, shareContent, vibrateLight, type WakeLockSentinel } from "@/lib/device";
+import { FoodThumbnail } from "@/components/food-thumbnail";
+import { ResponsiveDialog } from "@/components/ui/responsive-dialog";
 
 interface ViewerPlan {
   id: string;
@@ -33,6 +35,8 @@ interface ViewerPlan {
       id: string;
       foodId: string;
       foodName: string;
+      foodImagePath?: string | null;
+      foodCategory?: string | null;
       measureId?: string | null;
       measureLabel?: string | null;
       quantity: number;
@@ -41,6 +45,8 @@ interface ViewerPlan {
       substitutions: Array<{
         id: string;
         foodName: string;
+        foodImagePath?: string | null;
+        foodCategory?: string | null;
         measureLabel?: string | null;
         quantity: number;
         grams: number;
@@ -309,14 +315,22 @@ export function PatientPlanViewer({
                     <ul className="divide-y divide-[color-mix(in_oklab,var(--ink)_6%,transparent)] px-4">
                       {meal.items.map((it) => (
                         <li key={it.id} className="flex items-center justify-between gap-3 py-3 text-sm">
-                          <div className="min-w-0">
-                            <p className="font-medium text-[var(--ink)] leading-snug">{it.foodName}</p>
-                            <p className="mt-0.5 text-xs text-[var(--muted)]">
-                              {it.measureLabel
-                                ? `${it.quantity} × ${it.measureLabel} (${Math.round(it.grams)}g)`
-                                : `${Math.round(it.grams)}g`}
-                              {it.notes ? ` · ${it.notes}` : ""}
-                            </p>
+                          <div className="flex min-w-0 items-center gap-3">
+                            <FoodThumbnail
+                              src={it.foodImagePath}
+                              alt={it.foodName}
+                              category={it.foodCategory}
+                              size="sm"
+                            />
+                            <div className="min-w-0">
+                              <p className="font-medium text-[var(--ink)] leading-snug">{it.foodName}</p>
+                              <p className="mt-0.5 text-xs text-[var(--muted)]">
+                                {it.measureLabel
+                                  ? `${it.quantity} × ${it.measureLabel} (${Math.round(it.grams)}g)`
+                                  : `${Math.round(it.grams)}g`}
+                                {it.notes ? ` · ${it.notes}` : ""}
+                              </p>
+                            </div>
                           </div>
                           {it.substitutions.length > 0 && (
                             <button
@@ -503,63 +517,41 @@ export function PatientPlanViewer({
       )}
 
       {/* Native Bottom Sheet for Substitutions */}
-      {subItem && (
-        <div
-          className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Opções de substituição"
-        >
-          <div
-            className="fixed inset-0 bg-black/45 backdrop-blur-[2px] animate-fade-in"
-            onClick={() => setSubItem(null)}
-            aria-hidden="true"
-          />
-          <div className="animate-sheet-up pb-safe relative z-10 flex max-h-[82dvh] w-full max-w-md flex-col rounded-t-[1.75rem] bg-[var(--surface)] shadow-2xl sm:rounded-3xl">
-            <div className="flex justify-center pt-2.5 pb-1 sm:hidden">
-              <div className="h-1.5 w-11 rounded-full bg-[color-mix(in_oklab,var(--ink)_15%,transparent)]" />
-            </div>
-            <div className="flex items-start justify-between gap-3 border-b border-[color-mix(in_oklab,var(--ink)_7%,transparent)] px-5 py-3.5">
-              <div className="min-w-0">
-                <h3 className="font-heading text-xl text-[var(--ink)]">Opções de troca</h3>
-                <p className="mt-0.5 text-xs text-[var(--muted)]">
-                  No lugar de <strong className="text-[var(--ink)]">{subItem.foodName}</strong> (
-                  {subItem.measureLabel
-                    ? `${subItem.quantity}× ${subItem.measureLabel}`
-                    : `${Math.round(subItem.grams)}g`}
-                  )
-                </p>
+      <ResponsiveDialog
+        open={Boolean(subItem)}
+        onClose={() => setSubItem(null)}
+        size="sm"
+        title="Opções de troca"
+        description={
+          subItem
+            ? `No lugar de ${subItem.foodName} (${
+                subItem.measureLabel ? `${subItem.quantity}× ${subItem.measureLabel}` : `${Math.round(subItem.grams)}g`
+              })`
+            : undefined
+        }
+      >
+        <ul className="space-y-2.5">
+          {subItem?.substitutions.map((s) => (
+            <li
+              key={s.id}
+              className="flex items-center justify-between gap-3 rounded-2xl border border-[color-mix(in_oklab,var(--ink)_7%,transparent)] bg-[var(--paper)]/70 p-3 text-sm"
+            >
+              <div className="flex min-w-0 items-center gap-3">
+                <FoodThumbnail src={s.foodImagePath} alt={s.foodName} category={s.foodCategory} size="sm" />
+                <div className="min-w-0">
+                  <p className="font-semibold text-[var(--ink)]">{s.foodName}</p>
+                  <p className="mt-0.5 text-xs text-[var(--muted)]">
+                    {s.measureLabel
+                      ? `${s.quantity} × ${s.measureLabel} (${Math.round(s.grams)}g)`
+                      : `${Math.round(s.grams)}g`}
+                  </p>
+                </div>
               </div>
-              <button
-                type="button"
-                onClick={() => setSubItem(null)}
-                className="btn-icon bg-[var(--paper)] text-[var(--muted)]"
-                aria-label="Fechar"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-            <ul className="pwa-scroll space-y-2.5 p-5">
-              {subItem.substitutions.map((s) => (
-                <li
-                  key={s.id}
-                  className="flex items-center justify-between gap-3 rounded-2xl border border-[color-mix(in_oklab,var(--ink)_7%,transparent)] bg-[var(--paper)]/70 p-3.5 text-sm"
-                >
-                  <div className="min-w-0">
-                    <p className="font-semibold text-[var(--ink)]">{s.foodName}</p>
-                    <p className="mt-0.5 text-xs text-[var(--muted)]">
-                      {s.measureLabel
-                        ? `${s.quantity} × ${s.measureLabel} (${Math.round(s.grams)}g)`
-                        : `${Math.round(s.grams)}g`}
-                    </p>
-                  </div>
-                  <ArrowLeftRight className="h-4 w-4 shrink-0 text-[var(--brand)]" />
-                </li>
-              ))}
-            </ul>
-          </div>
-        </div>
-      )}
+              <ArrowLeftRight className="h-4 w-4 shrink-0 text-[var(--brand)]" />
+            </li>
+          ))}
+        </ul>
+      </ResponsiveDialog>
     </div>
   );
 }

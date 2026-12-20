@@ -9,36 +9,55 @@ export default async function TemplateBuilderPage({ params }: { params: Promise<
   await requireStaff();
   const { id } = await params;
 
-  const plan = await prisma.mealPlan.findUnique({
-    where: { id },
-    include: {
-      meals: {
-        orderBy: { sortOrder: "asc" },
-        include: {
-          items: {
-            orderBy: { sortOrder: "asc" },
-            include: {
-              food: { include: { measures: { orderBy: [{ isDefault: "desc" }, { grams: "asc" }] } } },
-              measure: true,
-              substitutions: { include: { food: { include: { measures: true } }, measure: true } },
+  const [plan, templates] = await Promise.all([
+    prisma.mealPlan.findUnique({
+      where: { id },
+      include: {
+        meals: {
+          orderBy: { sortOrder: "asc" },
+          include: {
+            items: {
+              orderBy: { sortOrder: "asc" },
+              include: {
+                food: {
+                  include: {
+                    measures: { orderBy: [{ isDefault: "desc" }, { grams: "asc" }] },
+                    substitutionGroup: true,
+                  },
+                },
+                measure: true,
+                substitutions: { include: { food: { include: { measures: true } }, measure: true } },
+              },
             },
           },
         },
       },
-    },
-  });
+    }),
+    prisma.mealPlan.findMany({
+      where: { isTemplate: true, id: { not: id } },
+      include: { _count: { select: { meals: true } } },
+      orderBy: { updatedAt: "desc" },
+      take: 30,
+    }),
+  ]);
 
   if (!plan) notFound();
 
   return (
     <AdminShell>
-      <div className="mb-4">
-        <Link href="/admin/templates" className="text-xs text-[var(--muted)] underline">
+      <div className="mb-3">
+        <Link href="/admin/templates" className="text-xs text-[var(--muted)] underline hover:text-[var(--ink)]">
           ← Voltar aos templates
         </Link>
       </div>
       <MealPlanBuilder
         planId={plan.id}
+        templates={templates.map((t) => ({
+          id: t.id,
+          title: t.title,
+          targetKcal: t.targetKcal,
+          mealsCount: t._count.meals,
+        }))}
         initialPlan={{
           title: plan.title,
           notes: plan.notes,
@@ -50,6 +69,9 @@ export default async function TemplateBuilderPage({ params }: { params: Promise<
           targetFatG: plan.targetFatG,
           targetFiberG: plan.targetFiberG,
           waterMl: plan.waterMl,
+          recipesJson: plan.recipesJson as {
+            recipes?: Array<{ title: string; prepTimeMin: number; ingredients: string[]; steps: string[]; tip?: string }>;
+          } | null,
           meals: plan.meals.map((m) => ({
             name: m.name,
             time: m.time,

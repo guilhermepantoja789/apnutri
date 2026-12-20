@@ -13,36 +13,51 @@ export default async function PatientMealPlanBuilderPage({
   await requireStaff();
   const { id, planId } = await params;
 
-  const plan = await prisma.mealPlan.findUnique({
-    where: { id: planId },
-    include: {
-      patient: {
-        include: {
-          measurements: { orderBy: { recordedAt: "desc" }, take: 1 },
+  const [plan, templates] = await Promise.all([
+    prisma.mealPlan.findUnique({
+      where: { id: planId },
+      include: {
+        patient: {
+          include: {
+            measurements: { orderBy: { recordedAt: "desc" }, take: 1 },
+            energyCalculations: { orderBy: { createdAt: "desc" }, take: 1 },
+          },
         },
-      },
-      meals: {
-        orderBy: { sortOrder: "asc" },
-        include: {
-          items: {
-            orderBy: { sortOrder: "asc" },
-            include: {
-              food: { include: { measures: { orderBy: [{ isDefault: "desc" }, { grams: "asc" }] } } },
-              measure: true,
-              substitutions: { include: { food: { include: { measures: true } }, measure: true } },
+        meals: {
+          orderBy: { sortOrder: "asc" },
+          include: {
+            items: {
+              orderBy: { sortOrder: "asc" },
+              include: {
+                food: {
+                  include: {
+                    measures: { orderBy: [{ isDefault: "desc" }, { grams: "asc" }] },
+                    substitutionGroup: true,
+                  },
+                },
+                measure: true,
+                substitutions: { include: { food: { include: { measures: true } }, measure: true } },
+              },
             },
           },
         },
       },
-    },
-  });
+    }),
+    prisma.mealPlan.findMany({
+      where: { isTemplate: true },
+      include: { _count: { select: { meals: true } } },
+      orderBy: { updatedAt: "desc" },
+      take: 30,
+    }),
+  ]);
 
   if (!plan) notFound();
+  const latestCalc = plan.patient?.energyCalculations[0] || null;
 
   return (
     <AdminShell>
-      <div className="mb-4">
-        <Link href={`/admin/pacientes/${id}`} className="text-xs text-[var(--muted)] underline">
+      <div className="mb-3">
+        <Link href={`/admin/pacientes/${id}`} className="text-xs text-[var(--muted)] underline hover:text-[var(--ink)]">
           ← Voltar ao prontuário de {plan.patient?.name || "paciente"}
         </Link>
       </div>
@@ -51,6 +66,25 @@ export default async function PatientMealPlanBuilderPage({
         patientId={plan.patientId}
         patientName={plan.patient?.name}
         patientWeightKg={plan.patient?.measurements[0]?.weightKg ?? null}
+        templates={templates.map((t) => ({
+          id: t.id,
+          title: t.title,
+          targetKcal: t.targetKcal,
+          mealsCount: t._count.meals,
+        }))}
+        latestCalculation={
+          latestCalc
+            ? {
+                id: latestCalc.id,
+                formula: latestCalc.formula,
+                targetKcal: latestCalc.targetKcal,
+                proteinG: latestCalc.proteinG,
+                carbsG: latestCalc.carbsG,
+                fatG: latestCalc.fatG,
+                waterMl: latestCalc.waterMl,
+              }
+            : null
+        }
         initialPlan={{
           title: plan.title,
           notes: plan.notes,

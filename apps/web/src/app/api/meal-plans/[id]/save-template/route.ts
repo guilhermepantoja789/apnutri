@@ -1,0 +1,70 @@
+import { NextRequest, NextResponse } from "next/server";
+import { getAuthenticatedApiUser } from "@/lib/session";
+import { isStaffRole } from "@/lib/admin-labels";
+import { prisma } from "@apnutri/db";
+import { z } from "zod";
+
+const BodySchema = z.object({ title: z.string().min(1).max(160).optional() });
+
+export async function POST(req: NextRequest, context: { params: Promise<{ id: string }> }) {
+  const auth = await getAuthenticatedApiUser();
+  if (!auth || !isStaffRole(auth.user.role)) {
+    return NextResponse.json({ error: "Acesso restrito" }, { status: 403 });
+  }
+
+  const { id } = await context.params;
+  const body = BodySchema.safeParse(await req.json().catch(() => ({})));
+  const src = await prisma.mealPlan.findUnique({
+    where: { id },
+    include: {
+      meals: {
+        orderBy: { sortOrder: "asc" },
+        include: { items: { orderBy: { sortOrder: "asc" }, include: { substitutions: true } } },
+      },
+    },
+  });
+  if (!src) return NextResponse.json({ error: "Plano não encontrado" }, { status: 404 });
+
+  const created = await prisma.mealPlan.create({
+    data: {
+      patientId: null,
+      isTemplate: true,
+      title: (body.success && body.data.title) || `Template — ${src.title}`,
+      notes: src.notes,
+      targetKcal: src.targetKcal,
+      targetProteinG: src.targetProteinG,
+      targetCarbsG: src.targetCarbsG,
+      targetFatG: src.targetFatG,
+      targetFiberG: src.targetFiberG,
+      waterMl: src.waterMl,
+      meals: {
+        create: src.meals.map((m) => ({
+          name: m.name,
+          time: m.time,
+          notes: m.notes,
+          sortOrder: m.sortOrder,
+          items: {
+            create: m.items.map((it) => ({
+              foodId: it.foodId,
+              measureId: it.measureId,
+              quantity: it.quantity,
+              grams: it.grams,
+              notes: it.notes,
+              sortOrder: it.sortOrder,
+              substitutions: {
+                create: it.substitutions.map((s) => ({
+                  foodId: s.foodId,
+                  measureId: s.measureId,
+                  quantity: s.quantity,
+                  grams: s.grams,
+                })),
+              },
+            })),
+          },
+        })),
+      },
+    },
+  });
+
+  return NextResponse.json({ template: created }, { status: 201 });
+}

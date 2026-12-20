@@ -1,12 +1,12 @@
-import { Webhook, Trash2, Plus } from "lucide-react";
+import { Webhook, Trash2 } from "lucide-react";
 import { AdminShell } from "@/components/admin-shell";
 import { EmptyState, PageHeader, SectionCard, StatusBadge } from "@/components/admin/ui";
 import { prisma } from "@apnutri/db";
 import { requireAdmin } from "@/lib/session";
 import { DEFAULT_GEMINI_MODEL, getAiConfigFromEnv } from "@apnutri/ai";
 import { getConfigFromEnv } from "@apnutri/whatsapp";
-import { deleteWebhookEndpoint, saveWebhookEndpoint } from "@/app/admin/actions";
-import { IntegrationTestButtons } from "./ui";
+import { deleteWebhookEndpoint } from "@/app/admin/actions";
+import { AddWebhookButton, IntegrationTestButtons } from "./ui";
 
 export const dynamic = "force-dynamic";
 
@@ -98,60 +98,48 @@ export default async function AdminIntegracoesPage() {
         <SectionCard
           title="Webhooks de Eventos (n8n / Automações)"
           description="Eventos assinados via header X-Apnutri-Signature (HMAC-SHA256): *, appointment.created, appointment.cancelled, appointment.completed, payment.paid, mealplan.published, measurement.recorded, followup.completed, direct_message.created."
+          actions={<AddWebhookButton />}
         >
-          <form action={saveWebhookEndpoint} className="grid gap-3 md:grid-cols-3">
-            <input className="input" name="name" placeholder="Nome (ex.: n8n Produção)" required />
-            <input className="input" name="url" type="url" placeholder="https://n8n.seudominio.com/webhook/apnutri" required />
-            <input className="input" name="events" defaultValue="*" placeholder="Eventos separados por vírgula" />
-            <input className="input md:col-span-2" name="secret" placeholder="Secret HMAC (deixe vazio p/ gerar automático)" />
-            <button type="submit" className="btn btn-primary btn-sm">
-              <Plus className="h-4 w-4" />
-              Adicionar webhook
-            </button>
-          </form>
-
-          <div className="mt-5">
-            {endpoints.length === 0 ? (
-              <EmptyState
-                compact
-                icon={<Webhook className="h-5 w-5" />}
-                title="Nenhum webhook configurado"
-                description="Adicione uma URL de destino acima (como n8n, Make ou Zapier) para receber eventos em tempo real."
-              />
-            ) : (
-              <div className="space-y-2.5">
-                {endpoints.map((ep) => {
-                  const hasErr = Boolean(ep.lastError) || (ep.lastStatus !== null && ep.lastStatus >= 400);
-                  return (
-                    <div
-                      key={ep.id}
-                      className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[color-mix(in_oklab,var(--ink)_8%,transparent)] bg-white p-3.5 text-xs"
-                    >
-                      <div className="space-y-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <p className="font-semibold text-sm text-[var(--ink)]">{ep.name}</p>
-                          <StatusBadge tone={hasErr ? "danger" : ep.lastStatus ? "success" : "neutral"}>
-                            {ep.lastStatus ? `HTTP ${ep.lastStatus}` : "Ainda não disparado"}
-                          </StatusBadge>
-                        </div>
-                        <p className="text-[var(--muted)]">
-                          {ep.url} · Eventos: <code>{ep.events.join(", ")}</code>
-                          {ep.lastError ? ` · Erro: ${ep.lastError}` : ""}
-                        </p>
+          {endpoints.length === 0 ? (
+            <EmptyState
+              compact
+              icon={<Webhook className="h-5 w-5" />}
+              title="Nenhum webhook configurado"
+              description="Clique em Adicionar webhook acima para receber eventos em tempo real no n8n, Make ou Zapier."
+            />
+          ) : (
+            <div className="space-y-2.5">
+              {endpoints.map((ep) => {
+                const hasErr = Boolean(ep.lastError) || (ep.lastStatus !== null && ep.lastStatus >= 400);
+                return (
+                  <div
+                    key={ep.id}
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[color-mix(in_oklab,var(--ink)_8%,transparent)] bg-white p-3.5 text-xs"
+                  >
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="font-semibold text-sm text-[var(--ink)]">{ep.name}</p>
+                        <StatusBadge tone={hasErr ? "danger" : ep.lastStatus ? "success" : "neutral"}>
+                          {ep.lastStatus ? `HTTP ${ep.lastStatus}` : "Ainda não disparado"}
+                        </StatusBadge>
                       </div>
-                      <form action={deleteWebhookEndpoint}>
-                        <input type="hidden" name="id" value={ep.id} />
-                        <button type="submit" className="btn btn-ghost btn-sm !text-rose-700">
-                          <Trash2 className="h-3.5 w-3.5" />
-                          Remover
-                        </button>
-                      </form>
+                      <p className="text-[var(--muted)]">
+                        {ep.url} · Eventos: <code>{ep.events.join(", ")}</code>
+                        {ep.lastError ? ` · Erro: ${ep.lastError}` : ""}
+                      </p>
                     </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
+                    <form action={deleteWebhookEndpoint}>
+                      <input type="hidden" name="id" value={ep.id} />
+                      <button type="submit" className="btn btn-ghost btn-sm !text-rose-700">
+                        <Trash2 className="h-3.5 w-3.5" />
+                        Remover
+                      </button>
+                    </form>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </SectionCard>
       </div>
     </AdminShell>

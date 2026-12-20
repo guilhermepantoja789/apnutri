@@ -2,19 +2,21 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  Camera,
   ChevronLeft,
   ChevronRight,
-  Camera,
+  ClipboardCheck,
+  Droplets,
+  Flame,
+  Plus,
   ScanBarcode,
   Search,
-  Droplets,
-  Plus,
   Trash2,
-  Flame,
   X,
-  ClipboardCheck,
 } from "lucide-react";
 import { compressImageFile, vibrateLight } from "@/lib/device";
+import { FoodThumbnail } from "@/components/food-thumbnail";
+import { ResponsiveDialog } from "@/components/ui/responsive-dialog";
 
 interface DiaryEntry {
   id: string;
@@ -29,7 +31,7 @@ interface DiaryEntry {
   customLabel?: string | null;
   photoPath?: string | null;
   notes?: string | null;
-  food?: { name: string } | null;
+  food?: { name: string; imagePath?: string | null; category?: string | null } | null;
   measure?: { label: string } | null;
 }
 
@@ -37,6 +39,8 @@ interface SearchFood {
   id: string;
   name: string;
   source: string;
+  category?: string | null;
+  imagePath?: string | null;
   energyKcal: number;
   measures: Array<{ id: string; label: string; grams: number }>;
 }
@@ -80,6 +84,7 @@ export function PatientDiaryClient({
   const [mealName, setMealName] = useState("Almoço");
   const [isRecall24h, setIsRecall24h] = useState(false);
 
+  const [addSheetOpen, setAddSheetOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<SearchFood[]>([]);
   const [eanInput, setEanInput] = useState("");
@@ -88,6 +93,7 @@ export function PatientDiaryClient({
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState(false);
   const scannerRef = useRef<{ stop: () => Promise<void> } | null>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
 
   const loadDay = useCallback(async () => {
     const res = await fetch(`/api/diary?date=${encodeURIComponent(date)}`);
@@ -108,12 +114,17 @@ export function PatientDiaryClient({
   }, [msg]);
 
   useEffect(() => {
+    if (!addSheetOpen) return;
+    setTimeout(() => searchInputRef.current?.focus(), 100);
+  }, [addSheetOpen]);
+
+  useEffect(() => {
     if (query.trim().length < 2) {
       setResults([]);
       return;
     }
     const t = setTimeout(async () => {
-      const res = await fetch(`/api/foods/search?q=${encodeURIComponent(query)}&limit=10`);
+      const res = await fetch(`/api/foods/search?q=${encodeURIComponent(query)}&limit=12`);
       if (res.ok) {
         const d = await res.json();
         setResults(d.items || []);
@@ -155,6 +166,7 @@ export function PatientDiaryClient({
     });
     setQuery("");
     setResults([]);
+    setAddSheetOpen(false);
     setMsg(`Adicionado em ${mealName}: ${food.name}`);
     loadDay();
   }
@@ -207,6 +219,7 @@ export function PatientDiaryClient({
         setMsg("Não foi possível abrir a câmera. Digite o código EAN manualmente.");
         setScannerOpen(false);
         setShowEanInput(true);
+        setAddSheetOpen(true);
       }
     }, 100);
   }
@@ -255,7 +268,6 @@ export function PatientDiaryClient({
   const kcalPct = Math.min(100, Math.round((totals.kcal / Math.max(1, targets.kcal)) * 100));
   const waterPct = Math.min(100, Math.round((waterMl / Math.max(500, targets.waterMl)) * 100));
 
-  // Group entries by meal
   const groupedEntries = entries.reduce<Record<string, DiaryEntry[]>>((acc, entry) => {
     const key = entry.mealName || "Outros";
     if (!acc[key]) acc[key] = [];
@@ -315,32 +327,32 @@ export function PatientDiaryClient({
         </button>
       </div>
 
-      {/* Macros & Hydration Bento */}
-      <div className="grid gap-3.5 md:grid-cols-2">
-        <div className="card p-4 sm:p-5 space-y-3">
+      {/* Compact Macros & Hydration Bento */}
+      <div className="grid gap-3 md:grid-cols-2">
+        <div className="card space-y-2.5 p-4">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Flame className="h-4 w-4 text-[var(--brand)]" />
               <span className="text-xs font-semibold uppercase tracking-wider text-[var(--muted)]">Energia</span>
             </div>
-            <span className="text-sm font-bold text-[var(--ink)]">
+            <span className="text-sm font-bold tabular-nums text-[var(--ink)]">
               {Math.round(totals.kcal)}{" "}
               <span className="font-normal text-[var(--muted)]">/ {Math.round(targets.kcal)} kcal</span>
             </span>
           </div>
-          <div className="h-2.5 overflow-hidden rounded-full bg-[var(--paper)]">
+          <div className="h-2 overflow-hidden rounded-full bg-[var(--paper)]">
             <div className="h-full rounded-full bg-[var(--brand)] transition-all duration-300" style={{ width: `${kcalPct}%` }} />
           </div>
-          <div className="grid grid-cols-3 gap-2 pt-0.5">
+          <div className="grid grid-cols-3 gap-2">
             {[
-              { label: "Proteína", val: totals.proteinG, goal: targets.proteinG, color: "bg-emerald-500" },
+              { label: "Prot.", val: totals.proteinG, goal: targets.proteinG, color: "bg-emerald-500" },
               { label: "Carbo", val: totals.carbsG, goal: targets.carbsG, color: "bg-amber-500" },
-              { label: "Gordura", val: totals.fatG, goal: targets.fatG, color: "bg-rose-400" },
+              { label: "Gord.", val: totals.fatG, goal: targets.fatG, color: "bg-rose-400" },
             ].map((m) => {
               const p = Math.min(100, Math.round((m.val / Math.max(1, m.goal)) * 100));
               return (
                 <div key={m.label} className="space-y-1">
-                  <div className="flex justify-between text-[11px]">
+                  <div className="flex justify-between text-[11px] tabular-nums">
                     <span className="text-[var(--muted)]">{m.label}</span>
                     <span className="font-semibold text-[var(--ink)]">{Math.round(m.val)}g</span>
                   </div>
@@ -353,18 +365,18 @@ export function PatientDiaryClient({
           </div>
         </div>
 
-        <div className="card p-4 sm:p-5 flex flex-col justify-between gap-3">
+        <div className="card flex flex-col justify-between gap-2.5 p-4">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Droplets className="h-4 w-4 text-sky-600" />
               <span className="text-xs font-semibold uppercase tracking-wider text-[var(--muted)]">Hidratação</span>
             </div>
-            <span className="text-sm font-bold text-[var(--ink)]">
+            <span className="text-sm font-bold tabular-nums text-[var(--ink)]">
               {(waterMl / 1000).toFixed(2)} L{" "}
               <span className="font-normal text-[var(--muted)]">/ {(targets.waterMl / 1000).toFixed(1)} L</span>
             </span>
           </div>
-          <div className="h-2.5 overflow-hidden rounded-full bg-[var(--paper)]">
+          <div className="h-2 overflow-hidden rounded-full bg-[var(--paper)]">
             <div
               className="h-full rounded-full bg-gradient-to-r from-sky-500 to-cyan-400 transition-all duration-300"
               style={{ width: `${waterPct}%` }}
@@ -391,6 +403,39 @@ export function PatientDiaryClient({
         </div>
       </div>
 
+      {/* Compact Quick-Action Bar (no giant always-open search card!) */}
+      <div className="grid grid-cols-3 gap-2">
+        <button
+          type="button"
+          onClick={() => {
+            vibrateLight(10);
+            setAddSheetOpen(true);
+          }}
+          className="btn btn-primary btn-sm"
+        >
+          <Plus className="h-4 w-4" />
+          <span>Adicionar</span>
+        </button>
+        <label className="btn btn-ghost btn-sm cursor-pointer">
+          <Camera className="h-4 w-4" />
+          <span className="truncate">{busy ? "Lendo…" : "Foto IA"}</span>
+          <input
+            type="file"
+            accept="image/*"
+            capture="environment"
+            className="hidden"
+            disabled={busy}
+            onChange={handlePlatePhoto}
+          />
+        </label>
+        <button type="button" className="btn btn-outline btn-sm" onClick={toggleScanner}>
+          <ScanBarcode className="h-4 w-4" />
+          <span className="truncate">{scannerOpen ? "Fechar" : "Código"}</span>
+        </button>
+      </div>
+
+      {scannerOpen && <div id="apnutri-barcode-reader" className="overflow-hidden rounded-2xl border bg-black" />}
+
       {msg && (
         <div
           role="status"
@@ -403,141 +448,7 @@ export function PatientDiaryClient({
         </div>
       )}
 
-      {/* Quick Add Card */}
-      <div className="card p-4 sm:p-5 space-y-3.5">
-        {/* Tactile 6-meal chip grid (no dropdown needed!) */}
-        <div>
-          <p className="mb-2 text-[11px] font-bold uppercase tracking-wider text-[var(--muted)]">
-            Adicionar em
-          </p>
-          <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-6">
-            {MEAL_OPTIONS.map((m) => {
-              const active = mealName === m.value;
-              return (
-                <button
-                  key={m.value}
-                  type="button"
-                  onClick={() => {
-                    vibrateLight(8);
-                    setMealName(m.value);
-                  }}
-                  className={`min-h-[38px] rounded-xl px-2 py-1.5 text-xs font-semibold transition active:scale-95 ${
-                    active
-                      ? "bg-[var(--brand)] text-white shadow-xs"
-                      : "bg-[var(--paper)] text-[var(--ink)] hover:bg-[color-mix(in_oklab,var(--brand)_10%,var(--paper))]"
-                  }`}
-                >
-                  {m.short}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Camera & Barcode primary capture actions */}
-        <div className="grid grid-cols-2 gap-2">
-          <label className="btn btn-primary btn-sm cursor-pointer">
-            <Camera className="h-4 w-4" />
-            <span>{busy ? "Analisando…" : "Foto do prato (IA)"}</span>
-            <input
-              type="file"
-              accept="image/*"
-              capture="environment"
-              className="hidden"
-              disabled={busy}
-              onChange={handlePlatePhoto}
-            />
-          </label>
-          <button type="button" className="btn btn-ghost btn-sm" onClick={toggleScanner}>
-            <ScanBarcode className="h-4 w-4" />
-            <span>{scannerOpen ? "Fechar câmera" : "Código de barras"}</span>
-          </button>
-        </div>
-
-        {scannerOpen && <div id="apnutri-barcode-reader" className="overflow-hidden rounded-2xl border bg-black" />}
-
-        {/* Food search input */}
-        <div className="relative">
-          <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--muted)]" />
-          <input
-            className="input !pl-10"
-            placeholder="Buscar alimento (arroz, ovo, banana, tapioca…)"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-          {query && (
-            <button
-              type="button"
-              onClick={() => {
-                setQuery("");
-                setResults([]);
-              }}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-full p-1 text-[var(--muted)]"
-              aria-label="Limpar busca"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          )}
-        </div>
-
-        {results.length > 0 && (
-          <div className="divide-y divide-[color-mix(in_oklab,var(--ink)_7%,transparent)] overflow-hidden rounded-2xl border border-[color-mix(in_oklab,var(--ink)_10%,transparent)] bg-white">
-            {results.map((f) => (
-              <button
-                key={f.id}
-                type="button"
-                onClick={() => logFood(f)}
-                className="flex min-h-[52px] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left transition active:bg-[var(--paper)] hover:bg-[var(--paper)]/60"
-              >
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-medium text-[var(--ink)]">{f.name}</p>
-                  <p className="text-xs text-[var(--muted)]">
-                    {f.measures[0] ? `${f.measures[0].label} (${f.measures[0].grams}g)` : "100g"} ·{" "}
-                    {Math.round(f.energyKcal)} kcal/100g
-                  </p>
-                </div>
-                <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[color-mix(in_oklab,var(--brand)_12%,transparent)] text-[var(--brand)]">
-                  <Plus className="h-4 w-4" />
-                </span>
-              </button>
-            ))}
-          </div>
-        )}
-
-        {/* Optional manual EAN toggle */}
-        <div className="flex items-center justify-between">
-          <button
-            type="button"
-            onClick={() => setShowEanInput((v) => !v)}
-            className="text-xs font-medium text-[var(--muted)] underline hover:text-[var(--ink)]"
-          >
-            {showEanInput ? "Ocultar código EAN manual" : "Digitar código de barras (EAN) manualmente"}
-          </button>
-        </div>
-
-        {showEanInput && (
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              lookupBarcode(eanInput);
-            }}
-            className="flex gap-2"
-          >
-            <input
-              className="input flex-1"
-              inputMode="numeric"
-              placeholder="Digite o código EAN (ex.: 7891000100103)"
-              value={eanInput}
-              onChange={(e) => setEanInput(e.target.value)}
-            />
-            <button type="submit" className="btn btn-primary btn-sm shrink-0" disabled={busy}>
-              Buscar
-            </button>
-          </form>
-        )}
-      </div>
-
-      {/* Logged Items Grouped by Meal */}
+      {/* Logged Items Immediately Visible Above the Fold */}
       <div className="space-y-3">
         <div className="flex items-center justify-between px-1">
           <h2 className="font-heading text-xl text-[var(--ink)]">Registros do dia</h2>
@@ -545,26 +456,48 @@ export function PatientDiaryClient({
         </div>
 
         {entries.length === 0 ? (
-          <div className="card p-6 text-center text-sm text-[var(--muted)]">
-            Nenhum alimento registrado nesta data. Use a busca, a foto do prato ou o código de barras acima.
+          <div className="card flex flex-col items-center justify-center gap-3 p-8 text-center">
+            <p className="text-sm text-[var(--muted)]">
+              Nenhum alimento registrado nesta data. Use <strong>Adicionar</strong>, <strong>Foto IA</strong> ou o{" "}
+              <strong>código de barras</strong> acima.
+            </p>
+            <button type="button" className="btn btn-primary btn-sm" onClick={() => setAddSheetOpen(true)}>
+              <Search className="h-3.5 w-3.5" />
+              Buscar alimento
+            </button>
           </div>
         ) : (
           Object.entries(groupedEntries).map(([meal, list]) => {
             const mealKcal = Math.round(list.reduce((s, e) => s + e.energyKcal, 0));
             return (
               <div key={meal} className="card overflow-hidden">
-                <div className="flex items-center justify-between bg-[var(--paper)]/55 px-4 py-2.5 border-b border-[color-mix(in_oklab,var(--ink)_6%,transparent)]">
+                <div className="flex items-center justify-between border-b border-[color-mix(in_oklab,var(--ink)_6%,transparent)] bg-[var(--paper)]/55 px-4 py-2.5">
                   <span className="text-xs font-bold uppercase tracking-wider text-[var(--ink)]">{meal}</span>
-                  <span className="text-xs font-semibold text-[var(--brand)]">{mealKcal} kcal</span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-semibold tabular-nums text-[var(--brand)]">{mealKcal} kcal</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMealName(meal);
+                        setAddSheetOpen(true);
+                      }}
+                      className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-white text-[var(--brand)] shadow-xs"
+                      aria-label={`Adicionar em ${meal}`}
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
                 </div>
                 <div className="divide-y divide-[color-mix(in_oklab,var(--ink)_6%,transparent)] px-4">
                   {list.map((e) => (
                     <div key={e.id} className="flex items-center justify-between gap-3 py-3">
                       <div className="flex min-w-0 items-center gap-3">
-                        {e.photoPath && (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img src={e.photoPath} alt="" className="h-11 w-11 shrink-0 rounded-xl object-cover" />
-                        )}
+                        <FoodThumbnail
+                          src={e.photoPath || e.food?.imagePath}
+                          alt={e.food?.name || e.customLabel || "Alimento"}
+                          category={e.food?.category}
+                          size="sm"
+                        />
                         <div className="min-w-0">
                           <p className="truncate text-sm font-medium text-[var(--ink)]">
                             {e.food?.name || e.customLabel || "Alimento"}
@@ -591,6 +524,129 @@ export function PatientDiaryClient({
           })
         )}
       </div>
+
+      {/* Bottom Sheet / Modal: Quick Add Food */}
+      <ResponsiveDialog
+        open={addSheetOpen}
+        onClose={() => setAddSheetOpen(false)}
+        size="md"
+        title="Registrar alimento"
+        description={isRecall24h ? "Modo Recordatório 24h ativo." : "Escolha a refeição e pesquise na base nutricional."}
+      >
+        <div className="space-y-4">
+          <div>
+            <p className="mb-2 text-[11px] font-bold uppercase tracking-wider text-[var(--muted)]">Refeição</p>
+            <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-6">
+              {MEAL_OPTIONS.map((m) => {
+                const active = mealName === m.value;
+                return (
+                  <button
+                    key={m.value}
+                    type="button"
+                    onClick={() => {
+                      vibrateLight(8);
+                      setMealName(m.value);
+                    }}
+                    className={`min-h-[38px] rounded-xl px-2 py-1.5 text-xs font-semibold transition active:scale-95 ${
+                      active
+                        ? "bg-[var(--brand)] text-white shadow-xs"
+                        : "bg-[var(--paper)] text-[var(--ink)] hover:bg-[color-mix(in_oklab,var(--brand)_10%,var(--paper))]"
+                    }`}
+                  >
+                    {m.short}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--muted)]" />
+            <input
+              ref={searchInputRef}
+              className="input !pl-10"
+              placeholder="Buscar alimento (arroz, ovo, banana, tapioca…)"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+            {query && (
+              <button
+                type="button"
+                onClick={() => {
+                  setQuery("");
+                  setResults([]);
+                }}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-full p-1 text-[var(--muted)]"
+                aria-label="Limpar busca"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            )}
+          </div>
+
+          {results.length > 0 && (
+            <div className="divide-y divide-[color-mix(in_oklab,var(--ink)_7%,transparent)] overflow-hidden rounded-2xl border border-[color-mix(in_oklab,var(--ink)_10%,transparent)] bg-white">
+              {results.map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => logFood(f)}
+                  className="flex min-h-[56px] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left transition active:bg-[var(--paper)] hover:bg-[var(--paper)]/60"
+                >
+                  <div className="flex min-w-0 items-center gap-3">
+                    <FoodThumbnail src={f.imagePath} alt={f.name} category={f.category} size="sm" />
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-medium text-[var(--ink)]">{f.name}</p>
+                      <p className="text-xs text-[var(--muted)]">
+                        {f.measures[0] ? `${f.measures[0].label} (${f.measures[0].grams}g)` : "100g"} ·{" "}
+                        {Math.round(f.energyKcal)} kcal/100g
+                      </p>
+                    </div>
+                  </div>
+                  <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[color-mix(in_oklab,var(--brand)_12%,transparent)] text-[var(--brand)]">
+                    <Plus className="h-4 w-4" />
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+
+          {query.trim().length >= 2 && results.length === 0 && (
+            <p className="py-3 text-center text-xs text-[var(--muted)]">Nenhum alimento encontrado para "{query}".</p>
+          )}
+
+          <div className="border-t border-[color-mix(in_oklab,var(--ink)_7%,transparent)] pt-3">
+            <button
+              type="button"
+              onClick={() => setShowEanInput((v) => !v)}
+              className="text-xs font-medium text-[var(--muted)] underline hover:text-[var(--ink)]"
+            >
+              {showEanInput ? "Ocultar código EAN manual" : "Digitar código de barras (EAN) manualmente"}
+            </button>
+
+            {showEanInput && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  lookupBarcode(eanInput);
+                }}
+                className="mt-2.5 flex gap-2"
+              >
+                <input
+                  className="input flex-1"
+                  inputMode="numeric"
+                  placeholder="Ex.: 7891000100103"
+                  value={eanInput}
+                  onChange={(e) => setEanInput(e.target.value)}
+                />
+                <button type="submit" className="btn btn-primary btn-sm shrink-0" disabled={busy}>
+                  Buscar
+                </button>
+              </form>
+            )}
+          </div>
+        </div>
+      </ResponsiveDialog>
     </div>
   );
 }

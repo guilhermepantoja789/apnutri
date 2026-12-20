@@ -57,5 +57,18 @@ export async function GET(req: NextRequest) {
     8,
   );
 
-  return NextResponse.json({ sourceFood: { id: sourceFood.id, name: sourceFood.name }, suggestions });
+  const candidateById = new Map(candidates.map((c) => [c.id, c]));
+  const enriched = suggestions.map((s) => {
+    const c = candidateById.get(s.foodId);
+    return {
+      ...s,
+      imagePath: c?.imagePath || null,
+      category: c?.category || null,
+    };
+  });
+
+  return NextResponse.json({
+    sourceFood: { id: sourceFood.id, name: sourceFood.name, imagePath: sourceFood.imagePath || null },
+    suggestions: enriched,
+  });
 }

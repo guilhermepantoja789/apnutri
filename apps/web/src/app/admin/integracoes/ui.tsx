@@ -1,7 +1,10 @@
 "use client";
 
 import { useState } from "react";
-import { Bot, Webhook, CheckCircle2, AlertCircle } from "lucide-react";
+import { Bot, Webhook, CheckCircle2, AlertCircle, Plus } from "lucide-react";
+import { saveWebhookEndpoint } from "@/app/admin/actions";
+import { ResponsiveDialog } from "@/components/ui/responsive-dialog";
+import { FormField } from "@/components/admin/form-controls";
 
 export function IntegrationTestButtons() {
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
@@ -74,5 +77,56 @@ export function IntegrationTestButtons() {
         </div>
       )}
     </div>
+  );
+}
+
+export function AddWebhookButton() {
+  const [open, setOpen] = useState(false);
+
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)} className="btn btn-primary btn-sm">
+        <Plus className="h-4 w-4" />
+        Adicionar webhook
+      </button>
+
+      <ResponsiveDialog
+        open={open}
+        onClose={() => setOpen(false)}
+        size="md"
+        title="Novo webhook de eventos"
+        description="Envie eventos assinados via HMAC-SHA256 (X-Apnutri-Signature) para n8n, Make ou Zapier."
+      >
+        <form action={saveWebhookEndpoint} onSubmit={() => setOpen(false)} className="space-y-4">
+          <FormField label="Nome" required>
+            <input className="input" name="name" placeholder="Ex.: n8n Produção" required />
+          </FormField>
+
+          <FormField label="URL de destino" required>
+            <input className="input" name="url" type="url" placeholder="https://n8n.seudominio.com/webhook/apnutri" required />
+          </FormField>
+
+          <FormField
+            label="Eventos"
+            hint="Separados por vírgula ou * para todos (appointment.created, payment.paid, mealplan.published…)"
+          >
+            <input className="input" name="events" defaultValue="*" />
+          </FormField>
+
+          <FormField label="Secret HMAC" hint="Deixe vazio para gerar automaticamente.">
+            <input className="input font-mono text-xs" name="secret" placeholder="Opcional" />
+          </FormField>
+
+          <div className="flex items-center justify-end gap-2 pt-2">
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setOpen(false)}>
+              Cancelar
+            </button>
+            <button type="submit" className="btn btn-primary btn-sm">
+              Salvar webhook
+            </button>
+          </div>
+        </form>
+      </ResponsiveDialog>
+    </>
   );
 }

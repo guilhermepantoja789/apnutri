@@ -1,10 +1,11 @@
-import { Trophy, MessageCircle, Plus } from "lucide-react";
+import { Trophy, MessageCircle } from "lucide-react";
 import { AdminShell } from "@/components/admin-shell";
 import { EmptyState, PageHeader, SectionCard, StatusBadge } from "@/components/admin/ui";
 import { prisma } from "@apnutri/db";
 import { requireStaff } from "@/lib/session";
-import { saveChallenge, toggleCommunityPostHidden } from "@/app/admin/actions";
+import { toggleCommunityPostHidden } from "@/app/admin/actions";
 import { CHALLENGE_KIND_LABELS } from "@/lib/admin-labels";
+import { NewChallengeButton } from "./ui";
 
 export const dynamic = "force-dynamic";
 
@@ -32,54 +33,24 @@ export default async function AdminComunidadePage() {
         title="Comunidade & Desafios"
         description="Crie desafios coletivos para engajar pacientes e modere o mural comunitário (com privacidade LGPD por apelido e opt-in)."
         breadcrumbs={[{ label: "Painel", href: "/admin" }, { label: "Comunidade" }]}
+        actions={<NewChallengeButton />}
       />
 
       <div className="space-y-6">
-        <SectionCard title="Novo Desafio Coletivo" description="Pacientes podem aderir e acompanhar o progresso no app.">
-          <form action={saveChallenge} className="grid gap-3 md:grid-cols-3">
-            <input className="input md:col-span-2" name="title" placeholder="Ex.: 14 dias de constância nas refeições" required />
-            <select className="input" name="kind" defaultValue="HYDRATION">
-              <option value="HYDRATION">Hidratação</option>
-              <option value="ADHERENCE">Constância no plano</option>
-              <option value="RECIPE">Receitas saudáveis</option>
-              <option value="CUSTOM">Personalizado</option>
-            </select>
-            <label className="block space-y-1">
-              <span className="text-xs font-semibold">Meta numérica</span>
-              <input className="input" type="number" name="targetValue" defaultValue="7" />
-            </label>
-            <label className="block space-y-1">
-              <span className="text-xs font-semibold">Unidade</span>
-              <input className="input" name="unit" defaultValue="dias" placeholder="dias, litros…" />
-            </label>
-            <label className="block space-y-1">
-              <span className="text-xs font-semibold">Duração (dias)</span>
-              <input className="input" type="number" name="durationDays" defaultValue="14" />
-            </label>
-            <textarea className="input md:col-span-3" name="description" placeholder="Descrição e regras do desafio…" required />
-            <div className="flex justify-end md:col-span-3">
-              <button type="submit" className="btn btn-primary btn-sm">
-                <Plus className="h-4 w-4" />
-                Criar desafio
-              </button>
-            </div>
-          </form>
-        </SectionCard>
-
         <SectionCard title={`Desafios (${challenges.length})`}>
           {challenges.length === 0 ? (
             <EmptyState
               compact
               icon={<Trophy className="h-5 w-5" />}
               title="Nenhum desafio criado ainda"
-              description="Crie desafios de hidratação, constância ou receitas acima para estimular hábitos saudáveis."
+              description="Clique em Novo desafio no topo para estimular hábitos saudáveis entre os pacientes."
             />
           ) : (
             <div className="grid gap-4 md:grid-cols-2">
               {challenges.map((c) => (
                 <div
                   key={c.id}
-                  className="rounded-2xl border border-[color-mix(in_oklab,var(--ink)_8%,transparent)] bg-[var(--paper)]/45 p-4 space-y-2"
+                  className="space-y-2 rounded-2xl border border-[color-mix(in_oklab,var(--ink)_8%,transparent)] bg-[var(--paper)]/45 p-4"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <StatusBadge tone="info">{CHALLENGE_KIND_LABELS[c.kind] || c.kind}</StatusBadge>
@@ -109,7 +80,7 @@ export default async function AdminComunidadePage() {
             <div className="divide-y divide-[color-mix(in_oklab,var(--ink)_7%,transparent)]">
               {posts.map((p) => (
                 <div key={p.id} className="flex items-start justify-between gap-3 py-3 text-sm first:pt-0 last:pb-0">
-                  <div className={p.hidden ? "opacity-50 line-through" : ""}>
+                  <div className={p.hidden ? "line-through opacity-50" : ""}>
                     <p className="text-xs text-[var(--muted)]">
                       Apelido: <strong>{p.patient.profile?.communityAlias || p.patient.name.split(" ")[0]}</strong> (
                       {p.patient.name}) · {p.createdAt.toLocaleDateString("pt-BR")} · {p.reactions.length} reação(ões)

@@ -507,6 +507,8 @@ model Food {
   saturatedFatG       Float?
   sugarG              Float?
   micronutrients      Json?
+  imagePath           String?
+  imageSource         String?
   verified            Boolean                @default(true)
   active              Boolean                @default(true)
   createdById         String?

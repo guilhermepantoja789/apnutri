@@ -78,6 +78,8 @@ export default async function PlanoPage() {
                   id: it.id,
                   foodId: it.foodId,
                   foodName: it.food.name,
+                  foodImagePath: it.food.imagePath || null,
+                  foodCategory: it.food.category || null,
                   measureId: it.measureId,
                   measureLabel: it.measure?.label || null,
                   quantity: it.quantity,
@@ -86,6 +88,8 @@ export default async function PlanoPage() {
                   substitutions: it.substitutions.map((s) => ({
                     id: s.id,
                     foodName: s.food.name,
+                    foodImagePath: s.food.imagePath || null,
+                    foodCategory: s.food.category || null,
                     measureLabel: s.measure?.label || null,
                     quantity: s.quantity,
                     grams: s.grams,

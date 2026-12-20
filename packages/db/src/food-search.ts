@@ -7,11 +7,13 @@ export interface FoodSearchOptions {
   source?: FoodSource;
   category?: string;
   limit?: number;
+  offset?: number;
   includeRemote?: boolean;
 }
 
 export async function searchFoods(opts: FoodSearchOptions) {
-  const limit = Math.min(40, Math.max(1, opts.limit ?? 20));
+  const limit = Math.min(60, Math.max(1, opts.limit ?? 20));
+  const offset = Math.max(0, Math.floor(opts.offset ?? 0));
   const q = normalizeSearch(opts.query || "");
 
   if (!q) {
@@ -24,6 +26,7 @@ export async function searchFoods(opts: FoodSearchOptions) {
       include: { measures: { orderBy: [{ isDefault: "desc" }, { grams: "asc" }] }, substitutionGroup: true },
       orderBy: [{ priority: "desc" }, { name: "asc" }],
       take: limit,
+      skip: offset,
     });
   }
 
@@ -54,6 +57,7 @@ export async function searchFoods(opts: FoodSearchOptions) {
     GROUP BY f.id
     ORDER BY score DESC, f.priority DESC, f.name ASC
     LIMIT ${limit}
+    OFFSET ${offset}
   `);
 
   const ids = ranked.map((r) => r.id);
@@ -102,6 +106,8 @@ export async function lookupBarcodeOpenFoodFacts(rawEan: string) {
       categories?: string;
       serving_quantity?: number | string;
       serving_size?: string;
+      image_front_small_url?: string;
+      image_front_url?: string;
       nutriments?: Record<string, number | undefined>;
     };
   };
@@ -118,6 +124,7 @@ export async function lookupBarcodeOpenFoodFacts(rawEan: string) {
   const sodiumMg = n.sodium_100g !== undefined ? Math.round(Number(n.sodium_100g) * 1000) : null;
   const saturatedFatG = n["saturated-fat_100g"] !== undefined ? Number(n["saturated-fat_100g"]) : null;
   const sugarG = n.sugars_100g !== undefined ? Number(n.sugars_100g) : null;
+  const remoteImageUrl = p.image_front_small_url || p.image_front_url || null;
 
   const created = await prisma.food.upsert({
     where: { barcode: ean },
@@ -150,7 +157,7 @@ export async function lookupBarcodeOpenFoodFacts(rawEan: string) {
     include: { measures: true, substitutionGroup: true },
   });
 
-  return created;
+  return Object.assign(created, { remoteImageUrl });
 }
 
 export async function searchOpenFoodFactsBrazil(query: string, limit = 8) {
@@ -172,6 +179,10 @@ export async function searchOpenFoodFactsBrazil(query: string, limit = 8) {
       product_name_pt?: string;
       product_name?: string;
       brands?: string;
+      image_front_small_url?: string;
+      image_front_url?: string;
+      serving_quantity?: number | string;
+      serving_size?: string;
       nutriments?: Record<string, number | undefined>;
     }>;
   };
@@ -183,11 +194,15 @@ export async function searchOpenFoodFactsBrazil(query: string, limit = 8) {
       barcode: p.code!,
       name: (p.product_name_pt || p.product_name || "").trim(),
       brand: p.brands?.split(",")[0]?.trim() || null,
+      imageUrl: p.image_front_small_url || p.image_front_url || null,
+      servingGrams: Number(p.serving_quantity) > 0 ? Number(p.serving_quantity) : null,
+      servingLabel: p.serving_size || null,
       energyKcal: Number(p.nutriments?.["energy-kcal_100g"] ?? 0) || 0,
       proteinG: Number(p.nutriments?.proteins_100g ?? 0) || 0,
       carbsG: Number(p.nutriments?.carbohydrates_100g ?? 0) || 0,
       fatG: Number(p.nutriments?.fat_100g ?? 0) || 0,
       fiberG: Number(p.nutriments?.fiber_100g ?? 0) || 0,
+      sodiumMg: p.nutriments?.sodium_100g !== undefined ? Math.round(Number(p.nutriments.sodium_100g) * 1000) : null,
     }));
 }
 

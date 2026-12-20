@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedApiUser } from "@/lib/session";
-import { lookupBarcodeOpenFoodFacts } from "@apnutri/db";
+import { lookupBarcodeOpenFoodFacts, prisma } from "@apnutri/db";
 import { rateLimit } from "@/lib/rate-limit";
+import { downloadAndSaveFoodImage } from "@/lib/food-images";
 
 export async function GET(_req: NextRequest, context: { params: Promise<{ ean: string }> }) {
   const auth = await getAuthenticatedApiUser();
@@ -12,9 +13,26 @@ export async function GET(_req: NextRequest, context: { params: Promise<{ ean: s
   }
 
   const { ean } = await context.params;
-  const food = await lookupBarcodeOpenFoodFacts(ean);
-  if (!food) {
+  const result = await lookupBarcodeOpenFoodFacts(ean);
+  if (!result) {
     return NextResponse.json({ error: "Produto não encontrado no Open Food Facts" }, { status: 404 });
   }
+
+  let food = result;
+  const remoteImageUrl =
+    "remoteImageUrl" in result && typeof result.remoteImageUrl === "string" ? result.remoteImageUrl : null;
+
+  if (!result.imagePath && remoteImageUrl) {
+    const savedPath = await downloadAndSaveFoodImage(remoteImageUrl);
+    if (savedPath) {
+      const updated = await prisma.food.update({
+        where: { id: result.id },
+        data: { imagePath: savedPath, imageSource: "OFF" },
+        include: { measures: true, substitutionGroup: true },
+      });
+      food = Object.assign(updated, { remoteImageUrl });
+    }
+  }
+
   return NextResponse.json({ food });
 }

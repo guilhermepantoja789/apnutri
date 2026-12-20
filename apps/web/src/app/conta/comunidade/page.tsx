@@ -4,7 +4,8 @@ import { PatientShell } from "@/components/patient-shell";
 import { CHALLENGE_KIND_LABELS, getInitials } from "@/lib/admin-labels";
 import { requirePatient } from "@/lib/session";
 import { prisma } from "@apnutri/db";
-import { checkInChallenge, createCommunityPost, joinChallenge, toggleCommunityReaction } from "@/app/conta/actions";
+import { checkInChallenge, joinChallenge, toggleCommunityReaction } from "@/app/conta/actions";
+import { ShareAchievementButton } from "./ui";
 
 export default async function ComunidadePage() {
   const session = await requirePatient();
@@ -111,25 +112,15 @@ export default async function ComunidadePage() {
         )}
 
         {/* Community wall */}
-        <section className="card p-4 sm:p-6 space-y-4">
-          <h2 className="font-heading text-2xl">Mural de conquistas</h2>
+        <section className="card space-y-4 p-4 sm:p-6">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="font-heading text-2xl">Mural de conquistas</h2>
+            {optIn && (
+              <ShareAchievementButton alias={profile?.communityAlias || session.user.name.split(" ")[0]} />
+            )}
+          </div>
 
-          {optIn ? (
-            <form action={createCommunityPost} className="space-y-2.5">
-              <p className="text-xs text-[var(--muted)]">
-                Publicando como <strong className="text-[var(--ink)]">{profile?.communityAlias || session.user.name.split(" ")[0]}</strong>
-              </p>
-              <textarea
-                className="input min-h-24"
-                name="body"
-                placeholder="Compartilhe uma receita que deu certo, uma conquista da semana ou mensagem de incentivo…"
-                required
-              />
-              <button type="submit" className="btn btn-primary btn-sm w-full sm:w-auto">
-                Publicar no mural
-              </button>
-            </form>
-          ) : (
+          {!optIn && (
             <div className="flex items-start gap-3 rounded-2xl bg-[var(--paper)]/75 p-4 text-sm">
               <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-[var(--brand)]" />
               <div>

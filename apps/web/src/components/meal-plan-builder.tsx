@@ -1,25 +1,54 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { buildShoppingList, summarizeMealPlan, type FoodMeasureRef } from "@apnutri/nutrition";
+import {
+  ArrowDown,
+  ArrowLeftRight,
+  ArrowRightLeft,
+  ArrowUp,
+  BookmarkPlus,
+  BookOpen,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Clock,
+  Copy,
+  FileDown,
+  FolderInput,
+  MessageSquareText,
+  Plus,
+  Save,
+  Search,
+  Send,
+  ShoppingCart,
+  Sparkles,
+  Trash2,
+  UtensilsCrossed,
+  X,
+} from "lucide-react";
+import { buildShoppingList, nutrientsForGrams, summarizeMealPlan, type FoodMeasureRef } from "@apnutri/nutrition";
+import { FoodThumbnail } from "@/components/food-thumbnail";
+import { ResponsiveDialog } from "@/components/ui/responsive-dialog";
 
 export interface BuilderFood {
   id: string;
   name: string;
   source: string;
   category: string;
+  imagePath?: string | null;
   energyKcal: number;
   proteinG: number;
   carbsG: number;
   fatG: number;
   fiberG: number;
   sodiumMg?: number | null;
+  substitutionGroup?: { id: string; name: string; slug: string } | null;
   measures: FoodMeasureRef[];
 }
 
 export interface BuilderSubstitution {
   foodId: string;
-  food: { id: string; name: string; measures?: FoodMeasureRef[] };
+  food: { id: string; name: string; imagePath?: string | null; category?: string | null; measures?: FoodMeasureRef[] };
   measureId?: string | null;
   measure?: { id: string; label: string; grams: number } | null;
   quantity: number;
@@ -44,11 +73,30 @@ export interface BuilderMeal {
   items: BuilderMealItem[];
 }
 
+export interface BuilderTemplateRef {
+  id: string;
+  title: string;
+  targetKcal?: number | null;
+  mealsCount: number;
+}
+
+export interface BuilderCalcRef {
+  id: string;
+  formula: string;
+  targetKcal: number;
+  proteinG: number;
+  carbsG: number;
+  fatG: number;
+  waterMl: number;
+}
+
 export interface BuilderPlanProps {
   planId: string;
   patientId?: string | null;
   patientName?: string | null;
   patientWeightKg?: number | null;
+  templates?: BuilderTemplateRef[];
+  latestCalculation?: BuilderCalcRef | null;
   initialPlan: {
     title: string;
     notes?: string | null;
@@ -60,7 +108,9 @@ export interface BuilderPlanProps {
     targetFatG?: number | null;
     targetFiberG?: number | null;
     waterMl?: number | null;
-    recipesJson?: { recipes?: Array<{ title: string; prepTimeMin: number; ingredients: string[]; steps: string[]; tip?: string }> } | null;
+    recipesJson?: {
+      recipes?: Array<{ title: string; prepTimeMin: number; ingredients: string[]; steps: string[]; tip?: string }>;
+    } | null;
     meals: BuilderMeal[];
   };
 }
@@ -68,32 +118,68 @@ export interface BuilderPlanProps {
 interface SubSuggestion {
   foodId: string;
   foodName: string;
+  imagePath?: string | null;
+  category?: string | null;
   grams: number;
   deltaPct: number;
   measure?: { id: string; label: string; quantity: number; gramsPerUnit: number };
 }
 
-export function MealPlanBuilder({ planId, patientId, patientName, patientWeightKg, initialPlan }: BuilderPlanProps) {
+const MEAL_PRESETS = [
+  { name: "Café da manhã", time: "07:30" },
+  { name: "Lanche da manhã", time: "10:00" },
+  { name: "Almoço", time: "12:30" },
+  { name: "Lanche da tarde", time: "16:00" },
+  { name: "Pré-treino", time: "17:30" },
+  { name: "Jantar", time: "20:00" },
+  { name: "Ceia", time: "22:00" },
+];
+
+export function MealPlanBuilder({
+  planId,
+  patientId,
+  patientName,
+  patientWeightKg,
+  templates = [],
+  latestCalculation = null,
+  initialPlan,
+}: BuilderPlanProps) {
   const [title, setTitle] = useState(initialPlan.title);
   const [notes, setNotes] = useState(initialPlan.notes || "");
   const [meals, setMeals] = useState<BuilderMeal[]>(initialPlan.meals);
-  const [targetKcal, setTargetKcal] = useState(initialPlan.targetKcal || 1900);
-  const [targetProteinG, setTargetProteinG] = useState(initialPlan.targetProteinG || 130);
-  const [targetCarbsG, setTargetCarbsG] = useState(initialPlan.targetCarbsG || 210);
-  const [targetFatG, setTargetFatG] = useState(initialPlan.targetFatG || 55);
-  const [waterMl, setWaterMl] = useState(initialPlan.waterMl || 2200);
+  const [targetKcal, setTargetKcal] = useState(Math.round(initialPlan.targetKcal || 1900));
+  const [targetProteinG, setTargetProteinG] = useState(Math.round(initialPlan.targetProteinG || 130));
+  const [targetCarbsG, setTargetCarbsG] = useState(Math.round(initialPlan.targetCarbsG || 210));
+  const [targetFatG, setTargetFatG] = useState(Math.round(initialPlan.targetFatG || 55));
+  const [waterMl, setWaterMl] = useState(Math.round(initialPlan.waterMl || 2200));
+  const [publishedAt, setPublishedAt] = useState<string | null>(initialPlan.publishedAt || null);
   const [recipes, setRecipes] = useState(initialPlan.recipesJson?.recipes || []);
 
-  const [activeMealIdx, setActiveMealIdx] = useState(0);
-  const [searchQuery, setSearchQuery] = useState("");
-  const [searchResults, setSearchResults] = useState<BuilderFood[]>([]);
-  const [searching, setSearching] = useState(false);
   const [tab, setTab] = useState<"editor" | "shopping" | "recipes">("editor");
   const [shopDays, setShopDays] = useState(7);
+  const [collapsedMeals, setCollapsedMeals] = useState<Record<number, boolean>>({});
+  const [expandedItemNote, setExpandedItemNote] = useState<string | null>(null);
+  const [expandedMealNote, setExpandedMealNote] = useState<Record<number, boolean>>({});
+  const [targetsOpen, setTargetsOpen] = useState(false);
+  const [macroUnitMode, setMacroUnitMode] = useState<"g" | "gkg" | "pct">("g");
 
-  const [statusMsg, setStatusMsg] = useState("");
-  const [saving, setSaving] = useState(false);
-  const [aiBusy, setAiBusy] = useState(false);
+  // Food Picker Modal State
+  const [pickerMealIdx, setPickerMealIdx] = useState<number | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchSource, setSearchSource] = useState("");
+  const [searchResults, setSearchResults] = useState<BuilderFood[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [recentlyAddedIds, setRecentlyAddedIds] = useState<string[]>([]);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  // Move Item Popover / Modal
+  const [moveItemCtx, setMoveItemCtx] = useState<{ mealIdx: number; itemIdx: number; name: string } | null>(null);
+
+  // Template Picker Modal
+  const [templateModalOpen, setTemplateModalOpen] = useState(false);
+  const [applyingTemplate, setApplyingTemplate] = useState(false);
+
+  // Substitutions Modal
   const [subModal, setSubModal] = useState<{
     mealIdx: number;
     itemIdx: number;
@@ -101,24 +187,39 @@ export function MealPlanBuilder({ planId, patientId, patientName, patientWeightK
     suggestions: SubSuggestion[];
   } | null>(null);
 
-  const searchInputRef = useRef<HTMLInputElement>(null);
+  const [status, setStatus] = useState<{ tone: "ok" | "err" | "info"; text: string } | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [aiBusy, setAiBusy] = useState(false);
+  const [dirty, setDirty] = useState(false);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
-        searchInputRef.current?.focus();
+        setPickerMealIdx((prev) => (prev !== null ? prev : 0));
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        void persistPlan(false);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  });
 
   useEffect(() => {
+    if (pickerMealIdx === null) return;
+    setTimeout(() => searchInputRef.current?.focus(), 80);
+  }, [pickerMealIdx]);
+
+  useEffect(() => {
+    if (pickerMealIdx === null) return;
     const timer = setTimeout(async () => {
       setSearching(true);
       try {
-        const res = await fetch(`/api/foods/search?q=${encodeURIComponent(searchQuery)}&limit=15`);
+        const params = new URLSearchParams({ q: searchQuery, limit: "20" });
+        if (searchSource) params.set("source", searchSource);
+        const res = await fetch(`/api/foods/search?${params.toString()}`);
         if (res.ok) {
           const data = await res.json();
           setSearchResults(data.items || []);
@@ -126,16 +227,28 @@ export function MealPlanBuilder({ planId, patientId, patientName, patientWeightK
       } finally {
         setSearching(false);
       }
-    }, 180);
+    }, 150);
     return () => clearTimeout(timer);
-  }, [searchQuery]);
+  }, [searchQuery, searchSource, pickerMealIdx]);
+
+  useEffect(() => {
+    if (!status || status.tone === "info") return;
+    const t = setTimeout(() => setStatus(null), 5000);
+    return () => clearTimeout(t);
+  }, [status]);
 
   const summary = useMemo(
     () =>
       summarizeMealPlan(
         meals.map((m) => ({ name: m.name, items: m.items.map((it) => ({ food: it.food, grams: it.grams })) })),
         patientWeightKg,
-        { kcal: targetKcal, proteinG: targetProteinG, carbsG: targetCarbsG, fatG: targetFatG, fiberG: initialPlan.targetFiberG || 28 },
+        {
+          kcal: targetKcal,
+          proteinG: targetProteinG,
+          carbsG: targetCarbsG,
+          fatG: targetFatG,
+          fiberG: initialPlan.targetFiberG || 28,
+        },
       ),
     [meals, patientWeightKg, targetKcal, targetProteinG, targetCarbsG, targetFatG, initialPlan.targetFiberG],
   );
@@ -149,7 +262,7 @@ export function MealPlanBuilder({ planId, patientId, patientName, patientWeightK
     [meals, shopDays],
   );
 
-  function addFoodToMeal(food: BuilderFood) {
+  function addFoodToMeal(food: BuilderFood, targetIdx?: number) {
     const defaultMeasure = food.measures[0] || null;
     const item: BuilderMealItem = {
       foodId: food.id,
@@ -163,15 +276,17 @@ export function MealPlanBuilder({ planId, patientId, patientName, patientWeightK
     };
     setMeals((prev) => {
       const next = [...prev];
-      const idx = Math.min(activeMealIdx, Math.max(0, next.length - 1));
+      const idx = Math.min(targetIdx ?? pickerMealIdx ?? 0, Math.max(0, next.length - 1));
       if (!next[idx]) next.push({ name: "Nova refeição", time: "12:00", items: [item] });
       else next[idx] = { ...next[idx], items: [...next[idx].items, item] };
       return next;
     });
-    setSearchQuery("");
+    setDirty(true);
+    setRecentlyAddedIds((prev) => [...prev.filter((x) => x !== food.id), food.id].slice(-6));
   }
 
   function updateItem(mealIdx: number, itemIdx: number, patch: Partial<BuilderMealItem>) {
+    setDirty(true);
     setMeals((prev) =>
       prev.map((m, mi) =>
         mi !== mealIdx
@@ -185,12 +300,47 @@ export function MealPlanBuilder({ planId, patientId, patientName, patientWeightK
   }
 
   function removeItem(mealIdx: number, itemIdx: number) {
+    setDirty(true);
     setMeals((prev) =>
       prev.map((m, mi) => (mi !== mealIdx ? m : { ...m, items: m.items.filter((_, ii) => ii !== itemIdx) })),
     );
   }
 
+  function moveItem(mealIdx: number, itemIdx: number, delta: -1 | 1) {
+    setDirty(true);
+    setMeals((prev) =>
+      prev.map((m, mi) => {
+        if (mi !== mealIdx) return m;
+        const target = itemIdx + delta;
+        if (target < 0 || target >= m.items.length) return m;
+        const items = [...m.items];
+        const [moved] = items.splice(itemIdx, 1);
+        items.splice(target, 0, moved);
+        return { ...m, items };
+      }),
+    );
+  }
+
+  function transferItemToMeal(fromMealIdx: number, itemIdx: number, toMealIdx: number) {
+    if (fromMealIdx === toMealIdx) {
+      setMoveItemCtx(null);
+      return;
+    }
+    setDirty(true);
+    setMeals((prev) => {
+      const moved = prev[fromMealIdx]?.items[itemIdx];
+      if (!moved) return prev;
+      return prev.map((m, mi) => {
+        if (mi === fromMealIdx) return { ...m, items: m.items.filter((_, ii) => ii !== itemIdx) };
+        if (mi === toMealIdx) return { ...m, items: [...m.items, moved] };
+        return m;
+      });
+    });
+    setMoveItemCtx(null);
+  }
+
   function duplicateMeal(mealIdx: number) {
+    setDirty(true);
     setMeals((prev) => {
       const copy = structuredClone(prev[mealIdx]);
       copy.name = `${copy.name} (cópia)`;
@@ -200,9 +350,23 @@ export function MealPlanBuilder({ planId, patientId, patientName, patientWeightK
     });
   }
 
-  function addEmptyMeal() {
-    setMeals((prev) => [...prev, { name: `Refeição ${prev.length + 1}`, time: "", items: [] }]);
-    setActiveMealIdx(meals.length);
+  function moveMeal(mealIdx: number, delta: -1 | 1) {
+    const target = mealIdx + delta;
+    if (target < 0 || target >= meals.length) return;
+    setDirty(true);
+    setMeals((prev) => {
+      const next = [...prev];
+      const [moved] = next.splice(mealIdx, 1);
+      next.splice(target, 0, moved);
+      return next;
+    });
+  }
+
+  function addMeal(preset?: { name: string; time: string }) {
+    setDirty(true);
+    const nextIdx = meals.length;
+    setMeals((prev) => [...prev, { name: preset?.name || `Refeição ${prev.length + 1}`, time: preset?.time || "", items: [] }]);
+    setPickerMealIdx(nextIdx);
   }
 
   async function openSubstitutions(mealIdx: number, itemIdx: number) {
@@ -226,7 +390,7 @@ export function MealPlanBuilder({ planId, patientId, patientName, patientWeightK
     if (current.substitutions.some((x) => x.foodId === s.foodId)) return;
     const newSub: BuilderSubstitution = {
       foodId: s.foodId,
-      food: { id: s.foodId, name: s.foodName },
+      food: { id: s.foodId, name: s.foodName, imagePath: s.imagePath, category: s.category },
       measureId: s.measure?.id || null,
       measure: s.measure ? { id: s.measure.id, label: s.measure.label, grams: s.measure.gramsPerUnit } : null,
       quantity: s.measure ? s.measure.quantity : s.grams,
@@ -235,9 +399,83 @@ export function MealPlanBuilder({ planId, patientId, patientName, patientWeightK
     updateItem(mealIdx, itemIdx, { substitutions: [...current.substitutions, newSub] });
   }
 
+  async function applyTemplate(templateId: string) {
+    setApplyingTemplate(true);
+    try {
+      const res = await fetch(`/api/meal-plans/${templateId}`);
+      if (!res.ok) {
+        setStatus({ tone: "err", text: "Não foi possível carregar o template." });
+        return;
+      }
+      const data = await res.json();
+      const tpl = data.plan;
+      if (!tpl) return;
+      const mappedMeals: BuilderMeal[] = (tpl.meals || []).map((m: BuilderMeal) => ({
+        name: m.name,
+        time: m.time || "",
+        notes: m.notes || "",
+        items: (m.items || []).map((it: BuilderMealItem) => ({
+          foodId: it.foodId,
+          food: it.food,
+          measureId: it.measureId || null,
+          measure: it.measure || null,
+          quantity: it.quantity,
+          grams: it.grams,
+          notes: it.notes || "",
+          substitutions: (it.substitutions || []).map((s: BuilderSubstitution) => ({
+            foodId: s.foodId,
+            food: s.food,
+            measureId: s.measureId || null,
+            measure: s.measure || null,
+            quantity: s.quantity,
+            grams: s.grams,
+          })),
+        })),
+      }));
+      setMeals(mappedMeals);
+      if (tpl.notes && !notes) setNotes(tpl.notes);
+      if (tpl.targetKcal) setTargetKcal(Math.round(tpl.targetKcal));
+      if (tpl.targetProteinG) setTargetProteinG(Math.round(tpl.targetProteinG));
+      if (tpl.targetCarbsG) setTargetCarbsG(Math.round(tpl.targetCarbsG));
+      if (tpl.targetFatG) setTargetFatG(Math.round(tpl.targetFatG));
+      if (tpl.waterMl) setWaterMl(Math.round(tpl.waterMl));
+      setDirty(true);
+      setTemplateModalOpen(false);
+      setStatus({ tone: "ok", text: `Template "${tpl.title}" aplicado! Revise e salve.` });
+    } finally {
+      setApplyingTemplate(false);
+    }
+  }
+
+  async function saveAsTemplate() {
+    setSaving(true);
+    try {
+      await persistPlan(false);
+      const res = await fetch(`/api/meal-plans/${planId}/save-template`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: `Template — ${title}` }),
+      });
+      if (!res.ok) setStatus({ tone: "err", text: "Falha ao salvar template." });
+      else setStatus({ tone: "ok", text: "Cópia salva em Templates de Cardápio!" });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function applyLatestCalc() {
+    if (!latestCalculation) return;
+    setTargetKcal(Math.round(latestCalculation.targetKcal));
+    setTargetProteinG(Math.round(latestCalculation.proteinG));
+    setTargetCarbsG(Math.round(latestCalculation.carbsG));
+    setTargetFatG(Math.round(latestCalculation.fatG));
+    setWaterMl(Math.round(latestCalculation.waterMl));
+    setDirty(true);
+    setStatus({ tone: "ok", text: `Metas atualizadas pelo cálculo (${latestCalculation.formula}).` });
+  }
+
   async function persistPlan(publish?: boolean) {
     setSaving(true);
-    setStatusMsg("");
     try {
       const res = await fetch(`/api/meal-plans/${planId}`, {
         method: "PUT",
@@ -274,9 +512,14 @@ export function MealPlanBuilder({ planId, patientId, patientName, patientWeightK
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        setStatusMsg(err.error || "Erro ao salvar plano.");
+        setStatus({ tone: "err", text: err.error || "Erro ao salvar plano." });
       } else {
-        setStatusMsg(publish ? "Plano salvo e publicado para o paciente!" : "Plano salvo com sucesso.");
+        setDirty(false);
+        if (publish) setPublishedAt(new Date().toISOString());
+        setStatus({
+          tone: "ok",
+          text: publish ? "Plano salvo e publicado para o paciente!" : "Plano salvo com sucesso.",
+        });
       }
     } finally {
       setSaving(false);
@@ -285,7 +528,7 @@ export function MealPlanBuilder({ planId, patientId, patientName, patientWeightK
 
   async function generateAiDraft() {
     setAiBusy(true);
-    setStatusMsg("Gerando rascunho ancorado na base TACO/IBGE com Gemini 3.8 Flash…");
+    setStatus({ tone: "info", text: "Gerando rascunho ancorado na base TACO/IBGE com IA…" });
     try {
       const res = await fetch(`/api/meal-plans/${planId}/ai-draft`, {
         method: "POST",
@@ -294,12 +537,13 @@ export function MealPlanBuilder({ planId, patientId, patientName, patientWeightK
       });
       const data = await res.json();
       if (!res.ok) {
-        setStatusMsg(data.error || "Falha ao gerar com IA.");
+        setStatus({ tone: "err", text: data.error || "Falha ao gerar com IA." });
       } else {
         if (data.title) setTitle(data.title);
         if (data.notes) setNotes(data.notes);
         if (Array.isArray(data.meals)) setMeals(data.meals);
-        setStatusMsg("Rascunho gerado com alimentos reais TACO/IBGE! Revise e clique em Salvar.");
+        setDirty(true);
+        setStatus({ tone: "ok", text: "Rascunho gerado com alimentos reais TACO/IBGE! Revise e salve." });
       }
     } finally {
       setAiBusy(false);
@@ -308,16 +552,16 @@ export function MealPlanBuilder({ planId, patientId, patientName, patientWeightK
 
   async function generateAiRecipes() {
     setAiBusy(true);
-    setStatusMsg("Criando receitas com os alimentos do plano…");
+    setStatus({ tone: "info", text: "Criando receitas com os ingredientes do plano…" });
     try {
       await persistPlan();
       const res = await fetch(`/api/meal-plans/${planId}/ai-recipes`, { method: "POST" });
       const data = await res.json();
-      if (!res.ok) setStatusMsg(data.error || "Falha ao gerar receitas.");
+      if (!res.ok) setStatus({ tone: "err", text: data.error || "Falha ao gerar receitas." });
       else {
         setRecipes(data.recipes || []);
         setTab("recipes");
-        setStatusMsg("Receitas geradas e vinculadas ao plano!");
+        setStatus({ tone: "ok", text: "Receitas geradas e vinculadas ao plano!" });
       }
     } finally {
       setAiBusy(false);
@@ -326,309 +570,592 @@ export function MealPlanBuilder({ planId, patientId, patientName, patientWeightK
 
   async function publishAndSendWhatsapp() {
     setSaving(true);
-    setStatusMsg("Salvando, gerando PDF e enviando ao paciente…");
+    setStatus({ tone: "info", text: "Salvando, gerando PDF e enviando ao paciente…" });
     try {
       await persistPlan(true);
       const res = await fetch(`/api/meal-plans/${planId}/send-whatsapp`, { method: "POST" });
       const data = await res.json();
-      if (!res.ok) setStatusMsg(data.error || "Erro ao enviar.");
+      if (!res.ok) setStatus({ tone: "err", text: data.error || "Erro ao enviar." });
       else {
-        setStatusMsg(
-          data.whatsappSent
+        setStatus({
+          tone: "ok",
+          text: data.whatsappSent
             ? "PDF gerado, publicado e enviado no WhatsApp do paciente!"
             : "PDF gerado e publicado no PWA (WhatsApp não configurado ou paciente sem telefone).",
-        );
+        });
       }
     } finally {
       setSaving(false);
     }
   }
 
+  const totalKcalActual = Math.max(1, summary.total.energyKcal);
+
+  function updateMacroFromUnit(macro: "protein" | "carbs" | "fat", rawVal: number) {
+    if (!Number.isFinite(rawVal) || rawVal < 0) return;
+    setDirty(true);
+    let grams = rawVal;
+    if (macroUnitMode === "gkg" && patientWeightKg) {
+      grams = Math.round(rawVal * patientWeightKg);
+    } else if (macroUnitMode === "pct") {
+      const kcalPerG = macro === "fat" ? 9 : 4;
+      grams = Math.round(((rawVal / 100) * Math.max(1, targetKcal)) / kcalPerG);
+    } else {
+      grams = Math.round(rawVal);
+    }
+    if (macro === "protein") setTargetProteinG(grams);
+    else if (macro === "carbs") setTargetCarbsG(grams);
+    else setTargetFatG(grams);
+  }
+
+  function displayMacroTarget(macro: "protein" | "carbs" | "fat", grams: number): number {
+    if (macroUnitMode === "gkg" && patientWeightKg) return Math.round((grams / patientWeightKg) * 10) / 10;
+    if (macroUnitMode === "pct") {
+      const kcalPerG = macro === "fat" ? 9 : 4;
+      return Math.round(((grams * kcalPerG) / Math.max(1, targetKcal)) * 100);
+    }
+    return Math.round(grams);
+  }
+
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <p className="text-xs uppercase tracking-wider text-[var(--muted)]">
-            {initialPlan.isTemplate ? "Template reutilizável" : `Paciente: ${patientName || "—"}`}
-          </p>
-          <input
-            className="font-heading mt-1 w-full bg-transparent text-3xl outline-none focus:underline md:w-[460px]"
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-          />
+    <div className="space-y-4">
+      {/* Compact Header Toolbar */}
+      <div className="card p-4 sm:p-5">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <div className="min-w-0 flex-1 space-y-1">
+            <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-[var(--muted)]">
+              <span>{initialPlan.isTemplate ? "Template reutilizável" : `Paciente: ${patientName || "—"}`}</span>
+              <span
+                className={`rounded-full px-2 py-0.5 text-[10px] ${
+                  publishedAt ? "bg-emerald-50 text-emerald-800" : "bg-amber-50 text-amber-800"
+                }`}
+              >
+                {publishedAt ? "Publicado" : "Rascunho"}
+              </span>
+              {dirty && <span className="text-amber-700">· Alterações não salvas</span>}
+            </div>
+            <input
+              className="font-heading w-full bg-transparent text-2xl leading-tight text-[var(--ink)] outline-none focus:underline sm:text-3xl"
+              value={title}
+              onChange={(e) => {
+                setTitle(e.target.value);
+                setDirty(true);
+              }}
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              className="btn btn-outline btn-sm"
+              onClick={() => setPickerMealIdx(0)}
+              title="Buscar e adicionar alimento (Ctrl+K)"
+            >
+              <Search className="h-3.5 w-3.5" />
+              <span>Buscar (Ctrl+K)</span>
+            </button>
+            {templates.length > 0 && (
+              <button type="button" className="btn btn-outline btn-sm" onClick={() => setTemplateModalOpen(true)}>
+                <BookOpen className="h-3.5 w-3.5" />
+                <span>Templates</span>
+              </button>
+            )}
+            <button type="button" className="btn btn-ghost btn-sm" disabled={aiBusy} onClick={generateAiDraft}>
+              <Sparkles className="h-3.5 w-3.5" />
+              <span>{aiBusy ? "IA…" : "Rascunho IA"}</span>
+            </button>
+            <a href={`/api/meal-plans/${planId}/pdf`} target="_blank" rel="noreferrer" className="btn btn-outline btn-sm">
+              <FileDown className="h-3.5 w-3.5" />
+              <span>PDF</span>
+            </a>
+            <button type="button" className="btn btn-primary btn-sm" disabled={saving} onClick={() => persistPlan(false)}>
+              <Save className="h-3.5 w-3.5" />
+              <span>{saving ? "Salvando…" : "Salvar"}</span>
+            </button>
+            {patientId && (
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                disabled={saving}
+                onClick={publishAndSendWhatsapp}
+              >
+                <Send className="h-3.5 w-3.5" />
+                <span>Publicar</span>
+              </button>
+            )}
+          </div>
         </div>
-        <div className="flex flex-wrap gap-2">
-          <button type="button" className="btn btn-ghost text-sm" disabled={aiBusy} onClick={generateAiDraft}>
-            {aiBusy ? "IA trabalhando…" : "Rascunho IA (TACO/IBGE)"}
+      </div>
+
+      {status && (
+        <div
+          role="status"
+          className={`flex items-center justify-between gap-2 rounded-2xl border px-4 py-2.5 text-xs font-medium ${
+            status.tone === "err"
+              ? "border-rose-200 bg-rose-50 text-rose-900"
+              : status.tone === "info"
+                ? "border-sky-200 bg-sky-50 text-sky-900"
+                : "border-emerald-200 bg-emerald-50 text-emerald-900"
+          }`}
+        >
+          <span>{status.text}</span>
+          <button type="button" onClick={() => setStatus(null)} aria-label="Fechar aviso">
+            <X className="h-4 w-4" />
           </button>
-          <button type="button" className="btn btn-ghost text-sm" disabled={aiBusy} onClick={generateAiRecipes}>
-            Gerar receitas IA
+        </div>
+      )}
+
+      {/* Navigation Tabs + Secondary Actions */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="segmented !w-full sm:!w-auto">
+          <button
+            type="button"
+            data-active={tab === "editor"}
+            className="segmented-item"
+            onClick={() => setTab("editor")}
+          >
+            <UtensilsCrossed className="h-3.5 w-3.5" />
+            <span>Tabela de refeições</span>
           </button>
-          <a href={`/api/meal-plans/${planId}/pdf`} target="_blank" className="btn btn-ghost text-sm">
-            Baixar PDF
-          </a>
-          <button type="button" className="btn btn-primary text-sm" disabled={saving} onClick={() => persistPlan(false)}>
-            {saving ? "Salvando…" : "Salvar"}
+          <button
+            type="button"
+            data-active={tab === "shopping"}
+            className="segmented-item"
+            onClick={() => setTab("shopping")}
+          >
+            <ShoppingCart className="h-3.5 w-3.5" />
+            <span>Compras ({shopDays}d)</span>
           </button>
-          {patientId && (
-            <button type="button" className="btn btn-primary text-sm" disabled={saving} onClick={publishAndSendWhatsapp}>
-              Publicar + WhatsApp
+          <button
+            type="button"
+            data-active={tab === "recipes"}
+            className="segmented-item"
+            onClick={() => setTab("recipes")}
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            <span>Receitas ({recipes.length})</span>
+          </button>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button type="button" className="btn btn-outline btn-sm" disabled={aiBusy} onClick={generateAiRecipes}>
+            <Sparkles className="h-3.5 w-3.5" />
+            <span>Gerar receitas IA</span>
+          </button>
+          {!initialPlan.isTemplate && (
+            <button type="button" className="btn btn-outline btn-sm" disabled={saving} onClick={saveAsTemplate}>
+              <BookmarkPlus className="h-3.5 w-3.5" />
+              <span>Salvar template</span>
             </button>
           )}
         </div>
       </div>
 
-      {statusMsg && <div className="card bg-emerald-50 p-3 text-sm text-emerald-900">{statusMsg}</div>}
-
-      <div className="flex flex-wrap gap-2">
-        {(
-          [
-            ["editor", "Editor de refeições"],
-            ["shopping", `Lista de compras (${shopDays}d)`],
-            ["recipes", `Receitas (${recipes.length})`],
-          ] as const
-        ).map(([k, label]) => (
-          <button
-            key={k}
-            type="button"
-            className={`btn text-sm ${tab === k ? "btn-primary" : "btn-ghost"}`}
-            onClick={() => setTab(k)}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-
-      <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
-        <div className="space-y-4">
+      {/* Main Grid: Table Builder + Sticky Nutrition Summary */}
+      <div className="grid gap-5 xl:grid-cols-[1fr_296px]">
+        <div className="min-w-0 space-y-3.5">
           {tab === "editor" && (
             <>
-              <div className="card p-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <label className="text-xs font-semibold uppercase tracking-wider text-[var(--muted)]">
-                    Adicionar alimento à refeição selecionada ({meals[activeMealIdx]?.name || "—"}) · Ctrl+K
-                  </label>
-                  <button type="button" className="text-xs font-medium text-[var(--brand)] underline" onClick={addEmptyMeal}>
-                    + Nova refeição
-                  </button>
-                </div>
-                <input
-                  ref={searchInputRef}
-                  className="input mt-2"
-                  placeholder="Buscar na base TACO / IBGE / Próprios (ex: arroz, aipim, tapioca, frango…)"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                />
-                {searchQuery.trim().length > 0 && (
-                  <div className="mt-2 max-h-64 divide-y overflow-y-auto rounded-xl border bg-white">
-                    {searching && <p className="p-3 text-xs text-[var(--muted)]">Buscando…</p>}
-                    {!searching && searchResults.length === 0 && (
-                      <p className="p-3 text-xs text-[var(--muted)]">Nenhum alimento encontrado.</p>
-                    )}
-                    {searchResults.map((f) => (
-                      <button
-                        key={f.id}
-                        type="button"
-                        onClick={() => addFoodToMeal(f)}
-                        className="flex w-full items-center justify-between gap-3 px-3 py-2 text-left text-sm hover:bg-[var(--paper)]"
-                      >
-                        <div>
-                          <span className="font-medium">{f.name}</span>
-                          <span className="ml-2 rounded-full bg-[var(--paper)] px-2 py-0.5 text-[10px] font-semibold">
-                            {f.source}
-                          </span>
-                          {f.measures[0] && (
-                            <span className="block text-xs text-[var(--muted)]">
-                              Medida padrão: {f.measures[0].label} ({f.measures[0].grams}g)
-                            </span>
-                          )}
-                        </div>
-                        <span className="shrink-0 text-xs text-[var(--muted)]">
-                          {Math.round(f.energyKcal)} kcal · P{Math.round(f.proteinG)} C{Math.round(f.carbsG)} G{Math.round(f.fatG)}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-
               {meals.map((meal, mealIdx) => {
                 const mTotals = summary.byMeal[mealIdx]?.totals;
-                const isSelected = activeMealIdx === mealIdx;
+                const mealPct = mTotals ? Math.round((mTotals.energyKcal / totalKcalActual) * 100) : 0;
+                const isCollapsed = Boolean(collapsedMeals[mealIdx]);
+                const showMealNote = Boolean(expandedMealNote[mealIdx] || meal.notes);
+
                 return (
-                  <div
-                    key={mealIdx}
-                    onClick={() => setActiveMealIdx(mealIdx)}
-                    className={`card p-5 transition ${isSelected ? "ring-2 ring-[var(--brand)]" : ""}`}
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <input
-                          className="font-heading bg-transparent text-xl outline-none focus:underline"
-                          value={meal.name}
-                          onChange={(e) =>
-                            setMeals((prev) => prev.map((m, i) => (i === mealIdx ? { ...m, name: e.target.value } : m)))
-                          }
-                        />
-                        <input
-                          className="input !w-24 !py-1 text-xs"
-                          placeholder="08:00"
-                          value={meal.time || ""}
-                          onChange={(e) =>
-                            setMeals((prev) => prev.map((m, i) => (i === mealIdx ? { ...m, time: e.target.value } : m)))
-                          }
-                        />
-                      </div>
-                      <div className="flex items-center gap-2 text-xs text-[var(--muted)]">
-                        {mTotals && (
-                          <span>
-                            {Math.round(mTotals.energyKcal)} kcal · P{Math.round(mTotals.proteinG)}g C{Math.round(mTotals.carbsG)}g G
-                            {Math.round(mTotals.fatG)}g
-                          </span>
-                        )}
-                        <button type="button" className="underline" onClick={() => duplicateMeal(mealIdx)}>
-                          Duplicar
+                  <section key={mealIdx} className="card overflow-hidden">
+                    {/* Meal Group Header */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[color-mix(in_oklab,var(--ink)_8%,transparent)] bg-[var(--paper)]/55 px-3.5 py-2.5 sm:px-4">
+                      <div className="flex min-w-0 flex-1 items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setCollapsedMeals((p) => ({ ...p, [mealIdx]: !p[mealIdx] }))}
+                          className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[var(--muted)] hover:bg-white"
+                          aria-label={isCollapsed ? "Expandir refeição" : "Recolher refeição"}
+                        >
+                          {isCollapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
                         </button>
-                        {meals.length > 1 && (
+                        <input
+                          className="font-heading min-w-0 flex-1 bg-transparent text-lg leading-tight text-[var(--ink)] outline-none focus:underline sm:max-w-[260px]"
+                          value={meal.name}
+                          onChange={(e) => {
+                            setDirty(true);
+                            setMeals((prev) =>
+                              prev.map((m, i) => (i === mealIdx ? { ...m, name: e.target.value } : m)),
+                            );
+                          }}
+                        />
+                        <div className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[color-mix(in_oklab,var(--ink)_10%,transparent)] bg-white px-2 py-0.5">
+                          <Clock className="h-3 w-3 text-[var(--accent)]" />
+                          <input
+                            type="time"
+                            className="w-[62px] bg-transparent text-[11px] font-semibold text-[var(--ink)] outline-none"
+                            value={meal.time || ""}
+                            onChange={(e) => {
+                              setDirty(true);
+                              setMeals((prev) =>
+                                prev.map((m, i) => (i === mealIdx ? { ...m, time: e.target.value } : m)),
+                              );
+                            }}
+                          />
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        {mTotals && (
+                          <div className="flex items-center gap-1.5 text-[11px] tabular-nums">
+                            <span className="rounded-full bg-white px-2 py-0.5 font-bold text-[var(--brand)] border border-[color-mix(in_oklab,var(--brand)_20%,transparent)]">
+                              {Math.round(mTotals.energyKcal)} kcal
+                              {summary.total.energyKcal > 0 ? ` (${mealPct}%)` : ""}
+                            </span>
+                            <span className="hidden text-[var(--muted)] sm:inline">
+                              P{Math.round(mTotals.proteinG)} · C{Math.round(mTotals.carbsG)} · G{Math.round(mTotals.fatG)}
+                              {mTotals.fiberG > 0 ? ` · F${Math.round(mTotals.fiberG)}` : ""}
+                            </span>
+                          </div>
+                        )}
+
+                        <div className="flex items-center gap-0.5">
                           <button
                             type="button"
-                            className="text-red-700 underline"
-                            onClick={() => setMeals((prev) => prev.filter((_, i) => i !== mealIdx))}
+                            onClick={() => moveMeal(mealIdx, -1)}
+                            disabled={mealIdx === 0}
+                            className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[var(--muted)] hover:bg-white disabled:opacity-30"
+                            title="Subir refeição"
                           >
-                            Remover
+                            <ArrowUp className="h-3.5 w-3.5" />
                           </button>
-                        )}
+                          <button
+                            type="button"
+                            onClick={() => moveMeal(mealIdx, 1)}
+                            disabled={mealIdx === meals.length - 1}
+                            className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[var(--muted)] hover:bg-white disabled:opacity-30"
+                            title="Descer refeição"
+                          >
+                            <ArrowDown className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setExpandedMealNote((p) => ({ ...p, [mealIdx]: !p[mealIdx] }))}
+                            className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[var(--muted)] hover:bg-white"
+                            title="Observação da refeição"
+                          >
+                            <MessageSquareText className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => duplicateMeal(mealIdx)}
+                            className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[var(--muted)] hover:bg-white"
+                            title="Duplicar refeição"
+                          >
+                            <Copy className="h-3.5 w-3.5" />
+                          </button>
+                          {meals.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setDirty(true);
+                                setMeals((prev) => prev.filter((_, i) => i !== mealIdx));
+                              }}
+                              className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[var(--muted)] hover:bg-rose-50 hover:text-rose-700"
+                              title="Remover refeição"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
                       </div>
                     </div>
 
-                    <div className="mt-4 space-y-3">
-                      {meal.items.length === 0 && (
-                        <p className="text-xs text-[var(--muted)]">
-                          Clique na busca acima para adicionar alimentos a {meal.name}.
-                        </p>
-                      )}
-                      {meal.items.map((item, itemIdx) => (
-                        <div key={itemIdx} className="rounded-xl border bg-white p-3">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <p className="font-medium text-sm">{item.food.name}</p>
-                            <div className="flex items-center gap-2 text-xs">
-                              <button
-                                type="button"
-                                className="rounded-full bg-[var(--paper)] px-2.5 py-1 font-medium text-[var(--brand)]"
-                                onClick={() => openSubstitutions(mealIdx, itemIdx)}
-                              >
-                                Substituições ({item.substitutions.length})
-                              </button>
-                              <button
-                                type="button"
-                                className="text-red-700"
-                                onClick={() => removeItem(mealIdx, itemIdx)}
-                              >
-                                ×
-                              </button>
-                            </div>
+                    {!isCollapsed && (
+                      <>
+                        {meal.items.length === 0 ? (
+                          <div className="flex flex-col items-center justify-center gap-2 px-4 py-6 text-center text-xs text-[var(--muted)]">
+                            <p>Nenhum alimento em <strong>{meal.name}</strong>.</p>
+                            <button
+                              type="button"
+                              onClick={() => setPickerMealIdx(mealIdx)}
+                              className="btn btn-ghost btn-sm"
+                            >
+                              <Plus className="h-3.5 w-3.5" />
+                              Adicionar alimento
+                            </button>
                           </div>
+                        ) : (
+                          <>
+                            {/* Desktop Table View (md+) */}
+                            <div className="hidden overflow-x-auto md:block">
+                              <table className="w-full min-w-[760px] text-left text-xs">
+                                <thead className="border-b border-[color-mix(in_oklab,var(--ink)_6%,transparent)] bg-white text-[10px] font-bold uppercase tracking-wider text-[var(--muted)]">
+                                  <tr>
+                                    <th className="py-2 pl-4 pr-2">Alimento</th>
+                                    <th className="w-[78px] px-1.5 py-2">Qtd</th>
+                                    <th className="w-[170px] px-1.5 py-2">Medida caseira</th>
+                                    <th className="w-[54px] px-1.5 py-2 text-right">g</th>
+                                    <th className="w-[58px] px-1.5 py-2 text-right">Kcal</th>
+                                    <th className="w-[46px] px-1.5 py-2 text-right">P</th>
+                                    <th className="w-[46px] px-1.5 py-2 text-right">C</th>
+                                    <th className="w-[46px] px-1.5 py-2 text-right">G</th>
+                                    <th className="w-[42px] px-1.5 py-2 text-right">F</th>
+                                    <th className="w-[128px] py-2 pl-2 pr-3 text-right">Ações</th>
+                                  </tr>
+                                </thead>
+                                <tbody className="divide-y divide-[color-mix(in_oklab,var(--ink)_6%,transparent)] bg-white">
+                                  {meal.items.map((item, itemIdx) => {
+                                    const rowNut = nutrientsForGrams(item.food, item.grams);
+                                    const noteKey = `${mealIdx}-${itemIdx}`;
+                                    const noteOpen = expandedItemNote === noteKey;
+                                    return (
+                                      <FragmentRow
+                                        key={noteKey}
+                                        item={item}
+                                        itemIdx={itemIdx}
+                                        mealIdx={mealIdx}
+                                        mealCount={meals.length}
+                                        itemCount={meal.items.length}
+                                        rowNut={rowNut}
+                                        noteOpen={noteOpen}
+                                        onToggleNote={() => setExpandedItemNote(noteOpen ? null : noteKey)}
+                                        onUpdate={(patch) => updateItem(mealIdx, itemIdx, patch)}
+                                        onMove={(delta) => moveItem(mealIdx, itemIdx, delta)}
+                                        onOpenMoveMeal={() =>
+                                          setMoveItemCtx({ mealIdx, itemIdx, name: item.food.name })
+                                        }
+                                        onOpenSubs={() => openSubstitutions(mealIdx, itemIdx)}
+                                        onRemove={() => removeItem(mealIdx, itemIdx)}
+                                        onRemoveSub={(sIdx) =>
+                                          updateItem(mealIdx, itemIdx, {
+                                            substitutions: item.substitutions.filter((_, i) => i !== sIdx),
+                                          })
+                                        }
+                                      />
+                                    );
+                                  })}
+                                </tbody>
+                              </table>
+                            </div>
 
-                          <div className="mt-2 grid gap-2 sm:grid-cols-4">
+                            {/* Mobile Compact Card-Rows (< md) */}
+                            <div className="divide-y divide-[color-mix(in_oklab,var(--ink)_6%,transparent)] bg-white md:hidden">
+                              {meal.items.map((item, itemIdx) => {
+                                const rowNut = nutrientsForGrams(item.food, item.grams);
+                                return (
+                                  <div key={itemIdx} className="space-y-2 p-3.5">
+                                    <div className="flex items-start justify-between gap-2">
+                                      <div className="flex min-w-0 items-center gap-2.5">
+                                        <FoodThumbnail
+                                          src={item.food.imagePath}
+                                          alt={item.food.name}
+                                          category={item.food.category}
+                                          groupSlug={item.food.substitutionGroup?.slug}
+                                          size="sm"
+                                        />
+                                        <div className="min-w-0">
+                                          <p className="truncate text-sm font-medium text-[var(--ink)]">{item.food.name}</p>
+                                          <p className="text-[11px] tabular-nums text-[var(--muted)]">
+                                            {Math.round(item.grams)}g · <strong>{Math.round(rowNut.energyKcal)} kcal</strong> · P
+                                            {rowNut.proteinG} C{rowNut.carbsG} G{rowNut.fatG}
+                                          </p>
+                                        </div>
+                                      </div>
+                                      <button
+                                        type="button"
+                                        onClick={() => removeItem(mealIdx, itemIdx)}
+                                        className="rounded-lg p-1.5 text-[var(--muted)] hover:bg-rose-50 hover:text-rose-700"
+                                        aria-label="Remover item"
+                                      >
+                                        <Trash2 className="h-4 w-4" />
+                                      </button>
+                                    </div>
+
+                                    <div className="grid grid-cols-[84px_1fr] gap-2">
+                                      <input
+                                        type="number"
+                                        step="0.5"
+                                        min="0.5"
+                                        className="input !min-h-[38px] !py-1 text-sm tabular-nums"
+                                        value={item.quantity}
+                                        onChange={(e) => {
+                                          const q = Math.max(0.5, Number(e.target.value) || 0.5);
+                                          const g = item.measure ? Math.round(q * item.measure.grams) : q;
+                                          updateItem(mealIdx, itemIdx, { quantity: q, grams: g });
+                                        }}
+                                      />
+                                      <select
+                                        className="input !min-h-[38px] !py-1 text-sm"
+                                        value={item.measureId || "__grams__"}
+                                        onChange={(e) => {
+                                          const val = e.target.value;
+                                          if (val === "__grams__") {
+                                            updateItem(mealIdx, itemIdx, {
+                                              measureId: null,
+                                              measure: null,
+                                              quantity: item.grams,
+                                            });
+                                          } else {
+                                            const m = item.food.measures.find((x) => x.id === val) || null;
+                                            if (m) {
+                                              const q = Math.max(0.5, Math.round((item.grams / m.grams) * 2) / 2);
+                                              updateItem(mealIdx, itemIdx, {
+                                                measureId: m.id,
+                                                measure: m,
+                                                quantity: q,
+                                                grams: Math.round(q * m.grams),
+                                              });
+                                            }
+                                          }
+                                        }}
+                                      >
+                                        {item.food.measures.map((m) => (
+                                          <option key={m.id} value={m.id}>
+                                            {m.label} ({m.grams}g)
+                                          </option>
+                                        ))}
+                                        <option value="__grams__">Gramas (g)</option>
+                                      </select>
+                                    </div>
+
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      <button
+                                        type="button"
+                                        onClick={() => openSubstitutions(mealIdx, itemIdx)}
+                                        className="inline-flex items-center gap-1 rounded-full bg-[var(--paper)] px-2.5 py-1 text-[11px] font-semibold text-[var(--brand)]"
+                                      >
+                                        <ArrowLeftRight className="h-3 w-3" />
+                                        Trocas ({item.substitutions.length})
+                                      </button>
+                                      {meals.length > 1 && (
+                                        <button
+                                          type="button"
+                                          onClick={() => setMoveItemCtx({ mealIdx, itemIdx, name: item.food.name })}
+                                          className="inline-flex items-center gap-1 rounded-full bg-[var(--paper)] px-2.5 py-1 text-[11px] font-medium text-[var(--muted)]"
+                                        >
+                                          <FolderInput className="h-3 w-3" />
+                                          Mover
+                                        </button>
+                                      )}
+                                    </div>
+
+                                    {item.substitutions.length > 0 && (
+                                      <div className="flex flex-wrap gap-1.5">
+                                        {item.substitutions.map((s, sIdx) => (
+                                          <span
+                                            key={sIdx}
+                                            className="inline-flex items-center gap-1 rounded-full bg-[var(--paper)]/70 px-2 py-0.5 text-[11px]"
+                                          >
+                                            <FoodThumbnail src={s.food.imagePath} alt={s.food.name} category={s.food.category} size="xs" className="!h-4 !w-4 !rounded-full" />
+                                            {s.food.name}: {s.measure ? `${s.quantity}× ${s.measure.label}` : `${Math.round(s.grams)}g`}
+                                            <button
+                                              type="button"
+                                              className="ml-0.5 text-rose-700"
+                                              onClick={() =>
+                                                updateItem(mealIdx, itemIdx, {
+                                                  substitutions: item.substitutions.filter((_, i) => i !== sIdx),
+                                                })
+                                              }
+                                            >
+                                              ×
+                                            </button>
+                                          </span>
+                                        ))}
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </>
+                        )}
+
+                        {/* Meal Note (expanded only if toggled or non-empty) */}
+                        {showMealNote && (
+                          <div className="border-t border-[color-mix(in_oklab,var(--ink)_6%,transparent)] bg-[var(--paper)]/30 px-4 py-2">
                             <input
-                              type="number"
-                              step="0.5"
-                              min="0.5"
-                              className="input !py-1.5 text-sm"
-                              value={item.quantity}
+                              className="w-full bg-transparent text-xs text-[var(--ink)] outline-none placeholder:text-[var(--muted)]"
+                              placeholder="Observação desta refeição (ex.: preparar com pouco sal, tomar após treino…)"
+                              value={meal.notes || ""}
                               onChange={(e) => {
-                                const q = Math.max(0.5, Number(e.target.value) || 0.5);
-                                const g = item.measure ? Math.round(q * item.measure.grams) : q;
-                                updateItem(mealIdx, itemIdx, { quantity: q, grams: g });
+                                setDirty(true);
+                                setMeals((prev) =>
+                                  prev.map((m, i) => (i === mealIdx ? { ...m, notes: e.target.value } : m)),
+                                );
                               }}
                             />
-                            <select
-                              className="input !py-1.5 text-sm sm:col-span-2"
-                              value={item.measureId || "__grams__"}
-                              onChange={(e) => {
-                                const val = e.target.value;
-                                if (val === "__grams__") {
-                                  updateItem(mealIdx, itemIdx, { measureId: null, measure: null, quantity: item.grams });
-                                } else {
-                                  const m = item.food.measures.find((x) => x.id === val) || null;
-                                  if (m) {
-                                    const q = Math.max(0.5, Math.round((item.grams / m.grams) * 2) / 2);
-                                    updateItem(mealIdx, itemIdx, {
-                                      measureId: m.id,
-                                      measure: m,
-                                      quantity: q,
-                                      grams: Math.round(q * m.grams),
-                                    });
-                                  }
-                                }
-                              }}
-                            >
-                              {item.food.measures.map((m) => (
-                                <option key={m.id} value={m.id}>
-                                  {m.label} ({m.grams}g)
-                                </option>
-                              ))}
-                              <option value="__grams__">Gramas (g)</option>
-                            </select>
-                            <div className="flex items-center justify-end text-xs text-[var(--muted)]">
-                              {Math.round(item.grams)}g · {Math.round((item.food.energyKcal * item.grams) / 100)} kcal
-                            </div>
                           </div>
+                        )}
 
-                          {item.substitutions.length > 0 && (
-                            <div className="mt-2 flex flex-wrap gap-1.5">
-                              {item.substitutions.map((s, sIdx) => (
-                                <span
-                                  key={sIdx}
-                                  className="inline-flex items-center gap-1 rounded-full bg-[var(--paper)] px-2.5 py-0.5 text-xs"
-                                >
-                                  ↔ {s.food.name}: {s.measure ? `${s.quantity}× ${s.measure.label}` : `${Math.round(s.grams)}g`}
-                                  <button
-                                    type="button"
-                                    className="ml-1 text-red-700"
-                                    onClick={() =>
-                                      updateItem(mealIdx, itemIdx, {
-                                        substitutions: item.substitutions.filter((_, i) => i !== sIdx),
-                                      })
-                                    }
-                                  >
-                                    ×
-                                  </button>
-                                </span>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  </div>
+                        {/* Inline Contextual Add Bar */}
+                        {meal.items.length > 0 && (
+                          <div className="flex items-center justify-between border-t border-[color-mix(in_oklab,var(--ink)_6%,transparent)] bg-[var(--paper)]/35 px-4 py-2">
+                            <button
+                              type="button"
+                              onClick={() => setPickerMealIdx(mealIdx)}
+                              className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--brand)] hover:underline"
+                            >
+                              <Plus className="h-3.5 w-3.5" />
+                              Adicionar alimento em {meal.name}
+                            </button>
+                            <span className="text-[11px] tabular-nums text-[var(--muted)]">
+                              {meal.items.length} item(ns)
+                            </span>
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </section>
                 );
               })}
 
-              <div className="card p-5">
-                <label className="text-xs font-semibold uppercase tracking-wider text-[var(--muted)]">
+              {/* Add Meal Preset Strip */}
+              <div className="card flex flex-wrap items-center gap-2 p-3.5">
+                <button type="button" onClick={() => addMeal()} className="btn btn-primary btn-sm">
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>Nova refeição</span>
+                </button>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {MEAL_PRESETS.filter((p) => !meals.some((m) => m.name.toLowerCase() === p.name.toLowerCase())).map(
+                    (preset) => (
+                      <button
+                        key={preset.name}
+                        type="button"
+                        onClick={() => addMeal(preset)}
+                        className="rounded-full border border-[color-mix(in_oklab,var(--ink)_10%,transparent)] bg-[var(--paper)]/60 px-2.5 py-1 text-[11px] font-medium text-[var(--ink)] hover:bg-white"
+                      >
+                        + {preset.name}
+                      </button>
+                    ),
+                  )}
+                </div>
+              </div>
+
+              {/* General Notes */}
+              <div className="card p-4 sm:p-5">
+                <label className="text-xs font-bold uppercase tracking-wider text-[var(--muted)]">
                   Orientações gerais do plano
                 </label>
                 <textarea
-                  className="input mt-2 min-h-24"
+                  className="input mt-2 min-h-20 text-sm"
                   placeholder="Ex.: Priorizar temperos naturais, mastigar bem, ajustar horários conforme treino…"
                   value={notes}
-                  onChange={(e) => setNotes(e.target.value)}
+                  onChange={(e) => {
+                    setNotes(e.target.value);
+                    setDirty(true);
+                  }}
                 />
               </div>
             </>
           )}
 
           {tab === "shopping" && (
-            <div className="card p-6 space-y-4">
-              <div className="flex items-center justify-between">
+            <div className="card space-y-4 p-5 sm:p-6">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="font-heading text-2xl">Lista de compras automática</h2>
-                <div className="flex gap-2">
+                <div className="flex gap-1.5">
                   {[7, 14, 30].map((d) => (
                     <button
                       key={d}
                       type="button"
-                      className={`btn !px-3 !py-1 text-xs ${shopDays === d ? "btn-primary" : "btn-ghost"}`}
+                      className={`btn btn-sm ${shopDays === d ? "btn-primary" : "btn-outline"}`}
                       onClick={() => setShopDays(d)}
                     >
                       {d} dias
@@ -638,18 +1165,20 @@ export function MealPlanBuilder({ planId, patientId, patientName, patientWeightK
               </div>
               {shoppingList.map((group) => (
                 <div key={group.category}>
-                  <h3 className="text-sm font-semibold text-[var(--accent)]">{group.category}</h3>
-                  <ul className="mt-1 space-y-1 text-sm">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--accent)]">{group.category}</h3>
+                  <ul className="mt-1 divide-y divide-[color-mix(in_oklab,var(--ink)_6%,transparent)] text-sm">
                     {group.items.map((it) => (
-                      <li key={it.foodId} className="flex justify-between border-b py-1">
+                      <li key={it.foodId} className="flex justify-between py-1.5">
                         <span>{it.name}</span>
-                        <span className="font-medium">{it.displayAmount}</span>
+                        <span className="font-semibold tabular-nums">{it.displayAmount}</span>
                       </li>
                     ))}
                   </ul>
                 </div>
               ))}
-              {shoppingList.length === 0 && <p className="text-sm text-[var(--muted)]">Adicione alimentos ao plano primeiro.</p>}
+              {shoppingList.length === 0 && (
+                <p className="text-sm text-[var(--muted)]">Adicione alimentos ao plano primeiro.</p>
+              )}
             </div>
           )}
 
@@ -657,146 +1186,655 @@ export function MealPlanBuilder({ planId, patientId, patientName, patientWeightK
             <div className="space-y-4">
               {recipes.length === 0 && (
                 <div className="card p-6 text-sm text-[var(--muted)]">
-                  Nenhuma receita gerada ainda. Clique em <strong>Gerar receitas IA</strong> para criar receitas usando os ingredientes deste plano.
+                  Nenhuma receita gerada ainda. Clique em <strong>Gerar receitas IA</strong> para criar receitas com os ingredientes deste plano.
                 </div>
               )}
               {recipes.map((r, i) => (
                 <div key={i} className="card p-5">
-                  <div className="flex items-baseline justify-between">
+                  <div className="flex items-baseline justify-between gap-2">
                     <h3 className="font-heading text-xl">{r.title}</h3>
                     <span className="text-xs text-[var(--muted)]">{r.prepTimeMin} min</span>
                   </div>
-                  <p className="mt-2 text-xs font-semibold uppercase text-[var(--muted)]">Ingredientes</p>
+                  <p className="mt-2 text-xs font-bold uppercase text-[var(--muted)]">Ingredientes</p>
                   <ul className="mt-1 list-disc pl-5 text-sm">
                     {r.ingredients.map((ing, ii) => (
                       <li key={ii}>{ing}</li>
                     ))}
                   </ul>
-                  <p className="mt-3 text-xs font-semibold uppercase text-[var(--muted)]">Modo de preparo</p>
-                  <ol className="mt-1 list-decimal pl-5 text-sm space-y-1">
+                  <p className="mt-3 text-xs font-bold uppercase text-[var(--muted)]">Modo de preparo</p>
+                  <ol className="mt-1 list-decimal space-y-1 pl-5 text-sm">
                     {r.steps.map((st, si) => (
                       <li key={si}>{st}</li>
                     ))}
                   </ol>
-                  {r.tip && <p className="mt-2 text-xs text-[var(--brand)]">Dica: {r.tip}</p>}
+                  {r.tip && <p className="mt-2 text-xs font-medium text-[var(--brand)]">Dica: {r.tip}</p>}
                 </div>
               ))}
             </div>
           )}
         </div>
 
-        {/* Sticky sidebar with real-time targets */}
-        <aside className="space-y-4 lg:sticky lg:top-6 lg:self-start">
-          <div className="card p-5 space-y-4">
-            <h2 className="font-heading text-xl">Resumo nutricional</h2>
+        {/* Sticky Sidebar: Real-Time Nutrition Summary & Collapsible Targets */}
+        <aside className="space-y-3.5 xl:sticky xl:top-5 xl:self-start">
+          <div className="card space-y-4 p-4 sm:p-5">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="font-heading text-lg">Resumo nutricional</h2>
+              <span className="text-[11px] font-semibold text-[var(--muted)]">{waterMl} ml água</span>
+            </div>
 
-            {[
-              { label: "Energia", val: Math.round(summary.total.energyKcal), target: targetKcal, unit: "kcal" },
-              { label: `Proteína (${summary.macroPct.protein}%)`, val: Math.round(summary.total.proteinG), target: targetProteinG, unit: "g" },
-              { label: `Carboidrato (${summary.macroPct.carbs}%)`, val: Math.round(summary.total.carbsG), target: targetCarbsG, unit: "g" },
-              { label: `Gordura (${summary.macroPct.fat}%)`, val: Math.round(summary.total.fatG), target: targetFatG, unit: "g" },
-            ].map((row) => {
-              const pct = row.target > 0 ? Math.min(130, Math.round((row.val / row.target) * 100)) : 0;
-              return (
-                <div key={row.label}>
-                  <div className="flex justify-between text-xs">
-                    <span>{row.label}</span>
-                    <span className="font-semibold">
-                      {row.val} / {Math.round(row.target)} {row.unit}
-                    </span>
+            <div className="space-y-3">
+              {[
+                { label: "Energia", val: Math.round(summary.total.energyKcal), target: targetKcal, unit: "kcal" },
+                {
+                  label: `Proteína (${summary.macroPct.protein}%)`,
+                  val: Math.round(summary.total.proteinG),
+                  target: targetProteinG,
+                  unit: "g",
+                },
+                {
+                  label: `Carboidrato (${summary.macroPct.carbs}%)`,
+                  val: Math.round(summary.total.carbsG),
+                  target: targetCarbsG,
+                  unit: "g",
+                },
+                {
+                  label: `Gordura (${summary.macroPct.fat}%)`,
+                  val: Math.round(summary.total.fatG),
+                  target: targetFatG,
+                  unit: "g",
+                },
+              ].map((row) => {
+                const pct = row.target > 0 ? Math.min(130, Math.round((row.val / row.target) * 100)) : 0;
+                const over = pct > 108;
+                return (
+                  <div key={row.label}>
+                    <div className="flex justify-between text-xs tabular-nums">
+                      <span className="text-[var(--muted)]">{row.label}</span>
+                      <span className={`font-semibold ${over ? "text-[var(--accent)]" : "text-[var(--ink)]"}`}>
+                        {row.val} / {Math.round(row.target)} {row.unit}
+                      </span>
+                    </div>
+                    <div className="mt-1 h-2 overflow-hidden rounded-full bg-[var(--paper)]">
+                      <div
+                        className="h-full rounded-full transition-all duration-200"
+                        style={{
+                          width: `${Math.min(100, pct)}%`,
+                          background: over ? "var(--accent)" : "var(--brand)",
+                        }}
+                      />
+                    </div>
                   </div>
-                  <div className="mt-1 h-2 overflow-hidden rounded-full bg-[var(--paper)]">
-                    <div
-                      className="h-full rounded-full"
-                      style={{
-                        width: `${Math.min(100, pct)}%`,
-                        background: pct > 110 ? "var(--accent)" : "var(--brand)",
-                      }}
-                    />
-                  </div>
-                </div>
-              );
-            })}
+                );
+              })}
+            </div>
+
+            {/* Calorie distribution by meal */}
+            {meals.length > 0 && summary.total.energyKcal > 0 && (
+              <div className="space-y-1.5 border-t border-[color-mix(in_oklab,var(--ink)_7%,transparent)] pt-3">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-[var(--muted)]">
+                  Distribuição por refeição
+                </p>
+                {meals.map((m, idx) => {
+                  const kcal = Math.round(summary.byMeal[idx]?.totals.energyKcal || 0);
+                  const pct = Math.round((kcal / totalKcalActual) * 100);
+                  return (
+                    <div key={idx} className="flex items-center justify-between gap-2 text-[11px] tabular-nums">
+                      <span className="truncate text-[var(--muted)]">{m.name}</span>
+                      <span className="shrink-0 font-medium text-[var(--ink)]">
+                        {kcal} kcal ({pct}%)
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
 
             {summary.perKg && (
-              <div className="rounded-xl bg-[var(--paper)] p-3 text-xs space-y-1">
-                <p className="font-semibold">Relativo ao peso ({patientWeightKg} kg)</p>
-                <p>
-                  P: {summary.perKg.protein} g/kg · C: {summary.perKg.carbs} g/kg · G: {summary.perKg.fat} g/kg
+              <div className="rounded-xl bg-[var(--paper)] px-3 py-2 text-[11px] tabular-nums">
+                <p className="font-semibold text-[var(--ink)]">Por kg ({patientWeightKg} kg)</p>
+                <p className="text-[var(--muted)]">
+                  P {summary.perKg.protein} · C {summary.perKg.carbs} · G {summary.perKg.fat} g/kg
                 </p>
               </div>
             )}
 
-            <div className="border-t pt-3 text-xs text-[var(--muted)] space-y-1">
-              <p>Fibras: {Math.round(summary.total.fiberG)} g · Sódio: {Math.round(summary.total.sodiumMg)} mg</p>
-              <p>Cálcio: {Math.round(summary.total.calciumMg)} mg · Ferro: {summary.total.ironMg.toFixed(1)} mg</p>
-              <p>Potássio: {Math.round(summary.total.potassiumMg)} mg · Vit. C: {Math.round(summary.total.vitaminCMg)} mg</p>
+            <div className="space-y-1 border-t border-[color-mix(in_oklab,var(--ink)_7%,transparent)] pt-3 text-[11px] tabular-nums text-[var(--muted)]">
+              <p>
+                Fibras: {Math.round(summary.total.fiberG)} g · Sódio: {Math.round(summary.total.sodiumMg)} mg
+              </p>
+              <p>
+                Cálcio: {Math.round(summary.total.calciumMg)} mg · Ferro: {summary.total.ironMg.toFixed(1)} mg
+              </p>
+              <p>
+                Potássio: {Math.round(summary.total.potassiumMg)} mg · Vit. C: {Math.round(summary.total.vitaminCMg)} mg
+              </p>
             </div>
           </div>
 
-          <div className="card p-5 space-y-2 text-xs">
-            <p className="font-semibold">Metas do plano</p>
-            <div className="grid grid-cols-2 gap-2">
-              <label>
-                Kcal
-                <input type="number" className="input !py-1 mt-1" value={targetKcal} onChange={(e) => setTargetKcal(Number(e.target.value))} />
-              </label>
-              <label>
-                Água (ml)
-                <input type="number" className="input !py-1 mt-1" value={waterMl} onChange={(e) => setWaterMl(Number(e.target.value))} />
-              </label>
-              <label>
-                Proteína (g)
-                <input type="number" className="input !py-1 mt-1" value={targetProteinG} onChange={(e) => setTargetProteinG(Number(e.target.value))} />
-              </label>
-              <label>
-                Carbo (g)
-                <input type="number" className="input !py-1 mt-1" value={targetCarbsG} onChange={(e) => setTargetCarbsG(Number(e.target.value))} />
-              </label>
-              <label>
-                Gordura (g)
-                <input type="number" className="input !py-1 mt-1" value={targetFatG} onChange={(e) => setTargetFatG(Number(e.target.value))} />
-              </label>
-            </div>
+          {/* Collapsible Targets Editor */}
+          <div className="card overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setTargetsOpen((v) => !v)}
+              className="flex w-full items-center justify-between px-4 py-3 text-left text-xs font-semibold text-[var(--ink)] hover:bg-[var(--paper)]/45"
+            >
+              <span>Editar metas do plano</span>
+              <ChevronDown className={`h-4 w-4 text-[var(--muted)] transition ${targetsOpen ? "rotate-180" : ""}`} />
+            </button>
+            {targetsOpen && (
+              <div className="space-y-3 border-t border-[color-mix(in_oklab,var(--ink)_7%,transparent)] p-4 text-xs">
+                {latestCalculation && (
+                  <button
+                    type="button"
+                    onClick={applyLatestCalc}
+                    className="btn btn-ghost btn-sm w-full !text-xs"
+                  >
+                    Aplicar último cálculo ({Math.round(latestCalculation.targetKcal)} kcal)
+                  </button>
+                )}
+
+                <div className="flex items-center justify-between gap-1 rounded-lg bg-[var(--paper)] p-1">
+                  {(
+                    [
+                      ["g", "Gramas"],
+                      ["pct", "% Kcal"],
+                      ...(patientWeightKg ? [["gkg", "g/kg"]] : []),
+                    ] as Array<["g" | "gkg" | "pct", string]>
+                  ).map(([mode, label]) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      onClick={() => setMacroUnitMode(mode)}
+                      className={`flex-1 rounded-md py-1 text-[11px] font-semibold transition ${
+                        macroUnitMode === mode ? "bg-white text-[var(--ink)] shadow-xs" : "text-[var(--muted)]"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="space-y-1">
+                    <span className="text-[var(--muted)]">Kcal</span>
+                    <input
+                      type="number"
+                      className="input !min-h-[36px] !py-1 text-xs tabular-nums"
+                      value={targetKcal}
+                      onChange={(e) => {
+                        setTargetKcal(Number(e.target.value) || 0);
+                        setDirty(true);
+                      }}
+                    />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="text-[var(--muted)]">Água (ml)</span>
+                    <input
+                      type="number"
+                      className="input !min-h-[36px] !py-1 text-xs tabular-nums"
+                      value={waterMl}
+                      onChange={(e) => {
+                        setWaterMl(Number(e.target.value) || 0);
+                        setDirty(true);
+                      }}
+                    />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="text-[var(--muted)]">Proteína ({macroUnitMode === "pct" ? "%" : macroUnitMode === "gkg" ? "g/kg" : "g"})</span>
+                    <input
+                      type="number"
+                      step={macroUnitMode === "gkg" ? "0.1" : "1"}
+                      className="input !min-h-[36px] !py-1 text-xs tabular-nums"
+                      value={displayMacroTarget("protein", targetProteinG)}
+                      onChange={(e) => updateMacroFromUnit("protein", Number(e.target.value))}
+                    />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="text-[var(--muted)]">Carbo ({macroUnitMode === "pct" ? "%" : macroUnitMode === "gkg" ? "g/kg" : "g"})</span>
+                    <input
+                      type="number"
+                      step={macroUnitMode === "gkg" ? "0.1" : "1"}
+                      className="input !min-h-[36px] !py-1 text-xs tabular-nums"
+                      value={displayMacroTarget("carbs", targetCarbsG)}
+                      onChange={(e) => updateMacroFromUnit("carbs", Number(e.target.value))}
+                    />
+                  </label>
+                  <label className="col-span-2 space-y-1">
+                    <span className="text-[var(--muted)]">Gordura ({macroUnitMode === "pct" ? "%" : macroUnitMode === "gkg" ? "g/kg" : "g"})</span>
+                    <input
+                      type="number"
+                      step={macroUnitMode === "gkg" ? "0.1" : "1"}
+                      className="input !min-h-[36px] !py-1 text-xs tabular-nums"
+                      value={displayMacroTarget("fat", targetFatG)}
+                      onChange={(e) => updateMacroFromUnit("fat", Number(e.target.value))}
+                    />
+                  </label>
+                </div>
+              </div>
+            )}
           </div>
         </aside>
       </div>
 
-      {subModal && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 backdrop-blur-[2px] sm:items-center sm:p-4">
-          <div className="animate-sheet-up pb-safe card max-h-[85dvh] w-full max-w-lg overflow-y-auto rounded-t-[1.75rem] rounded-b-none p-5 sm:rounded-3xl sm:p-6">
-            <div className="flex items-start justify-between">
-              <div>
-                <h3 className="font-heading text-xl">Substituições automáticas</h3>
-                <p className="text-xs text-[var(--muted)]">Baseado em: {subModal.sourceName}</p>
-              </div>
-              <button type="button" className="text-lg" onClick={() => setSubModal(null)}>
-                ×
-              </button>
-            </div>
-            <div className="mt-4 space-y-2">
-              {subModal.suggestions.map((s) => (
-                <div key={s.foodId} className="flex items-center justify-between gap-2 rounded-xl border bg-white p-3 text-sm">
-                  <div>
-                    <p className="font-medium">{s.foodName}</p>
-                    <p className="text-xs text-[var(--muted)]">
-                      {s.measure ? `${s.measure.quantity} × ${s.measure.label} (${Math.round(s.grams)}g)` : `${Math.round(s.grams)}g`} ·
-                      diferença {s.deltaPct > 0 ? "+" : ""}
-                      {s.deltaPct}%
-                    </p>
-                  </div>
-                  <button type="button" className="btn btn-primary !px-3 !py-1 text-xs" onClick={() => addSubstitution(s)}>
-                    + Adicionar
-                  </button>
-                </div>
+      {/* Modal: Contextual Food Picker (with photos!) */}
+      <ResponsiveDialog
+        open={pickerMealIdx !== null}
+        onClose={() => setPickerMealIdx(null)}
+        variant="modal"
+        size="xl"
+        title={`Adicionar em ${pickerMealIdx !== null ? meals[pickerMealIdx]?.name || "Refeição" : "Refeição"}`}
+        description="Clique no alimento para adicionar imediatamente. Você pode adicionar vários seguidos."
+        footer={
+          <button type="button" className="btn btn-primary btn-sm" onClick={() => setPickerMealIdx(null)}>
+            Concluir
+          </button>
+        }
+      >
+        <div className="space-y-3.5">
+          {meals.length > 1 && pickerMealIdx !== null && (
+            <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5">
+              {meals.map((m, idx) => (
+                <button
+                  key={idx}
+                  type="button"
+                  onClick={() => setPickerMealIdx(idx)}
+                  className={`shrink-0 rounded-full border px-3 py-1 text-xs font-semibold transition ${
+                    pickerMealIdx === idx
+                      ? "border-[var(--brand)] bg-[var(--brand)] text-white"
+                      : "border-[color-mix(in_oklab,var(--ink)_10%,transparent)] bg-white text-[var(--ink)]"
+                  }`}
+                >
+                  {m.name} ({m.items.length})
+                </button>
               ))}
-              {subModal.suggestions.length === 0 && (
-                <p className="text-sm text-[var(--muted)]">Sem equivalentes cadastrados neste grupo.</p>
-              )}
             </div>
+          )}
+
+          <div className="flex flex-wrap gap-2">
+            <div className="relative flex-1 min-w-[200px]">
+              <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--muted)]" />
+              <input
+                ref={searchInputRef}
+                className="input !pl-10"
+                placeholder="Buscar alimento (arroz, frango, ovo, banana, aipim…)"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+              />
+            </div>
+            <select
+              className="input !w-full sm:!w-40"
+              value={searchSource}
+              onChange={(e) => setSearchSource(e.target.value)}
+            >
+              <option value="">Todas as fontes</option>
+              <option value="TACO">TACO</option>
+              <option value="IBGE">IBGE</option>
+              <option value="CUSTOM">Próprios</option>
+              <option value="OFF">Open Food Facts</option>
+              <option value="USDA">USDA</option>
+            </select>
+          </div>
+
+          <div className="divide-y divide-[color-mix(in_oklab,var(--ink)_6%,transparent)] overflow-hidden rounded-2xl border border-[color-mix(in_oklab,var(--ink)_10%,transparent)] bg-white">
+            {searching && <p className="p-4 text-center text-xs text-[var(--muted)]">Buscando na base nutricional…</p>}
+            {!searching && searchResults.length === 0 && (
+              <p className="p-6 text-center text-xs text-[var(--muted)]">Nenhum alimento encontrado.</p>
+            )}
+            {!searching &&
+              searchResults.map((f) => {
+                const added = recentlyAddedIds.includes(f.id);
+                return (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => addFoodToMeal(f)}
+                    className="flex w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left transition hover:bg-[var(--paper)]/65"
+                  >
+                    <div className="flex min-w-0 items-center gap-3">
+                      <FoodThumbnail
+                        src={f.imagePath}
+                        alt={f.name}
+                        category={f.category}
+                        groupSlug={f.substitutionGroup?.slug}
+                        size="sm"
+                      />
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-medium text-[var(--ink)]">
+                          {f.name}{" "}
+                          <span className="ml-1 rounded-full bg-[var(--paper)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--muted)]">
+                            {f.source}
+                          </span>
+                        </p>
+                        <p className="truncate text-xs text-[var(--muted)]">
+                          {f.measures[0] ? `${f.measures[0].label} (${f.measures[0].grams}g)` : "100g"} ·{" "}
+                          {Math.round(f.energyKcal)} kcal · P{Math.round(f.proteinG)} C{Math.round(f.carbsG)} G
+                          {Math.round(f.fatG)}
+                        </p>
+                      </div>
+                    </div>
+                    <span
+                      className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full ${
+                        added
+                          ? "bg-emerald-50 text-emerald-700"
+                          : "bg-[color-mix(in_oklab,var(--brand)_12%,transparent)] text-[var(--brand)]"
+                      }`}
+                    >
+                      {added ? <Check className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
+                    </span>
+                  </button>
+                );
+              })}
           </div>
         </div>
-      )}
+      </ResponsiveDialog>
+
+      {/* Modal: Substitutions (with photos!) */}
+      <ResponsiveDialog
+        open={Boolean(subModal)}
+        onClose={() => setSubModal(null)}
+        size="md"
+        title="Substituições automáticas"
+        description={subModal ? `Equivalentes nutricionais para: ${subModal.sourceName}` : undefined}
+      >
+        <div className="space-y-2">
+          {subModal?.suggestions.map((s) => (
+            <div
+              key={s.foodId}
+              className="flex items-center justify-between gap-3 rounded-2xl border border-[color-mix(in_oklab,var(--ink)_8%,transparent)] bg-white p-3 text-sm"
+            >
+              <div className="flex min-w-0 items-center gap-3">
+                <FoodThumbnail src={s.imagePath} alt={s.foodName} category={s.category} size="sm" />
+                <div className="min-w-0">
+                  <p className="truncate font-medium text-[var(--ink)]">{s.foodName}</p>
+                  <p className="text-xs text-[var(--muted)]">
+                    {s.measure
+                      ? `${s.measure.quantity} × ${s.measure.label} (${Math.round(s.grams)}g)`
+                      : `${Math.round(s.grams)}g`}{" "}
+                    · diferença {s.deltaPct > 0 ? "+" : ""}
+                    {s.deltaPct}%
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm shrink-0"
+                onClick={() => addSubstitution(s)}
+              >
+                + Adicionar
+              </button>
+            </div>
+          ))}
+          {subModal && subModal.suggestions.length === 0 && (
+            <p className="py-4 text-center text-sm text-[var(--muted)]">Sem equivalentes cadastrados neste grupo.</p>
+          )}
+        </div>
+      </ResponsiveDialog>
+
+      {/* Modal: Move Item Between Meals */}
+      <ResponsiveDialog
+        open={Boolean(moveItemCtx)}
+        onClose={() => setMoveItemCtx(null)}
+        size="sm"
+        title="Mover alimento"
+        description={moveItemCtx ? `Escolha a refeição de destino para "${moveItemCtx.name}"` : undefined}
+      >
+        <div className="space-y-1.5">
+          {meals.map((m, idx) => (
+            <button
+              key={idx}
+              type="button"
+              disabled={idx === moveItemCtx?.mealIdx}
+              onClick={() => moveItemCtx && transferItemToMeal(moveItemCtx.mealIdx, moveItemCtx.itemIdx, idx)}
+              className="flex w-full items-center justify-between rounded-xl border border-[color-mix(in_oklab,var(--ink)_8%,transparent)] bg-white px-3.5 py-2.5 text-left text-sm transition hover:bg-[var(--paper)] disabled:opacity-45"
+            >
+              <span className="font-medium">{m.name}</span>
+              <span className="text-xs text-[var(--muted)]">
+                {idx === moveItemCtx?.mealIdx ? "Atual" : `${m.items.length} item(ns)`}
+              </span>
+            </button>
+          ))}
+        </div>
+      </ResponsiveDialog>
+
+      {/* Modal: Apply Template */}
+      <ResponsiveDialog
+        open={templateModalOpen}
+        onClose={() => setTemplateModalOpen(false)}
+        size="md"
+        title="Aplicar template"
+        description="Substitui as refeições atuais pelas refeições do modelo selecionado (você pode revisar antes de salvar)."
+      >
+        <div className="space-y-2">
+          {templates.map((tpl) => (
+            <div
+              key={tpl.id}
+              className="flex items-center justify-between gap-3 rounded-2xl border border-[color-mix(in_oklab,var(--ink)_8%,transparent)] bg-white p-3.5"
+            >
+              <div className="min-w-0">
+                <p className="truncate text-sm font-semibold text-[var(--ink)]">{tpl.title}</p>
+                <p className="text-xs text-[var(--muted)]">
+                  {tpl.mealsCount} refeição(ões) · {tpl.targetKcal ? `${Math.round(tpl.targetKcal)} kcal` : "Sem meta"}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={applyingTemplate}
+                onClick={() => applyTemplate(tpl.id)}
+                className="btn btn-primary btn-sm shrink-0"
+              >
+                {applyingTemplate ? "Aplicando…" : "Aplicar"}
+              </button>
+            </div>
+          ))}
+        </div>
+      </ResponsiveDialog>
     </div>
+  );
+}
+
+function FragmentRow({
+  item,
+  itemIdx,
+  mealCount,
+  itemCount,
+  rowNut,
+  noteOpen,
+  onToggleNote,
+  onUpdate,
+  onMove,
+  onOpenMoveMeal,
+  onOpenSubs,
+  onRemove,
+  onRemoveSub,
+}: {
+  item: BuilderMealItem;
+  itemIdx: number;
+  mealIdx: number;
+  mealCount: number;
+  itemCount: number;
+  rowNut: ReturnType<typeof nutrientsForGrams>;
+  noteOpen: boolean;
+  onToggleNote: () => void;
+  onUpdate: (patch: Partial<BuilderMealItem>) => void;
+  onMove: (delta: -1 | 1) => void;
+  onOpenMoveMeal: () => void;
+  onOpenSubs: () => void;
+  onRemove: () => void;
+  onRemoveSub: (subIdx: number) => void;
+}) {
+  const hasSubsOrNote = item.substitutions.length > 0 || Boolean(item.notes) || noteOpen;
+
+  return (
+    <>
+      <tr className="group transition hover:bg-[var(--paper)]/35">
+        <td className="py-2 pl-4 pr-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <FoodThumbnail
+              src={item.food.imagePath}
+              alt={item.food.name}
+              category={item.food.category}
+              groupSlug={item.food.substitutionGroup?.slug}
+              size="xs"
+            />
+            <div className="min-w-0">
+              <p className="truncate text-[13px] font-medium text-[var(--ink)]">{item.food.name}</p>
+            </div>
+          </div>
+        </td>
+        <td className="px-1.5 py-2">
+          <input
+            type="number"
+            step="0.5"
+            min="0.5"
+            className="w-full rounded-lg border border-[color-mix(in_oklab,var(--ink)_12%,transparent)] bg-[var(--paper)]/40 px-2 py-1 text-xs font-medium tabular-nums outline-none focus:border-[var(--brand)] focus:bg-white"
+            value={item.quantity}
+            onChange={(e) => {
+              const q = Math.max(0.5, Number(e.target.value) || 0.5);
+              const g = item.measure ? Math.round(q * item.measure.grams) : q;
+              onUpdate({ quantity: q, grams: g });
+            }}
+          />
+        </td>
+        <td className="px-1.5 py-2">
+          <select
+            className="w-full rounded-lg border border-[color-mix(in_oklab,var(--ink)_12%,transparent)] bg-[var(--paper)]/40 px-2 py-1 text-xs outline-none focus:border-[var(--brand)] focus:bg-white"
+            value={item.measureId || "__grams__"}
+            onChange={(e) => {
+              const val = e.target.value;
+              if (val === "__grams__") {
+                onUpdate({ measureId: null, measure: null, quantity: item.grams });
+              } else {
+                const m = item.food.measures.find((x) => x.id === val) || null;
+                if (m) {
+                  const q = Math.max(0.5, Math.round((item.grams / m.grams) * 2) / 2);
+                  onUpdate({ measureId: m.id, measure: m, quantity: q, grams: Math.round(q * m.grams) });
+                }
+              }
+            }}
+          >
+            {item.food.measures.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.label} ({m.grams}g)
+              </option>
+            ))}
+            <option value="__grams__">Gramas (g)</option>
+          </select>
+        </td>
+        <td className="px-1.5 py-2 text-right tabular-nums text-[var(--muted)]">{Math.round(item.grams)}</td>
+        <td className="px-1.5 py-2 text-right font-semibold tabular-nums text-[var(--ink)]">
+          {Math.round(rowNut.energyKcal)}
+        </td>
+        <td className="px-1.5 py-2 text-right tabular-nums text-[var(--muted)]">{rowNut.proteinG.toFixed(1)}</td>
+        <td className="px-1.5 py-2 text-right tabular-nums text-[var(--muted)]">{rowNut.carbsG.toFixed(1)}</td>
+        <td className="px-1.5 py-2 text-right tabular-nums text-[var(--muted)]">{rowNut.fatG.toFixed(1)}</td>
+        <td className="px-1.5 py-2 text-right tabular-nums text-[var(--muted)]">{rowNut.fiberG.toFixed(1)}</td>
+        <td className="py-2 pl-2 pr-3">
+          <div className="flex items-center justify-end gap-0.5">
+            <button
+              type="button"
+              onClick={onOpenSubs}
+              className={`inline-flex h-7 items-center gap-0.5 rounded-lg px-1.5 text-[11px] font-semibold transition ${
+                item.substitutions.length > 0
+                  ? "bg-[color-mix(in_oklab,var(--brand)_10%,transparent)] text-[var(--brand)]"
+                  : "text-[var(--muted)] hover:bg-[var(--paper)]"
+              }`}
+              title="Substituições"
+            >
+              <ArrowRightLeft className="h-3.5 w-3.5" />
+              {item.substitutions.length > 0 && <span>{item.substitutions.length}</span>}
+            </button>
+            <button
+              type="button"
+              onClick={onToggleNote}
+              className={`inline-flex h-7 w-7 items-center justify-center rounded-lg transition ${
+                item.notes || noteOpen ? "text-[var(--brand)] bg-[var(--paper)]" : "text-[var(--muted)] hover:bg-[var(--paper)]"
+              }`}
+              title="Nota do item"
+            >
+              <MessageSquareText className="h-3.5 w-3.5" />
+            </button>
+            {mealCount > 1 && (
+              <button
+                type="button"
+                onClick={onOpenMoveMeal}
+                className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[var(--muted)] hover:bg-[var(--paper)]"
+                title="Mover para outra refeição"
+              >
+                <FolderInput className="h-3.5 w-3.5" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => onMove(-1)}
+              disabled={itemIdx === 0}
+              className="hidden h-6 w-6 items-center justify-center rounded text-[var(--muted)] hover:bg-[var(--paper)] disabled:opacity-25 lg:inline-flex"
+              title="Subir"
+            >
+              <ArrowUp className="h-3 w-3" />
+            </button>
+            <button
+              type="button"
+              onClick={() => onMove(1)}
+              disabled={itemIdx === itemCount - 1}
+              className="hidden h-6 w-6 items-center justify-center rounded text-[var(--muted)] hover:bg-[var(--paper)] disabled:opacity-25 lg:inline-flex"
+              title="Descer"
+            >
+              <ArrowDown className="h-3 w-3" />
+            </button>
+            <button
+              type="button"
+              onClick={onRemove}
+              className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[var(--muted)] hover:bg-rose-50 hover:text-rose-700"
+              title="Remover item"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </td>
+      </tr>
+
+      {hasSubsOrNote && (
+        <tr className="bg-[var(--paper)]/25">
+          <td colSpan={10} className="px-4 py-1.5 pl-12">
+            <div className="flex flex-wrap items-center gap-2">
+              {item.substitutions.map((s, sIdx) => (
+                <span
+                  key={sIdx}
+                  className="inline-flex items-center gap-1 rounded-full border border-[color-mix(in_oklab,var(--ink)_8%,transparent)] bg-white px-2 py-0.5 text-[11px]"
+                >
+                  <FoodThumbnail
+                    src={s.food.imagePath}
+                    alt={s.food.name}
+                    category={s.food.category}
+                    size="xs"
+                    className="!h-4 !w-4 !rounded-full !border-0"
+                  />
+                  <span>
+                    ↔ {s.food.name}:{" "}
+                    <strong>{s.measure ? `${s.quantity}× ${s.measure.label}` : `${Math.round(s.grams)}g`}</strong>
+                  </span>
+                  <button
+                    type="button"
+                    className="ml-0.5 text-rose-700"
+                    onClick={() => onRemoveSub(sIdx)}
+                    aria-label="Remover substituição"
+                  >
+                    ×
+                  </button>
+                </span>
+              ))}
+              {(noteOpen || item.notes) && (
+                <input
+                  className="min-w-[200px] flex-1 bg-transparent text-[11px] text-[var(--ink)] outline-none placeholder:text-[var(--muted)]"
+                  placeholder="Observação deste alimento (ex.: grelhado sem óleo, bem maduro…)"
+                  value={item.notes || ""}
+                  onChange={(e) => onUpdate({ notes: e.target.value })}
+                />
+              )}
+            </div>
+          </td>
+        </tr>
+      )}
+    </>
   );
 }

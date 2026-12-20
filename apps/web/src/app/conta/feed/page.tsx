@@ -1,8 +1,9 @@
-import { Heart, Bookmark, PlayCircle, Pin, Newspaper, SendHorizontal } from "lucide-react";
+import { Heart, Bookmark, PlayCircle, Pin, Newspaper } from "lucide-react";
 import { PatientShell } from "@/components/patient-shell";
 import { requirePatient } from "@/lib/session";
 import { prisma } from "@apnutri/db";
-import { addFeedComment, toggleFeedBookmark, toggleFeedReaction } from "@/app/conta/actions";
+import { toggleFeedBookmark, toggleFeedReaction } from "@/app/conta/actions";
+import { FeedCommentsToggle } from "./ui";
 
 const KIND_LABELS: Record<string, string> = {
   TIP: "Dica",
@@ -96,36 +97,19 @@ export default async function FeedPage() {
                     </form>
                   </div>
 
-                  <div className="space-y-2 pt-1">
-                    {p.comments.map((c) => (
-                      <div key={c.id} className="rounded-2xl bg-[var(--paper)]/75 px-3.5 py-2.5 text-xs leading-relaxed">
-                        <strong className="text-[var(--ink)]">
-                          {c.user.id === session.user.id
-                            ? "Você"
-                            : c.user.profile?.communityOptIn && c.user.profile?.communityAlias
-                              ? c.user.profile.communityAlias
-                              : "Paciente"}
-                        </strong>{" "}
-                        <span className="text-[var(--ink)]/85">{c.body}</span>
-                      </div>
-                    ))}
-                    <form action={addFeedComment} className="flex items-center gap-2 pt-1">
-                      <input type="hidden" name="postId" value={p.id} />
-                      <input
-                        className="input !min-h-[42px] !rounded-full !bg-[var(--paper)]/70 !px-4"
-                        name="body"
-                        placeholder="Escreva um comentário ou dúvida…"
-                        required
-                      />
-                      <button
-                        type="submit"
-                        className="btn-icon shrink-0 bg-[var(--brand)] text-white"
-                        aria-label="Enviar comentário"
-                      >
-                        <SendHorizontal className="h-4 w-4" />
-                      </button>
-                    </form>
-                  </div>
+                  <FeedCommentsToggle
+                    postId={p.id}
+                    comments={p.comments.map((c) => ({
+                      id: c.id,
+                      authorLabel:
+                        c.user.id === session.user.id
+                          ? "Você"
+                          : c.user.profile?.communityOptIn && c.user.profile?.communityAlias
+                            ? c.user.profile.communityAlias
+                            : "Paciente",
+                      body: c.body,
+                    }))}
+                  />
                 </article>
               );
             })}
