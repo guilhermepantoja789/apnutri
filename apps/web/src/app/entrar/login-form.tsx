@@ -6,6 +6,8 @@ import { ChevronLeft, Eye, EyeOff, Loader2, Mail, MessageCircle, ShieldCheck } f
 import { authClient } from "@/lib/auth-client";
 import { track } from "@/components/marketing-tags";
 import { LegalLink } from "@/components/legal-link";
+import { GoogleSignInButton } from "@/components/google-sign-in-button";
+import { getGoogleAuthErrorMessage } from "@/lib/google-auth";
 import { DEFAULT_PRIVACY_PATH, DEFAULT_TERMS_PATH } from "@/lib/legal";
 import { vibrateLight } from "@/lib/device";
 
@@ -14,11 +16,13 @@ export function LoginForm({
   logoUrl,
   privacyUrl,
   termsUrl,
+  googleEnabled = false,
 }: {
   clinicName?: string;
   logoUrl?: string | null;
   privacyUrl?: string;
   termsUrl?: string;
+  googleEnabled?: boolean;
 }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -38,6 +42,11 @@ export function LoginForm({
     const params = new URLSearchParams(window.location.search);
     if (params.get("disabled") === "1") {
       setError("Esta conta está desativada. Entre em contato com a clínica para reativar o acesso.");
+      return;
+    }
+    const oauthErr = getGoogleAuthErrorMessage(params.get("error"), params.get("error_description"));
+    if (oauthErr) {
+      setError(oauthErr);
     }
   }, []);
 
@@ -154,8 +163,26 @@ export function LoginForm({
         <h1 className="font-heading text-3xl text-[var(--ink)] sm:text-4xl">Entrar</h1>
         <p className="mt-1 text-sm text-[var(--muted)]">Acesse seu plano alimentar, consultas e mensagens.</p>
 
+        {!needs2fa && googleEnabled && (
+          <div className="mt-5 space-y-4">
+            <GoogleSignInButton
+              label="Entrar com Google"
+              callbackURL="/conta"
+              errorCallbackURL="/entrar"
+              newUserCallbackURL="/conta/dados?boasVindas=1"
+              onError={(msg) => setError(msg)}
+            />
+            <div className="relative flex items-center justify-center">
+              <span className="h-px w-full bg-[color-mix(in_oklab,var(--ink)_10%,transparent)]" />
+              <span className="absolute bg-[var(--paper)] px-3 text-[11px] font-medium uppercase tracking-wider text-[var(--muted)]">
+                ou
+              </span>
+            </div>
+          </div>
+        )}
+
         {!needs2fa && (
-          <div className="segmented mt-5" role="tablist" aria-label="Método de acesso">
+          <div className={googleEnabled ? "segmented" : "segmented mt-5"} role="tablist" aria-label="Método de acesso">
             <button
               type="button"
               role="tab"

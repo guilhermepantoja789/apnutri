@@ -34,7 +34,7 @@ const nextConfig: NextConfig = {
       "default-src 'self'",
       "script-src 'self' 'unsafe-inline' https://www.googletagmanager.com https://www.google-analytics.com https://connect.facebook.net",
       "style-src 'self' 'unsafe-inline'",
-      "img-src 'self' data: blob: https://www.google-analytics.com https://www.facebook.com",
+      "img-src 'self' data: blob: https://www.google-analytics.com https://www.facebook.com https://lh3.googleusercontent.com",
       "font-src 'self' data:",
       "connect-src 'self' https://www.google-analytics.com https://analytics.google.com https://www.facebook.com",
       "media-src 'self' blob:",

@@ -4,23 +4,40 @@ import { requirePatient } from "@/lib/session";
 import { prisma } from "@apnutri/db";
 import { LogoutButton } from "@/components/logout-button";
 import { PreferencesForm } from "./preferences-form";
+import { GoogleAccountCard } from "./google-account-card";
+import { CompleteConsentCard } from "./complete-consent-card";
 import { ExportDataButton } from "./export-button";
 import { DeleteAccountButton } from "./delete-account-button";
 import { getSettings } from "@/lib/settings";
 import { LegalLink } from "@/components/legal-link";
 import { DEFAULT_PRIVACY_PATH, DEFAULT_TERMS_PATH } from "@/lib/legal";
 import { getInitials } from "@/lib/admin-labels";
+import { isGoogleAvatarUrl, isGoogleLoginEnabled } from "@/lib/google-auth";
 
-export default async function DadosPage() {
+export default async function DadosPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ boasVindas?: string }>;
+}) {
   const session = await requirePatient();
-  const [user, { lgpd }] = await Promise.all([
+  const [user, { lgpd }, accounts, params] = await Promise.all([
     prisma.user.findUnique({
       where: { id: session.user.id },
       include: { profile: true },
     }),
     getSettings(),
+    prisma.account.findMany({
+      where: { userId: session.user.id },
+      select: { id: true, providerId: true },
+    }),
+    searchParams,
   ]);
   const withingsAvailable = Boolean(process.env.WITHINGS_CLIENT_ID && process.env.WITHINGS_CLIENT_SECRET);
+  const googleAccount = accounts.find((a) => a.providerId === "google");
+  const googleLinked = Boolean(googleAccount);
+  const hasPassword = accounts.some((a) => a.providerId === "credential");
+  const googleEnabled = isGoogleLoginEnabled();
+  const avatarUrl = isGoogleAvatarUrl(user?.image) ? user.image : null;
 
   return (
     <PatientShell>
@@ -32,11 +49,31 @@ export default async function DadosPage() {
           </p>
         </div>
 
+        {/* Pending LGPD consent (e.g. new Google or WhatsApp signup) */}
+        {!user?.lgpdConsentAt && (
+          <CompleteConsentCard
+            initialPhone={user?.phone}
+            privacyUrl={lgpd.privacyUrl}
+            termsUrl={lgpd.termsUrl}
+            isWelcome={params.boasVindas === "1"}
+          />
+        )}
+
         {/* Profile summary card */}
         <div className="card p-4 sm:p-5 flex items-center gap-3.5">
-          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[var(--brand)] text-base font-bold text-white shadow-sm">
-            {getInitials(user?.name || "P")}
-          </div>
+          {avatarUrl ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={avatarUrl}
+              alt=""
+              referrerPolicy="no-referrer"
+              className="h-12 w-12 shrink-0 rounded-2xl object-cover shadow-sm"
+            />
+          ) : (
+            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[var(--brand)] text-base font-bold text-white shadow-sm">
+              {getInitials(user?.name || "P")}
+            </div>
+          )}
           <div className="min-w-0 flex-1 space-y-0.5 text-sm">
             <p className="truncate font-semibold text-[var(--ink)]">{user?.name}</p>
             <p className="truncate text-xs text-[var(--muted)]">{user?.email}</p>
@@ -48,6 +85,16 @@ export default async function DadosPage() {
             )}
           </div>
         </div>
+
+        {/* Google Login Linking */}
+        {(googleEnabled || googleLinked) && (
+          <GoogleAccountCard
+            linked={googleLinked}
+            googleAccountId={googleAccount?.id || null}
+            hasPassword={hasPassword}
+            canLink={googleEnabled}
+          />
+        )}
 
         {/* Clinical & Community Preferences */}
         <PreferencesForm

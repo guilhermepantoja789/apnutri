@@ -1,11 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ChevronLeft, Eye, EyeOff, Loader2 } from "lucide-react";
 import { authClient } from "@/lib/auth-client";
 import { track } from "@/components/marketing-tags";
 import { LegalLink } from "@/components/legal-link";
+import { GoogleSignInButton } from "@/components/google-sign-in-button";
+import { getGoogleAuthErrorMessage } from "@/lib/google-auth";
 import { DEFAULT_PRIVACY_PATH, DEFAULT_TERMS_PATH } from "@/lib/legal";
 
 export function SignupForm({
@@ -13,11 +15,13 @@ export function SignupForm({
   logoUrl,
   privacyUrl,
   termsUrl,
+  googleEnabled = false,
 }: {
   clinicName?: string;
   logoUrl?: string | null;
   privacyUrl?: string;
   termsUrl?: string;
+  googleEnabled?: boolean;
 }) {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -27,6 +31,14 @@ export function SignupForm({
   const [consent, setConsent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const oauthErr = getGoogleAuthErrorMessage(params.get("error"), params.get("error_description"));
+    if (oauthErr) {
+      setError(oauthErr);
+    }
+  }, []);
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -89,7 +101,25 @@ export function SignupForm({
         <h1 className="font-heading text-3xl text-[var(--ink)] sm:text-4xl">Criar conta</h1>
         <p className="mt-1 text-sm text-[var(--muted)]">Necessária para agendar e acompanhar suas consultas.</p>
 
-        <form onSubmit={onSubmit} className="card mt-5 space-y-3.5 p-5 sm:p-6">
+        {googleEnabled && (
+          <div className="mt-5 space-y-4">
+            <GoogleSignInButton
+              label="Continuar com Google"
+              callbackURL="/conta"
+              errorCallbackURL="/cadastro"
+              newUserCallbackURL="/conta/dados?boasVindas=1"
+              onError={(msg) => setError(msg)}
+            />
+            <div className="relative flex items-center justify-center">
+              <span className="h-px w-full bg-[color-mix(in_oklab,var(--ink)_10%,transparent)]" />
+              <span className="absolute bg-[var(--paper)] px-3 text-[11px] font-medium uppercase tracking-wider text-[var(--muted)]">
+                ou cadastre com e-mail
+              </span>
+            </div>
+          </div>
+        )}
+
+        <form onSubmit={onSubmit} className={googleEnabled ? "card space-y-3.5 p-5 sm:p-6" : "card mt-5 space-y-3.5 p-5 sm:p-6"}>
           <label className="block space-y-1.5">
             <span className="text-xs font-semibold text-[var(--ink)]">Nome completo</span>
             <input

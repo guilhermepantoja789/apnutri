@@ -1,14 +1,21 @@
 import { prisma } from "@apnutri/db";
 import { betterAuth } from "better-auth";
+import { getOAuthState } from "better-auth/api";
 import { prismaAdapter } from "better-auth/adapters/prisma";
 import { nextCookies } from "better-auth/next-js";
 import { twoFactor } from "better-auth/plugins";
 import { compare, hash } from "bcryptjs";
 import { getRedis } from "./queue";
+import {
+  getGoogleAuthConfig,
+  handleGoogleAccountLinked,
+  validateGoogleOAuthPolicy,
+} from "./google-auth";
 
 const isProd = process.env.NODE_ENV === "production";
 const appUrl = (process.env.APP_URL || "http://localhost:3000").replace(/\/$/, "");
 const betterAuthUrl = (process.env.BETTER_AUTH_URL || appUrl).replace(/\/$/, "");
+const googleAuthConfig = getGoogleAuthConfig();
 
 if (isProd && (!process.env.BETTER_AUTH_SECRET || process.env.BETTER_AUTH_SECRET.length < 32 || process.env.BETTER_AUTH_SECRET === "troque-por-um-segredo-longo")) {
   console.error("[security] BETTER_AUTH_SECRET ausente ou fraco em produção. Gere com: openssl rand -base64 48");
@@ -81,6 +88,33 @@ export const auth = betterAuth({
   secret: process.env.BETTER_AUTH_SECRET,
   baseURL: betterAuthUrl,
   trustedOrigins,
+  onAPIError: {
+    errorURL: "/entrar",
+  },
+  ...(googleAuthConfig
+    ? {
+        socialProviders: {
+          google: {
+            clientId: googleAuthConfig.clientId,
+            clientSecret: googleAuthConfig.clientSecret,
+            prompt: "select_account",
+            includeGrantedScopes: false,
+            accessType: "online",
+            requireEmailVerification: true,
+          },
+        },
+      }
+    : {}),
+  account: {
+    encryptOAuthTokens: true,
+    accountLinking: {
+      enabled: true,
+      trustedProviders: ["google"],
+      requireLocalEmailVerified: false,
+      allowDifferentEmails: false,
+      updateUserInfoOnLink: false,
+    },
+  },
   emailAndPassword: {
     enabled: true,
     minPasswordLength: 8,
@@ -99,6 +133,76 @@ export const auth = betterAuth({
     additionalFields: {
       role: { type: "string", defaultValue: "PATIENT", input: false },
       phone: { type: "string", required: false, input: true },
+    },
+    validateUserInfo: async ({ user, source }) =>
+      validateGoogleOAuthPolicy({ user, source }, (userId) =>
+        prisma.user.findUnique({
+          where: { id: userId },
+          select: { deletedAt: true, role: true, twoFactorEnabled: true },
+        }),
+      ),
+  },
+  databaseHooks: {
+    user: {
+      create: {
+        after: async (user) => {
+          try {
+            await prisma.patientProfile.upsert({
+              where: { userId: user.id },
+              update: {},
+              create: { userId: user.id },
+            });
+          } catch (err) {
+            console.error("[auth] Failed to create default PatientProfile:", err);
+          }
+        },
+      },
+    },
+    account: {
+      create: {
+        after: async (account) => {
+          if (account.providerId !== "google") return;
+          try {
+            const oauthState = await getOAuthState().catch(() => null);
+            await handleGoogleAccountLinked(account.userId, Boolean(oauthState?.link), {
+              findUserEmailVerified: async (userId) => {
+                const row = await prisma.user.findUnique({
+                  where: { id: userId },
+                  select: { emailVerified: true },
+                });
+                return row ? row.emailVerified : null;
+              },
+              clearUnverifiedCredentials: async (userId) => {
+                const [deletedCreds] = await prisma.$transaction([
+                  prisma.account.deleteMany({
+                    where: { userId, providerId: "credential" },
+                  }),
+                  prisma.session.deleteMany({
+                    where: { userId },
+                  }),
+                ]);
+                return deletedCreds.count;
+              },
+              recordAudit: async (action, userId, meta) => {
+                await prisma.auditLog
+                  .create({
+                    data: {
+                      userId,
+                      actorRole: "PATIENT",
+                      action,
+                      entity: "User",
+                      entityId: userId,
+                      meta: meta ? (meta as object) : undefined,
+                    },
+                  })
+                  .catch(() => null);
+              },
+            });
+          } catch (err) {
+            console.error("[auth] Failed post-link hygiene for Google account:", err);
+          }
+        },
+      },
     },
   },
   plugins: [

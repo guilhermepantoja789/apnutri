@@ -65,10 +65,11 @@ Health: `https://app.seudominio.com/api/health`
 - Fotos de refeições têm metadados EXIF/GPS removidos (`sharp`) antes do armazenamento e do envio à IA.
 - **Laudos de bioimpedância (PDF/foto):** por padrão (`AI_ALLOW_EXTERNAL_BIA_FILES=false`), o envio a provedores em nuvem é bloqueado porque cabeçalhos de laudos contêm nome/CPF/data de nascimento. Utilize **Ollama local** (`AI_PROVIDER=ollama`) ou habilite apenas após redação prévia e DPA assinado.
 
-## 5. Google Calendar & Withings
+## 5. Login com Google, Google Calendar & Withings
 
-1. **Google Calendar:** crie cliente OAuth Web no Google Cloud com redirect URI `https://app.seudominio.com/api/integrations/google/callback` e escopo `https://www.googleapis.com/auth/calendar`. Tokens são armazenados cifrados em AES-256-GCM e eventos sincronizados usam descrição mínima (sem notas clínicas).
-2. **Withings (opcional):** configure `WITHINGS_CLIENT_ID`, `WITHINGS_CLIENT_SECRET` e **`WITHINGS_WEBHOOK_SECRET`** (obrigatório para autenticar o webhook `POST /api/integrations/withings`).
+1. **Login com Google (Pacientes):** reutiliza `GOOGLE_CLIENT_ID` e `GOOGLE_CLIENT_SECRET` (ou `GOOGLE_AUTH_CLIENT_ID` / `GOOGLE_AUTH_CLIENT_SECRET` dedicados, se preferir). Adicione a URI de redirecionamento autorizada `https://app.seudominio.com/api/auth/callback/google` no cliente OAuth Web do Google Cloud. Tokens OAuth são cifrados em repouso (`encryptOAuthTokens: true`), apenas e-mails verificados pelo Google são aceitos e contas da equipe clínica (`ADMIN` / `NUTRITIONIST`) ou com 2FA ativo continuam exigindo e-mail, senha e código TOTP.
+2. **Google Calendar:** crie cliente OAuth Web no Google Cloud com redirect URI `https://app.seudominio.com/api/integrations/google/callback` e escopo `https://www.googleapis.com/auth/calendar`. Tokens são armazenados cifrados em AES-256-GCM e eventos sincronizados usam descrição mínima (sem notas clínicas).
+3. **Withings (opcional):** configure `WITHINGS_CLIENT_ID`, `WITHINGS_CLIENT_SECRET` e **`WITHINGS_WEBHOOK_SECRET`** (obrigatório para autenticar o webhook `POST /api/integrations/withings`).
 
 ## 6. Automação com n8n (perfil `automation`)
 

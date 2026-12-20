@@ -9,16 +9,34 @@ export async function POST(req: NextRequest) {
   if (!auth) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
 
   const body = (await req.json().catch(() => ({}))) as { phone?: string; consent?: boolean };
-  const phone = body.phone ? digitsPhone(body.phone) : undefined;
+  const rawPhone = body.phone ? digitsPhone(body.phone) : "";
+  if (rawPhone && rawPhone.length < 10) {
+    return NextResponse.json(
+      { error: "Informe um WhatsApp válido com DDD/DDI (ex.: 5511999999999)." },
+      { status: 400 },
+    );
+  }
+  const phone = rawPhone || undefined;
   const now = new Date();
 
-  await prisma.user.update({
-    where: { id: auth.user.id },
-    data: {
-      phone: phone || undefined,
-      lgpdConsentAt: body.consent ? now : undefined,
-    },
-  });
+  try {
+    await prisma.user.update({
+      where: { id: auth.user.id },
+      data: {
+        phone,
+        lgpdConsentAt: body.consent ? now : undefined,
+      },
+    });
+  } catch (err) {
+    const code = (err as { code?: string } | null)?.code;
+    if (code === "P2002") {
+      return NextResponse.json(
+        { error: "Este número de WhatsApp já está vinculado a outra conta." },
+        { status: 409 },
+      );
+    }
+    throw err;
+  }
 
   if (body.consent) {
     await prisma.consentRecord

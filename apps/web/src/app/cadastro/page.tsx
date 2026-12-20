@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { getSettings } from "@/lib/settings";
+import { isGoogleLoginEnabled } from "@/lib/google-auth";
 import { SignupForm } from "./signup-form";
 
 export const dynamic = "force-dynamic";
@@ -16,6 +17,7 @@ export default async function SignupPage() {
       logoUrl={branding.logoUrl}
       privacyUrl={lgpd.privacyUrl}
       termsUrl={lgpd.termsUrl}
+      googleEnabled={isGoogleLoginEnabled()}
     />
   );
 }

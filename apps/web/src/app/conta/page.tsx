@@ -11,6 +11,7 @@ import {
   ArrowRight,
   ChevronRight,
   Sparkles,
+  ShieldCheck,
 } from "lucide-react";
 import { PatientShell } from "@/components/patient-shell";
 import { EnablePush } from "@/components/enable-push";
@@ -23,7 +24,11 @@ export default async function ContaHome() {
   const startOfDay = new Date();
   startOfDay.setHours(0, 0, 0, 0);
 
-  const [nextConfirmed, nextRequested, plan, todayLogs, todayWater, latestPost, thread, pendingPixCount] = await Promise.all([
+  const [currentUser, nextConfirmed, nextRequested, plan, todayLogs, todayWater, latestPost, thread, pendingPixCount] = await Promise.all([
+    prisma.user.findUnique({
+      where: { id: session.user.id },
+      select: { lgpdConsentAt: true },
+    }),
     prisma.appointment.findFirst({
       where: {
         patientId: session.user.id,
@@ -104,8 +109,20 @@ export default async function ContaHome() {
         </p>
 
         {/* Actionable alert pills */}
-        {((thread && thread.unreadByPatient > 0) || pendingPixCount > 0) && (
-          <div className="flex flex-col gap-2 sm:flex-row">
+        {((!currentUser?.lgpdConsentAt) || (thread && thread.unreadByPatient > 0) || pendingPixCount > 0) && (
+          <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+            {!currentUser?.lgpdConsentAt && (
+              <Link
+                href="/conta/dados"
+                className="card-interactive flex flex-1 items-center justify-between gap-3 rounded-2xl border border-[color-mix(in_oklab,var(--brand)_28%,transparent)] bg-[color-mix(in_oklab,var(--brand)_8%,var(--surface))] px-4 py-3 text-sm"
+              >
+                <span className="flex items-center gap-2.5 font-semibold text-[var(--ink)]">
+                  <ShieldCheck className="h-4 w-4 text-[var(--brand)]" />
+                  Confirme seu consentimento LGPD
+                </span>
+                <ChevronRight className="h-4 w-4 text-[var(--muted)]" />
+              </Link>
+            )}
             {thread && thread.unreadByPatient > 0 && (
               <Link
                 href="/conta/chat"

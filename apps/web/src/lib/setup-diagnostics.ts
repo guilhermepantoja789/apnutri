@@ -3,6 +3,7 @@ import IORedis from "ioredis";
 import { prisma } from "@apnutri/db";
 import { getAiConfigFromEnv } from "@apnutri/ai";
 import { getConfigFromEnv as getWhatsappConfigFromEnv } from "@apnutri/whatsapp";
+import { getGoogleOAuthRedirectUri, isGoogleLoginEnabled } from "@/lib/google-auth";
 import { getSettings } from "@/lib/settings";
 import { uploadRoot } from "@/lib/uploads";
 import {
@@ -147,6 +148,8 @@ export async function getSystemDiagnostics(currentAdminId?: string): Promise<Sys
   const gcalEnvOk = Boolean(
     process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET && process.env.GOOGLE_REDIRECT_URI,
   );
+  const googleLoginOk = isGoogleLoginEnabled();
+  const googleLoginRedirectUri = getGoogleOAuthRedirectUri();
   const vapidOk = Boolean(process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY);
   const withingsOk = Boolean(process.env.WITHINGS_CLIENT_ID && process.env.WITHINGS_CLIENT_SECRET);
   const usdaOk = Boolean(process.env.USDA_API_KEY);
@@ -358,6 +361,20 @@ export async function getSystemDiagnostics(currentAdminId?: string): Promise<Sys
       hint: wa ? undefined : "Defina WHATSAPP_PROVIDER e as credenciais correspondentes no .env.",
       actionHref: "/admin/integracoes",
       actionLabel: "Ver integrações",
+    },
+    {
+      id: "google_login",
+      category: "channels",
+      title: "Login com Google (Pacientes)",
+      description: "Permite que pacientes entrem ou criem conta com Google (equipe/2FA seguem usando senha + TOTP).",
+      required: false,
+      status: googleLoginOk ? "ok" : "optional",
+      detail: googleLoginOk
+        ? `Ativo · Callback: ${googleLoginRedirectUri}`
+        : "Credenciais GOOGLE_CLIENT_ID/SECRET (ou GOOGLE_AUTH_*) não configuradas no .env",
+      hint: googleLoginOk
+        ? `Confirme que ${googleLoginRedirectUri} está em URIs de redirecionamento autorizadas no Google Cloud Console.`
+        : "Defina GOOGLE_CLIENT_ID e GOOGLE_CLIENT_SECRET (ou GOOGLE_AUTH_CLIENT_ID/SECRET) no .env.",
     },
     {
       id: "google_calendar",
