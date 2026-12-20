@@ -100,7 +100,11 @@ export const auth = betterAuth({
             prompt: "select_account",
             includeGrantedScopes: false,
             accessType: "online",
-            requireEmailVerification: true,
+            // Do NOT enable better-auth's `requireEmailVerification` here: in v1.7.0
+            // link-account.mjs updates user.emailVerified in DB on auto-link but checks
+            // the stale in-memory `user.emailVerified` before creating the session,
+            // causing a false `email_not_verified` error on first link.
+            // Google email_verified === true is strictly enforced in `validateGoogleOAuthPolicy`.
           },
         },
       }
