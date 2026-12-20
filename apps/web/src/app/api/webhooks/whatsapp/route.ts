@@ -10,6 +10,7 @@ import {
   verifyWebhook,
 } from "@apnutri/whatsapp";
 import { analyzePlatePhoto, getAiConfigFromEnv } from "@apnutri/ai";
+import { AI_MEAL_PLAN_REQUIRED_MESSAGE, hasAssignedMealPlan } from "@/lib/ai-access";
 import { handleTurn } from "@/lib/engine";
 import {
   AppointmentStatus,
@@ -167,10 +168,14 @@ export async function POST(req: NextRequest) {
           continue;
         }
 
-        // No pending Pix -> if it's an image, register in Diary (and analyze with AI if configured)
+        // No pending Pix -> if it's an image, register in Diary (and analyze with AI if configured and user has an assigned meal plan)
         if (msg.imageId && downloaded.mimeType.startsWith("image/")) {
           const aiConfig = getAiConfigFromEnv();
           if (aiConfig) {
+            if (!(await hasAssignedMealPlan(user.id))) {
+              await sendText(config, msg.from, AI_MEAL_PLAN_REQUIRED_MESSAGE);
+              continue;
+            }
             try {
               // Strip EXIF before sending photo to AI
               const cleanImgBuf = await sharp(downloaded.buf).rotate().jpeg({ quality: 85 }).toBuffer();

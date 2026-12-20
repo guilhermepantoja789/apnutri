@@ -53,9 +53,10 @@ self.addEventListener("notificationclick", (event) => {
   event.waitUntil(self.clients.openWindow(url));
 });
 
-// Bypass Service Worker interception for media and byte-range requests.
+// Bypass Service Worker interception for media, PDF exports, and byte-range requests.
 // iOS Safari PWA fails with "Erro" when <audio>/<video> 206 Partial Content
-// requests pass through CacheFirst / RangeRequestsPlugin.
+// requests pass through CacheFirst / RangeRequestsPlugin, and dynamic PDF
+// responses should always stream directly from the network without SW caching.
 self.addEventListener("fetch", (event) => {
   const { request } = event;
   const url = new URL(request.url);
@@ -64,7 +65,8 @@ self.addEventListener("fetch", (event) => {
     request.destination === "audio" ||
     request.destination === "video" ||
     url.pathname.startsWith("/uploads/chat-audio/") ||
-    url.pathname.startsWith("/api/files/")
+    url.pathname.startsWith("/api/files/") ||
+    (url.pathname.startsWith("/api/meal-plans/") && url.pathname.endsWith("/pdf"))
   ) {
     event.stopImmediatePropagation();
   }

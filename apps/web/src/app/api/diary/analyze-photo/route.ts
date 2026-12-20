@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import sharp from "sharp";
 import { getAuthenticatedApiUser } from "@/lib/session";
+import { AI_MEAL_PLAN_REQUIRED_MESSAGE, hasAssignedMealPlan } from "@/lib/ai-access";
 import { analyzePlatePhoto, getAiConfigFromEnv } from "@apnutri/ai";
 import { FoodLogSource, prisma, searchFoods } from "@apnutri/db";
 import { nutrientsForGrams } from "@apnutri/nutrition";
@@ -15,6 +16,10 @@ export async function POST(req: NextRequest) {
 
   if (!(await rateLimit(`diary:photo:${auth.user.id}`, 15, 600))) {
     return NextResponse.json({ error: "Limite de análises atingido. Aguarde alguns minutos." }, { status: 429 });
+  }
+
+  if (!(await hasAssignedMealPlan(auth.user.id))) {
+    return NextResponse.json({ error: AI_MEAL_PLAN_REQUIRED_MESSAGE }, { status: 403 });
   }
 
   const formData = await req.formData();

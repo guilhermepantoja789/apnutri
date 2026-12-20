@@ -13,7 +13,6 @@ import {
   ChevronRight,
   Clock,
   Copy,
-  FileDown,
   FolderInput,
   MessageSquareText,
   Plus,
@@ -28,6 +27,7 @@ import {
 } from "lucide-react";
 import { buildShoppingList, nutrientsForGrams, summarizeMealPlan, type FoodMeasureRef } from "@apnutri/nutrition";
 import { FoodThumbnail } from "@/components/food-thumbnail";
+import { PdfActionButton } from "@/components/pdf-action-button";
 import { ResponsiveDialog } from "@/components/ui/responsive-dialog";
 
 export interface BuilderFood {
@@ -664,10 +664,12 @@ export function MealPlanBuilder({
               <Sparkles className="h-3.5 w-3.5" />
               <span>{aiBusy ? "IA…" : "Rascunho IA"}</span>
             </button>
-            <a href={`/api/meal-plans/${planId}/pdf`} target="_blank" rel="noreferrer" className="btn btn-outline btn-sm">
-              <FileDown className="h-3.5 w-3.5" />
-              <span>PDF</span>
-            </a>
+            <PdfActionButton
+              href={`/api/meal-plans/${planId}/pdf`}
+              shareTitle={title}
+              className="btn btn-outline btn-sm"
+              onStatus={(s) => setStatus({ tone: s.type === "error" ? "err" : "ok", text: s.message })}
+            />
             <button type="button" className="btn btn-primary btn-sm" disabled={saving} onClick={() => persistPlan(false)}>
               <Save className="h-3.5 w-3.5" />
               <span>{saving ? "Salvando…" : "Salvar"}</span>

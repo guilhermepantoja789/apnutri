@@ -1,7 +1,8 @@
 import Link from "next/link";
-import { CalendarDays, CheckCircle2, ExternalLink, XCircle } from "lucide-react";
+import { CalendarDays, CheckCircle2, XCircle } from "lucide-react";
 import { AdminShell } from "@/components/admin-shell";
 import { EmptyState, InlineNotice, PageHeader, StatusBadge } from "@/components/admin/ui";
+import { PdfActionButton } from "@/components/pdf-action-button";
 import { prisma, formatWhen, formatBRL } from "@apnutri/db";
 import { requireStaff } from "@/lib/session";
 import { setPaymentStatus, updateAppointmentStatus } from "@/app/admin/actions";
@@ -185,16 +186,17 @@ export default async function AdminAgenda({
                       {formatWhen(a.start)} · {a.type.name} · {formatBRL(a.type.priceCents)}
                     </p>
                     {latestProof && (
-                      <a
-                        className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--brand)] hover:underline"
+                      <PdfActionButton
                         href={latestProof.filePath}
-                        target="_blank"
-                        rel="noreferrer"
+                        shareTitle={`Comprovante Pix — ${a.patient.name}`}
+                        iconVariant="external"
+                        className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--brand)] hover:underline"
                       >
-                        <ExternalLink className="h-3.5 w-3.5" />
-                        Ver comprovante Pix enviado
-                        {a.proofs.length > 1 ? ` (mais recente de ${a.proofs.length})` : ""}
-                      </a>
+                        <span>
+                          Ver comprovante Pix enviado
+                          {a.proofs.length > 1 ? ` (mais recente de ${a.proofs.length})` : ""}
+                        </span>
+                      </PdfActionButton>
                     )}
                   </div>
 

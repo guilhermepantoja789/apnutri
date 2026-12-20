@@ -6,7 +6,7 @@ import { PatientDiaryClient } from "./ui";
 export default async function DiarioPage() {
   const session = await requirePatient();
   const plan = await prisma.mealPlan.findFirst({
-    where: { patientId: session.user.id, publishedAt: { not: null } },
+    where: { patientId: session.user.id, isTemplate: false, publishedAt: { not: null } },
     orderBy: { publishedAt: "desc" },
     select: { targetKcal: true, targetProteinG: true, targetCarbsG: true, targetFatG: true, waterMl: true },
   });
@@ -21,6 +21,7 @@ export default async function DiarioPage() {
           </p>
         </div>
         <PatientDiaryClient
+          hasAssignedMealPlan={Boolean(plan)}
           targets={{
             kcal: plan?.targetKcal || 1900,
             proteinG: plan?.targetProteinG || 130,

@@ -6,7 +6,7 @@ import { getSettings } from "@/lib/settings";
 import { renderMealPlanPdfBuffer } from "@/lib/meal-plan-pdf";
 import { rateLimit } from "@/lib/rate-limit";
 
-export async function GET(_req: NextRequest, context: { params: Promise<{ id: string }> }) {
+export async function GET(req: NextRequest, context: { params: Promise<{ id: string }> }) {
   const auth = await getAuthenticatedApiUser();
   if (!auth) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
 
@@ -65,11 +65,14 @@ export async function GET(_req: NextRequest, context: { params: Promise<{ id: st
   });
 
   const safeSlug = plan.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 40) || "plano";
+  const forceDownload = req.nextUrl.searchParams.get("download") === "1";
+  const disposition = forceDownload ? "attachment" : "inline";
   return new NextResponse(new Uint8Array(pdfBuffer), {
     status: 200,
     headers: {
       "Content-Type": "application/pdf",
-      "Content-Disposition": `inline; filename="${safeSlug}.pdf"`,
+      "Content-Disposition": `${disposition}; filename="${safeSlug}.pdf"`,
+      "X-Content-Type-Options": "nosniff",
       "Cache-Control": "private, no-store",
     },
   });

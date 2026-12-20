@@ -1,6 +1,7 @@
 import Link from "next/link";
-import { AlertTriangle, CheckCircle2, Clock3, ExternalLink, QrCode, Upload } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Clock3, QrCode, Upload } from "lucide-react";
 import { PatientShell } from "@/components/patient-shell";
+import { PdfActionButton } from "@/components/pdf-action-button";
 import { StatusBadge } from "@/components/admin/ui";
 import { PAYMENT_STATUS_META, getStatusMeta } from "@/lib/admin-labels";
 import { requirePatient } from "@/lib/session";
@@ -96,15 +97,13 @@ export default async function PagamentosPage({
                       Sua vaga já está reservada enquanto a nutricionista analisa e confirma o pagamento.
                     </p>
                     {latestProof && (
-                      <a
-                        className="inline-flex items-center gap-1 pt-1 text-xs font-semibold text-sky-800 hover:underline"
+                      <PdfActionButton
                         href={latestProof.filePath}
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        <ExternalLink className="h-3.5 w-3.5" />
-                        Ver comprovante enviado
-                      </a>
+                        shareTitle="Comprovante de pagamento"
+                        label="Ver comprovante enviado"
+                        iconVariant="external"
+                        className="inline-flex items-center gap-1 pt-1 text-xs font-semibold text-sky-800 hover:underline"
+                      />
                     )}
                   </div>
                 </div>

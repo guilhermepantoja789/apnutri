@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from "react";
 import {
-  FileDown,
   Check,
   ArrowLeftRight,
   ShoppingCart,
@@ -16,6 +15,7 @@ import {
 } from "lucide-react";
 import { requestWakeLock, shareContent, vibrateLight, type WakeLockSentinel } from "@/lib/device";
 import { FoodThumbnail } from "@/components/food-thumbnail";
+import { PdfActionButton } from "@/components/pdf-action-button";
 import { ResponsiveDialog } from "@/components/ui/responsive-dialog";
 
 interface ViewerPlan {
@@ -186,16 +186,14 @@ export function PatientPlanViewer({
             <h2 className="font-heading text-2xl leading-tight text-[var(--ink)]">{plan.title}</h2>
             {plan.notes && <p className="mt-1 text-xs leading-relaxed text-[var(--muted)]">{plan.notes}</p>}
           </div>
-          <a
+          <PdfActionButton
             href={`/api/meal-plans/${plan.id}/pdf`}
-            target="_blank"
-            rel="noreferrer"
+            shareTitle={plan.title}
             className="btn btn-ghost btn-sm shrink-0"
+            iconClassName="h-4 w-4"
             title="Baixar PDF do plano"
-          >
-            <FileDown className="h-4 w-4" />
-            <span>PDF</span>
-          </a>
+            onStatus={(s) => setToast(s.message)}
+          />
         </div>
 
         {summary && plan.meals.length > 0 && (

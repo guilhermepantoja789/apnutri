@@ -1,7 +1,8 @@
 import Link from "next/link";
-import { BookOpen, FileDown } from "lucide-react";
+import { BookOpen } from "lucide-react";
 import { AdminShell } from "@/components/admin-shell";
 import { EmptyState, PageHeader } from "@/components/admin/ui";
+import { PdfActionButton } from "@/components/pdf-action-button";
 import { prisma } from "@apnutri/db";
 import { requireStaff } from "@/lib/session";
 import { AssignTemplateButton, CreateTemplateButton } from "./ui";
@@ -59,10 +60,11 @@ export default async function TemplatesPage() {
                     Editar no Construtor
                   </Link>
                   <AssignTemplateButton templateId={t.id} templateTitle={t.title} patients={patients} />
-                  <a href={`/api/meal-plans/${t.id}/pdf`} target="_blank" rel="noreferrer" className="btn btn-ghost btn-sm">
-                    <FileDown className="h-3.5 w-3.5" />
-                    PDF
-                  </a>
+                  <PdfActionButton
+                    href={`/api/meal-plans/${t.id}/pdf`}
+                    shareTitle={t.title}
+                    className="btn btn-ghost btn-sm"
+                  />
                 </div>
               </div>
             );

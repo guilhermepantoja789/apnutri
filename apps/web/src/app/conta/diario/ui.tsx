@@ -8,6 +8,7 @@ import {
   ClipboardCheck,
   Droplets,
   Flame,
+  Lock,
   Plus,
   ScanBarcode,
   Search,
@@ -75,8 +76,10 @@ function formatFriendlyDate(iso: string): string {
 
 export function PatientDiaryClient({
   targets,
+  hasAssignedMealPlan = false,
 }: {
   targets: { kcal: number; proteinG: number; carbsG: number; fatG: number; waterMl: number };
+  hasAssignedMealPlan?: boolean;
 }) {
   const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [entries, setEntries] = useState<DiaryEntry[]>([]);
@@ -227,6 +230,11 @@ export function PatientDiaryClient({
   async function handlePlatePhoto(e: React.ChangeEvent<HTMLInputElement>) {
     const raw = e.target.files?.[0];
     if (!raw) return;
+    if (!hasAssignedMealPlan) {
+      setMsg("A análise de fotos por IA está disponível apenas para pacientes com plano alimentar atribuído.");
+      e.target.value = "";
+      return;
+    }
     setBusy(true);
     setMsg("Analisando foto do prato com IA…");
     try {
@@ -416,18 +424,34 @@ export function PatientDiaryClient({
           <Plus className="h-4 w-4" />
           <span>Adicionar</span>
         </button>
-        <label className="btn btn-ghost btn-sm cursor-pointer">
-          <Camera className="h-4 w-4" />
-          <span className="truncate">{busy ? "Lendo…" : "Foto IA"}</span>
-          <input
-            type="file"
-            accept="image/*"
-            capture="environment"
-            className="hidden"
-            disabled={busy}
-            onChange={handlePlatePhoto}
-          />
-        </label>
+        {hasAssignedMealPlan ? (
+          <label className="btn btn-ghost btn-sm cursor-pointer">
+            <Camera className="h-4 w-4" />
+            <span className="truncate">{busy ? "Lendo…" : "Foto IA"}</span>
+            <input
+              type="file"
+              accept="image/*"
+              capture="environment"
+              className="hidden"
+              disabled={busy}
+              onChange={handlePlatePhoto}
+            />
+          </label>
+        ) : (
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm opacity-65"
+            aria-disabled="true"
+            title="Disponível para pacientes com plano alimentar atribuído"
+            onClick={() => {
+              vibrateLight(8);
+              setMsg("A análise de fotos por IA está disponível apenas para pacientes com plano alimentar atribuído.");
+            }}
+          >
+            <Lock className="h-3.5 w-3.5" />
+            <span className="truncate">Foto IA</span>
+          </button>
+        )}
         <button type="button" className="btn btn-outline btn-sm" onClick={toggleScanner}>
           <ScanBarcode className="h-4 w-4" />
           <span className="truncate">{scannerOpen ? "Fechar" : "Código"}</span>
@@ -458,8 +482,17 @@ export function PatientDiaryClient({
         {entries.length === 0 ? (
           <div className="card flex flex-col items-center justify-center gap-3 p-8 text-center">
             <p className="text-sm text-[var(--muted)]">
-              Nenhum alimento registrado nesta data. Use <strong>Adicionar</strong>, <strong>Foto IA</strong> ou o{" "}
-              <strong>código de barras</strong> acima.
+              {hasAssignedMealPlan ? (
+                <>
+                  Nenhum alimento registrado nesta data. Use <strong>Adicionar</strong>, <strong>Foto IA</strong> ou o{" "}
+                  <strong>código de barras</strong> acima.
+                </>
+              ) : (
+                <>
+                  Nenhum alimento registrado nesta data. Use <strong>Adicionar</strong> ou o{" "}
+                  <strong>código de barras</strong> acima.
+                </>
+              )}
             </p>
             <button type="button" className="btn btn-primary btn-sm" onClick={() => setAddSheetOpen(true)}>
               <Search className="h-3.5 w-3.5" />

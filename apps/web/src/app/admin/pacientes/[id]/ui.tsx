@@ -7,7 +7,6 @@ import {
   BookmarkPlus,
   Calculator,
   Calendar,
-  FileDown,
   MessageCircle,
   Pencil,
   Plus,
@@ -27,6 +26,7 @@ import {
 } from "@/app/admin/actions";
 import { ResponsiveDialog } from "@/components/ui/responsive-dialog";
 import { FoodThumbnail } from "@/components/food-thumbnail";
+import { PdfActionButton } from "@/components/pdf-action-button";
 import { SimpleLineChart } from "@/components/evolution-charts";
 import { BioimpedanceTools, type ExtractedBiaData } from "@/components/bioimpedance-tools";
 import { FormField } from "@/components/admin/form-controls";
@@ -420,10 +420,11 @@ export function PatientChartClient({ data }: { data: PatientChartData }) {
                       <UtensilsCrossed className="h-3.5 w-3.5" />
                       Abrir Construtor
                     </Link>
-                    <a href={`/api/meal-plans/${p.id}/pdf`} target="_blank" rel="noreferrer" className="btn btn-outline btn-sm">
-                      <FileDown className="h-3.5 w-3.5" />
-                      PDF
-                    </a>
+                    <PdfActionButton
+                      href={`/api/meal-plans/${p.id}/pdf`}
+                      shareTitle={p.title}
+                      className="btn btn-outline btn-sm"
+                    />
                     <form action={savePlanAsTemplate}>
                       <input type="hidden" name="sourceId" value={p.id} />
                       <input type="hidden" name="title" value={`Template — ${p.title}`} />
@@ -529,9 +530,13 @@ export function PatientChartClient({ data }: { data: PatientChartData }) {
                       </p>
                     </div>
                     {m.reportFilePath && (
-                      <a href={m.reportFilePath} target="_blank" rel="noreferrer" className="btn btn-outline btn-sm">
-                        Ver laudo
-                      </a>
+                      <PdfActionButton
+                        href={m.reportFilePath}
+                        shareTitle={`Laudo BIA — ${patient.name}`}
+                        label="Ver laudo"
+                        iconVariant="external"
+                        className="btn btn-outline btn-sm"
+                      />
                     )}
                   </div>
                 ))}
