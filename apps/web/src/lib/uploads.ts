@@ -163,7 +163,9 @@ export async function saveBufferUpload(
   const name = `${randomBytes(12).toString("hex")}.${safeExt}`;
   const dir = path.join(uploadRoot(), safeFolder);
   await mkdir(dir, { recursive: true });
-  await writeFile(path.join(dir, name), outputBuf, { mode: 0o600 });
+  // Public brand assets must be readable by Caddy (cap_drop: ALL); clinical uploads stay 0600
+  const fileMode = safeFolder === "brand" ? 0o644 : 0o600;
+  await writeFile(path.join(dir, name), outputBuf, { mode: fileMode });
 
   // Only brand assets remain publicly served; all clinical/user uploads go through authenticated /api/files
   if (safeFolder === "brand") {

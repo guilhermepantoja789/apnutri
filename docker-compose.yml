@@ -42,6 +42,7 @@ services:
 
   redis:
     image: redis:7-alpine
+    user: "999:1000"
     restart: unless-stopped
     mem_limit: 384m
     cpus: 0.5
