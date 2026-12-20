@@ -1,11 +1,10 @@
-import Link from "next/link";
-import { Trophy, Users, ShieldCheck, Check, HeartHandshake } from "lucide-react";
+import { Trophy, Users, Check, HeartHandshake } from "lucide-react";
 import { PatientShell } from "@/components/patient-shell";
 import { CHALLENGE_KIND_LABELS, getInitials } from "@/lib/admin-labels";
 import { requirePatient } from "@/lib/session";
 import { prisma } from "@apnutri/db";
 import { checkInChallenge, joinChallenge, toggleCommunityReaction } from "@/app/conta/actions";
-import { ShareAchievementButton } from "./ui";
+import { CommunityOptInForm, ShareAchievementButton } from "./ui";
 
 export default async function ComunidadePage() {
   const session = await requirePatient();
@@ -121,19 +120,7 @@ export default async function ComunidadePage() {
           </div>
 
           {!optIn && (
-            <div className="flex items-start gap-3 rounded-2xl bg-[var(--paper)]/75 p-4 text-sm">
-              <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-[var(--brand)]" />
-              <div>
-                <p className="font-semibold text-[var(--ink)]">Sua privacidade em primeiro lugar (LGPD)</p>
-                <p className="mt-1 text-xs leading-relaxed text-[var(--muted)]">
-                  Para publicar no mural da comunidade, ative a participação e escolha um apelido em{" "}
-                  <Link href="/conta/dados" className="font-semibold text-[var(--brand)] underline">
-                    Meus dados
-                  </Link>
-                  .
-                </p>
-              </div>
-            </div>
+            <CommunityOptInForm defaultAlias={profile?.communityAlias || ""} />
           )}
 
           <div className="space-y-3 pt-1">

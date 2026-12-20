@@ -41,7 +41,6 @@ export function FeedCommentsToggle({
               name="body"
               placeholder="Escreva um comentário ou dúvida…"
               required
-              autoFocus
             />
             <button
               type="submit"

@@ -181,37 +181,160 @@ export async function saveFollowUp(formData: FormData) {
   revalidatePath("/conta");
 }
 
-export async function updatePatientPreferences(formData: FormData) {
-  const session = await requirePatient();
+export type PatientActionState = {
+  ok: boolean;
+  message: string;
+  ts?: number;
+  communityOptIn?: boolean;
+  communityAlias?: string | null;
+} | null;
+
+async function persistPatientPreferences(userId: string, formData: FormData) {
   const communityOptIn = formData.get("communityOptIn") === "on";
   const communityAlias = String(formData.get("communityAlias") || "").trim().slice(0, 32) || null;
   const sexRaw = String(formData.get("biologicalSex") || "");
   const biologicalSex = sexRaw === "MALE" || sexRaw === "FEMALE" ? (sexRaw as BiologicalSex) : undefined;
   const dobRaw = String(formData.get("dateOfBirth") || "");
 
+  const existingProfile = await prisma.patientProfile.findUnique({
+    where: { userId },
+    select: { communityOptIn: true },
+  });
+
   if (dobRaw) {
     const dt = new Date(dobRaw);
     if (!Number.isNaN(dt.getTime())) {
-      await prisma.user.update({ where: { id: session.user.id }, data: { dateOfBirth: dt } });
+      await prisma.user.update({ where: { id: userId }, data: { dateOfBirth: dt } });
     }
   }
 
-  await prisma.patientProfile.upsert({
-    where: { userId: session.user.id },
+  const profile = await prisma.patientProfile.upsert({
+    where: { userId },
     update: {
       communityOptIn,
       communityAlias,
       ...(biologicalSex ? { biologicalSex } : {}),
     },
     create: {
-      userId: session.user.id,
+      userId,
       communityOptIn,
       communityAlias,
       biologicalSex: biologicalSex || null,
     },
   });
+
+  if (Boolean(existingProfile?.communityOptIn) !== communityOptIn) {
+    const now = new Date();
+    await prisma.consentRecord
+      .create({
+        data: {
+          userId,
+          purpose: "community_participation",
+          version: "1.0",
+          granted: communityOptIn,
+          grantedAt: now,
+          revokedAt: communityOptIn ? null : now,
+        },
+      })
+      .catch(() => null);
+  }
+
   revalidatePath("/conta/dados");
   revalidatePath("/conta/comunidade");
+  revalidatePath("/conta/feed");
+
+  return { communityOptIn: profile.communityOptIn, communityAlias: profile.communityAlias };
+}
+
+export async function updatePatientPreferences(formData: FormData) {
+  const session = await requirePatient();
+  await persistPatientPreferences(session.user.id, formData);
+}
+
+export async function savePatientPreferences(
+  _prevState: PatientActionState,
+  formData: FormData,
+): Promise<PatientActionState> {
+  try {
+    const session = await requirePatient();
+    const saved = await persistPatientPreferences(session.user.id, formData);
+    return {
+      ok: true,
+      ts: Date.now(),
+      communityOptIn: saved.communityOptIn,
+      communityAlias: saved.communityAlias,
+      message: saved.communityOptIn
+        ? saved.communityAlias
+          ? `Preferências salvas! Sua participação na comunidade está ativa como "${saved.communityAlias}".`
+          : "Preferências salvas! Sua participação na comunidade está ativa."
+        : "Preferências salvas! Sua participação na comunidade está desativada.",
+    };
+  } catch (err) {
+    console.error("[savePatientPreferences]", err);
+    return {
+      ok: false,
+      ts: Date.now(),
+      message: "Não foi possível salvar suas preferências agora. Tente novamente.",
+    };
+  }
+}
+
+export async function optInCommunity(
+  _prevState: PatientActionState,
+  formData: FormData,
+): Promise<PatientActionState> {
+  try {
+    const session = await requirePatient();
+    const accepted = formData.get("communityOptIn") === "on";
+    if (!accepted) {
+      return {
+        ok: false,
+        ts: Date.now(),
+        message: "Marque a confirmação de consentimento LGPD para participar da comunidade.",
+      };
+    }
+    const communityAlias = String(formData.get("communityAlias") || "").trim().slice(0, 32) || null;
+    const now = new Date();
+
+    await prisma.patientProfile.upsert({
+      where: { userId: session.user.id },
+      update: { communityOptIn: true, communityAlias },
+      create: { userId: session.user.id, communityOptIn: true, communityAlias },
+    });
+
+    await prisma.consentRecord
+      .create({
+        data: {
+          userId: session.user.id,
+          purpose: "community_participation",
+          version: "1.0",
+          granted: true,
+          grantedAt: now,
+        },
+      })
+      .catch(() => null);
+
+    revalidatePath("/conta/comunidade");
+    revalidatePath("/conta/dados");
+    revalidatePath("/conta/feed");
+
+    return {
+      ok: true,
+      ts: Date.now(),
+      communityOptIn: true,
+      communityAlias,
+      message: communityAlias
+        ? `Participação confirmada! Você aparecerá como "${communityAlias}".`
+        : "Participação confirmada! Agora você já pode compartilhar conquistas.",
+    };
+  } catch (err) {
+    console.error("[optInCommunity]", err);
+    return {
+      ok: false,
+      ts: Date.now(),
+      message: "Não foi possível confirmar sua participação agora. Tente novamente.",
+    };
+  }
 }
 
 export async function toggleFeedReaction(formData: FormData) {
@@ -280,6 +403,48 @@ export async function createCommunityPost(formData: FormData) {
     data: { patientId: session.user.id, challengeId, body },
   });
   revalidatePath("/conta/comunidade");
+}
+
+export async function submitCommunityPost(
+  _prevState: PatientActionState,
+  formData: FormData,
+): Promise<PatientActionState> {
+  try {
+    const session = await requirePatient();
+    const profile = await prisma.patientProfile.findUnique({ where: { userId: session.user.id } });
+    if (!profile?.communityOptIn) {
+      return {
+        ok: false,
+        ts: Date.now(),
+        message: "Ative sua participação na comunidade antes de publicar (LGPD).",
+      };
+    }
+    const body = String(formData.get("body") || "").trim();
+    if (!body) {
+      return {
+        ok: false,
+        ts: Date.now(),
+        message: "Escreva uma mensagem antes de publicar no mural.",
+      };
+    }
+    const challengeId = String(formData.get("challengeId") || "") || null;
+    await prisma.communityPost.create({
+      data: { patientId: session.user.id, challengeId, body },
+    });
+    revalidatePath("/conta/comunidade");
+    return {
+      ok: true,
+      ts: Date.now(),
+      message: "Conquista publicada no mural!",
+    };
+  } catch (err) {
+    console.error("[submitCommunityPost]", err);
+    return {
+      ok: false,
+      ts: Date.now(),
+      message: "Não foi possível publicar agora. Tente novamente.",
+    };
+  }
 }
 
 export async function toggleCommunityReaction(formData: FormData) {

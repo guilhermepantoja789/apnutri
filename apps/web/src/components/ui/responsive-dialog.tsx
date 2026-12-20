@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useId, type ReactNode } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 
 export type DialogSize = "sm" | "md" | "lg" | "xl" | "2xl";
@@ -47,6 +48,11 @@ export function ResponsiveDialog({
   bodyClassName = "",
 }: ResponsiveDialogProps) {
   const titleId = useId();
+  const [mounted, setMounted] = useState(false);
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
 
   useEffect(() => {
     if (!open) return;
@@ -62,11 +68,11 @@ export function ResponsiveDialog({
     };
   }, [open, onClose]);
 
-  if (!open) return null;
+  if (!open || !mounted) return null;
 
   const isDrawer = variant === "drawer";
 
-  return (
+  return createPortal(
     <div
       className={`fixed inset-0 z-50 flex ${
         isDrawer ? "items-end justify-center sm:items-stretch sm:justify-end" : "items-end justify-center sm:items-center sm:p-4"
@@ -119,6 +125,7 @@ export function ResponsiveDialog({
           </div>
         )}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

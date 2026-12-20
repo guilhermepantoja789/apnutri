@@ -283,6 +283,9 @@ export function AdminNav({
 
   return (
     <div className="pwa-frame lg:flex-row">
+      {/* Solid fixed cap across the iOS notch/Dynamic Island safe area */}
+      <div className="safe-top-shield lg:hidden" aria-hidden="true" />
+
       {/* Desktop sticky sidebar */}
       <aside className="hidden h-full w-64 shrink-0 border-r border-[color-mix(in_oklab,var(--ink)_8%,transparent)] bg-[var(--surface)] lg:block">
         {sidebarContent}

@@ -190,6 +190,9 @@ export function PatientAppChrome({
 
   return (
     <div className="pwa-frame md:flex-row">
+      {/* Solid fixed cap across the iOS notch/Dynamic Island safe area */}
+      <div className="safe-top-shield md:hidden" aria-hidden="true" />
+
       {/* Desktop Sidebar */}
       <aside className="hidden w-64 shrink-0 flex-col border-r border-[color-mix(in_oklab,var(--ink)_8%,transparent)] bg-[var(--surface)] md:flex">
         <div className="flex items-center gap-3 border-b border-[color-mix(in_oklab,var(--ink)_8%,transparent)] px-5 py-4">

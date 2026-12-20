@@ -60,8 +60,13 @@ export async function generateMetadata(): Promise<Metadata> {
 
 export async function generateViewport(): Promise<Viewport> {
   const { branding } = await getSettings();
+  const surfaceColor = branding.surfaceColor || branding.bgColor || "#fffcf7";
   return {
-    themeColor: branding.surfaceColor || branding.bgColor || "#fffcf7",
+    colorScheme: "light",
+    themeColor: [
+      { media: "(prefers-color-scheme: light)", color: surfaceColor },
+      { media: "(prefers-color-scheme: dark)", color: surfaceColor },
+    ],
     width: "device-width",
     initialScale: 1,
     maximumScale: 1,

@@ -22,6 +22,7 @@
 
 @layer base {
   html {
+    color-scheme: light;
     background-color: var(--surface, #fffcf7);
     color: var(--ink, #1c2b24);
     font-family: var(--font-body), sans-serif;
@@ -133,6 +134,7 @@
     overflow: hidden;
     display: flex;
     flex-direction: column;
+    background-color: var(--paper, #f6f1e7);
   }
 
   .pwa-scroll {
