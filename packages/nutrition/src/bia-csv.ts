@@ -37,10 +37,37 @@ function normalizeHeader(h: string): string {
     .trim();
 }
 
+const MAX_CSV_BYTES = 2 * 1024 * 1024; // 2 MB
+const MAX_CSV_ROWS = 1000;
+
+function sanitizeCsvText(val: string, maxLen = 120): string {
+  const trimmed = val.trim().slice(0, maxLen);
+  // Neutralize CSV formula injection (Excel/Sheets)
+  return /^[=+\-@\t\r]/.test(trimmed) ? trimmed.replace(/^[=+\-@\t\r]+/, "").trim() : trimmed;
+}
+
 function parseNumber(val: string | undefined): number | undefined {
   if (!val) return undefined;
-  const cleaned = val.trim().replace(/[^\d.,-]/g, "").replace(",", ".");
+  let cleaned = val.trim().replace(/[^\d.,-]/g, "");
   if (!cleaned) return undefined;
+  const lastDot = cleaned.lastIndexOf(".");
+  const lastComma = cleaned.lastIndexOf(",");
+  if (lastDot !== -1 && lastComma !== -1) {
+    // Both separators present: whichever appears last is the decimal separator
+    if (lastComma > lastDot) {
+      cleaned = cleaned.replace(/\./g, "").replace(",", ".");
+    } else {
+      cleaned = cleaned.replace(/,/g, "");
+    }
+  } else if (lastComma !== -1) {
+    // Single or multiple commas: if pattern looks like thousands (e.g. 1,720), drop commas; else decimal
+    const parts = cleaned.split(",");
+    if (parts.length === 2 && parts[1].length === 3 && /^\d{1,3}$/.test(parts[0].replace("-", ""))) {
+      cleaned = cleaned.replace(/,/g, "");
+    } else {
+      cleaned = cleaned.replace(/,/g, ".");
+    }
+  }
   const n = Number(cleaned);
   return Number.isFinite(n) ? n : undefined;
 }
@@ -106,6 +133,9 @@ function matchColumn(norm: string): keyof ParsedBiaRecord | `seg.${keyof Segment
 }
 
 export function parseBiaCsv(csvText: string): ParsedBiaRecord[] {
+  if (csvText.length > MAX_CSV_BYTES) {
+    throw new Error("CSV excede o limite máximo permitido de 2 MB.");
+  }
   const lines = csvText
     .replace(/^\uFEFF/, "")
     .split(/\r?\n/)
@@ -115,11 +145,12 @@ export function parseBiaCsv(csvText: string): ParsedBiaRecord[] {
 
   const first = lines[0];
   const delimiter = (first.match(/;/g)?.length || 0) > (first.match(/,/g)?.length || 0) ? ";" : ",";
-  const headers = splitCsvLine(first, delimiter).map(normalizeHeader);
+  const headers = splitCsvLine(first, delimiter).slice(0, 100).map(normalizeHeader);
   const mapped = headers.map(matchColumn);
 
   const records: ParsedBiaRecord[] = [];
-  for (let i = 1; i < lines.length; i++) {
+  const limit = Math.min(lines.length, MAX_CSV_ROWS + 1);
+  for (let i = 1; i < limit; i++) {
     const cols = splitCsvLine(lines[i], delimiter);
     const rec: ParsedBiaRecord = {};
     const seg: SegmentalBiaData = {};
@@ -130,16 +161,16 @@ export function parseBiaCsv(csvText: string): ParsedBiaRecord[] {
       if (!target || !raw) continue;
 
       if (target === "recordedAt") {
-        rec.recordedAt = raw;
+        rec.recordedAt = sanitizeCsvText(raw, 40);
       } else if (target === "deviceModel") {
-        rec.deviceModel = raw;
+        rec.deviceModel = sanitizeCsvText(raw, 80);
       } else if (target.startsWith("seg.")) {
         const key = target.slice(4) as keyof SegmentalBiaData;
         const n = parseNumber(raw);
-        if (n !== undefined) seg[key] = n;
+        if (n !== undefined && n >= 0 && n <= 150) seg[key] = n;
       } else {
         const n = parseNumber(raw);
-        if (n !== undefined) {
+        if (n !== undefined && n >= 0 && n <= 10000) {
           (rec as Record<string, unknown>)[target] = n;
         }
       }

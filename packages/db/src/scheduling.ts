@@ -2,6 +2,24 @@ import { AppointmentStatus } from "@prisma/client";
 import { prisma } from "./client";
 
 const TZ = process.env.TZ || "America/Sao_Paulo";
+const formatterCache = new Map<string, Intl.DateTimeFormat>();
+
+function getTzFormatter(timeZone: string) {
+  let fmt = formatterCache.get(timeZone);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat("en-CA", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    });
+    formatterCache.set(timeZone, fmt);
+  }
+  return fmt;
+}
 
 export function minutesToLabel(min: number) {
   const h = Math.floor(min / 60);
@@ -10,33 +28,44 @@ export function minutesToLabel(min: number) {
 }
 
 export function dateInTimeZone(date: Date, timeZone = TZ) {
-  const fmt = new Intl.DateTimeFormat("en-CA", {
-    timeZone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-  });
+  const fmt = getTzFormatter(timeZone);
   const parts = Object.fromEntries(fmt.formatToParts(date).map((p) => [p.type, p.value]));
   return {
     ymd: `${parts.year}-${parts.month}-${parts.day}`,
     hour: Number(parts.hour),
     minute: Number(parts.minute),
-    weekday: new Date(`${parts.year}-${parts.month}-${parts.day}T12:00:00`).getDay(),
+    weekday: new Date(`${parts.year}-${parts.month}-${parts.day}T12:00:00Z`).getUTCDay(),
   };
 }
 
 function zonedDate(ymd: string, minutes: number, timeZone = TZ) {
   const h = Math.floor(minutes / 60);
   const m = minutes % 60;
-  const asUtc = new Date(`${ymd}T${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:00Z`);
-  const local = dateInTimeZone(asUtc, timeZone);
-  const localMin = local.hour * 60 + local.minute;
-  const desired = minutes;
-  const diff = (desired - localMin) * 60_000;
-  return new Date(asUtc.getTime() + diff);
+  const desiredUtcMs = Date.UTC(
+    Number(ymd.slice(0, 4)),
+    Number(ymd.slice(5, 7)) - 1,
+    Number(ymd.slice(8, 10)),
+    h,
+    m,
+    0,
+  );
+  // First estimate using UTC timestamp, then compute full date+time delta (handles UTC midnight crossings)
+  let guess = new Date(desiredUtcMs);
+  for (let i = 0; i < 2; i++) {
+    const local = dateInTimeZone(guess, timeZone);
+    const localAsUtcMs = Date.UTC(
+      Number(local.ymd.slice(0, 4)),
+      Number(local.ymd.slice(5, 7)) - 1,
+      Number(local.ymd.slice(8, 10)),
+      local.hour,
+      local.minute,
+      0,
+    );
+    const diffMs = desiredUtcMs - localAsUtcMs;
+    if (diffMs === 0) break;
+    guess = new Date(guess.getTime() + diffMs);
+  }
+  return guess;
 }
 
 function overlaps(aStart: Date, aEnd: Date, bStart: Date, bEnd: Date) {
@@ -52,9 +81,11 @@ export async function getAvailableSlots(opts: {
   excludeAppointmentId?: string;
 }) {
   const type = await prisma.appointmentType.findUnique({ where: { id: opts.typeId } });
-  if (!type || !type.active) return [] as Slot[];
+  if (!type || !type.active || type.durationMin <= 0) return [] as Slot[];
+  const stepMin = type.durationMin + Math.max(0, type.bufferMin);
+  if (stepMin <= 0) return [] as Slot[];
 
-  const days = opts.days ?? 14;
+  const days = Math.min(90, Math.max(1, Math.floor(opts.days ?? 14)));
   const to = new Date(opts.from.getTime() + days * 86400000);
   const rules = await prisma.availabilityRule.findMany();
   const busy = await prisma.appointment.findMany({
@@ -78,7 +109,7 @@ export async function getAvailableSlots(opts: {
     const { ymd, weekday } = dateInTimeZone(day);
     const dayRules = rules.filter((r) => r.weekday === weekday);
     for (const rule of dayRules) {
-      for (let t = rule.startMin; t + type.durationMin <= rule.endMin; t += type.durationMin + type.bufferMin) {
+      for (let t = rule.startMin; t + type.durationMin <= rule.endMin; t += stepMin) {
         const start = zonedDate(ymd, t);
         const end = zonedDate(ymd, t + type.durationMin);
         if (start <= now) continue;

@@ -160,9 +160,11 @@ model User {
   challengeParticipations ChallengeParticipation[]
   communityPosts          CommunityPost[]
   communityReactions      CommunityReaction[]
+  consentRecords          ConsentRecord[]
 
   @@unique([email])
   @@index([role])
+  @@index([deletedAt])
   @@map("user")
 }
 
@@ -178,6 +180,7 @@ model Session {
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
+  @@index([expiresAt])
   @@map("session")
 }
 
@@ -211,6 +214,7 @@ model Verification {
   updatedAt  DateTime? @updatedAt
 
   @@index([identifier])
+  @@index([expiresAt])
   @@map("verification")
 }
 
@@ -224,7 +228,6 @@ model TwoFactor {
   lockedUntil             DateTime?
   user                    User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  @@index([secret])
   @@index([userId])
   @@map("twoFactor")
 }
@@ -279,12 +282,15 @@ model BlockedSlot {
   reason        String?
   googleEventId String?  @unique
   source        String   @default("manual")
+
+  @@index([start, end])
+  @@index([source])
 }
 
 model Appointment {
   id                 String            @id @default(cuid())
   patientId          String
-  patient            User              @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  patient            User              @relation(fields: [patientId], references: [id], onDelete: Restrict)
   typeId             String
   type               AppointmentType   @relation(fields: [typeId], references: [id])
   start              DateTime
@@ -316,12 +322,15 @@ model Appointment {
 model PaymentProof {
   id            String      @id @default(cuid())
   appointmentId String
-  appointment   Appointment @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+  appointment   Appointment @relation(fields: [appointmentId], references: [id], onDelete: Restrict)
   userId        String
-  user          User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user          User        @relation(fields: [userId], references: [id], onDelete: Restrict)
   filePath      String
   source        Channel     @default(WEB)
   createdAt     DateTime    @default(now())
+
+  @@index([appointmentId])
+  @@index([userId])
 }
 
 model WaitlistEntry {
@@ -338,6 +347,9 @@ model WaitlistEntry {
   preferredPeriod    String?
   createdAt          DateTime        @default(now())
   updatedAt          DateTime        @updatedAt
+
+  @@index([status, offerExpiresAt])
+  @@index([typeId, status, createdAt])
 }
 
 model AnamnesisForm {
@@ -355,15 +367,17 @@ model AnamnesisResponse {
   formId      String
   form        AnamnesisForm @relation(fields: [formId], references: [id])
   patientId   String
-  patient     User          @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  patient     User          @relation(fields: [patientId], references: [id], onDelete: Restrict)
   answers     Json
   submittedAt DateTime      @default(now())
+
+  @@index([patientId, submittedAt])
 }
 
 model ClinicalNote {
   id            String       @id @default(cuid())
   patientId     String
-  patient       User         @relation("PatientNotes", fields: [patientId], references: [id], onDelete: Cascade)
+  patient       User         @relation("PatientNotes", fields: [patientId], references: [id], onDelete: Restrict)
   authorId      String
   author        User         @relation("AuthorNotes", fields: [authorId], references: [id])
   appointmentId String?
@@ -371,12 +385,14 @@ model ClinicalNote {
   body          String
   private       Boolean      @default(true)
   createdAt     DateTime     @default(now())
+
+  @@index([patientId, createdAt])
 }
 
 model Measurement {
   id                 String              @id @default(cuid())
   patientId          String
-  patient            User                @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  patient            User                @relation(fields: [patientId], references: [id], onDelete: Restrict)
   recordedAt         DateTime            @default(now())
   source             MeasurementSource   @default(MANUAL)
   deviceModel        String?
@@ -536,7 +552,7 @@ model FoodAlias {
 model MealPlan {
   id             String             @id @default(cuid())
   patientId      String?
-  patient        User?              @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  patient        User?              @relation(fields: [patientId], references: [id], onDelete: Restrict)
   calculationId  String?
   calculation    EnergyCalculation? @relation(fields: [calculationId], references: [id], onDelete: SetNull)
   title          String
@@ -815,6 +831,9 @@ model FollowUp {
   sentAt        DateTime?
   completedAt   DateTime?
   createdAt     DateTime     @default(now())
+
+  @@index([status, dueAt])
+  @@index([patientId, dueAt])
 }
 
 model Flow {
@@ -894,6 +913,8 @@ model PushSubscription {
   p256dh    String
   auth      String
   createdAt DateTime @default(now())
+
+  @@index([userId])
 }
 
 model OtpCode {
@@ -905,15 +926,38 @@ model OtpCode {
   createdAt DateTime @default(now())
 
   @@index([phone])
+  @@index([expiresAt])
+}
+
+model ConsentRecord {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  purpose   String
+  version   String    @default("1.0")
+  granted   Boolean   @default(true)
+  ipHash    String?
+  userAgent String?
+  grantedAt DateTime  @default(now())
+  revokedAt DateTime?
+
+  @@index([userId, purpose])
 }
 
 model AuditLog {
   id        String   @id @default(cuid())
   userId    String?
   user      User?    @relation(fields: [userId], references: [id])
+  actorRole String?
+  ipHash    String?
+  userAgent String?
   action    String
   entity    String?
   entityId  String?
   meta      Json?
   createdAt DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([userId, createdAt])
+  @@index([entity, entityId])
 }
