@@ -2,14 +2,14 @@ import { Newspaper, Plus, Trash2 } from "lucide-react";
 import { AdminShell } from "@/components/admin-shell";
 import { EmptyState, PageHeader, SectionCard, StatusBadge } from "@/components/admin/ui";
 import { prisma } from "@apnutri/db";
-import { requireAdmin } from "@/lib/session";
+import { requireStaff } from "@/lib/session";
 import { deleteFeedPost, saveFeedPost, toggleFeedCommentHidden } from "@/app/admin/actions";
 import { FEED_KIND_LABELS } from "@/lib/admin-labels";
 
 export const dynamic = "force-dynamic";
 
 export default async function AdminFeedPage() {
-  await requireAdmin();
+  await requireStaff();
   const posts = await prisma.feedPost.findMany({
     include: {
       reactions: true,

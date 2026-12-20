@@ -1,11 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getSession } from "@/lib/session";
+import { getAuthenticatedApiUser } from "@/lib/session";
+import { isStaffRole } from "@/lib/admin-labels";
 import { getAiConfigFromEnv, parseBiaReport } from "@apnutri/ai";
 import { saveUpload } from "@/lib/uploads";
 
 export async function POST(req: NextRequest) {
-  const session = await getSession();
-  if (!session || (session.user as { role?: string }).role !== "ADMIN") {
+  const auth = await getAuthenticatedApiUser();
+  if (!auth || !isStaffRole(auth.user.role)) {
     return NextResponse.json({ error: "Acesso restrito" }, { status: 403 });
   }
 

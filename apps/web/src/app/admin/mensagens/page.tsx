@@ -4,7 +4,7 @@ import { AdminShell } from "@/components/admin-shell";
 import { DirectChat } from "@/components/direct-chat";
 import { EmptyState, PageHeader, StatusBadge } from "@/components/admin/ui";
 import { prisma } from "@apnutri/db";
-import { requireAdmin } from "@/lib/session";
+import { requireStaff } from "@/lib/session";
 import { getInitials } from "@/lib/admin-labels";
 
 export const dynamic = "force-dynamic";
@@ -14,7 +14,8 @@ export default async function AdminMensagensPage({
 }: {
   searchParams: Promise<{ patientId?: string }>;
 }) {
-  await requireAdmin();
+  const session = await requireStaff();
+  const isAdmin = session.role === "ADMIN";
   const { patientId } = await searchParams;
 
   const [threads, patients] = await Promise.all([
@@ -50,7 +51,7 @@ export default async function AdminMensagensPage({
           icon={<MessageSquare className="h-6 w-6" />}
           title="Nenhuma conversa disponível"
           description="Ainda não há pacientes cadastrados para iniciar conversas diretas. Cadastre um paciente para liberar o inbox 1:1."
-          action={{ label: "Cadastrar paciente", href: "/admin/usuarios?new=patient" }}
+          action={isAdmin ? { label: "Cadastrar paciente", href: "/admin/usuarios?new=patient" } : undefined}
         />
       ) : (
         <div className="grid gap-6 lg:grid-cols-[300px_1fr]">

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getSession } from "@/lib/session";
+import { getAuthenticatedApiUser } from "@/lib/session";
+import { isStaffRole } from "@/lib/admin-labels";
 import { DirectMessageType, prisma, ThreadMode } from "@apnutri/db";
 import { saveUpload } from "@/lib/uploads";
 import { sendPushToUser } from "@/lib/push";
@@ -14,13 +15,13 @@ async function getOrCreateThread(patientId: string) {
 }
 
 export async function GET(req: NextRequest) {
-  const session = await getSession();
-  if (!session) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
+  const auth = await getAuthenticatedApiUser();
+  if (!auth) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
 
-  const isAdmin = (session.user as { role?: string }).role === "ADMIN";
+  const isStaff = isStaffRole(auth.user.role);
   const patientIdParam = req.nextUrl.searchParams.get("patientId");
 
-  if (isAdmin && !patientIdParam) {
+  if (isStaff && !patientIdParam) {
     const threads = await prisma.directThread.findMany({
       include: {
         patient: { select: { id: true, name: true, email: true, phone: true } },
@@ -32,18 +33,18 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ threads });
   }
 
-  const targetPatientId = isAdmin && patientIdParam ? patientIdParam : session.user.id;
+  const targetPatientId = isStaff && patientIdParam ? patientIdParam : auth.user.id;
   const thread = await getOrCreateThread(targetPatientId);
 
   // Mark unread messages as read for viewer
   await prisma.directThread.update({
     where: { id: thread.id },
-    data: isAdmin ? { unreadByAdmin: 0 } : { unreadByPatient: 0 },
+    data: isStaff ? { unreadByAdmin: 0 } : { unreadByPatient: 0 },
   });
   await prisma.directMessage.updateMany({
     where: {
       threadId: thread.id,
-      senderRole: isAdmin ? "PATIENT" : "ADMIN",
+      senderRole: isStaff ? "PATIENT" : "ADMIN",
       readAt: null,
     },
     data: { readAt: new Date() },
@@ -59,13 +60,13 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const session = await getSession();
-  if (!session) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
+  const auth = await getAuthenticatedApiUser();
+  if (!auth) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
 
-  const isAdmin = (session.user as { role?: string }).role === "ADMIN";
+  const isStaff = isStaffRole(auth.user.role);
   const contentType = req.headers.get("content-type") || "";
 
-  let targetPatientId = session.user.id;
+  let targetPatientId = auth.user.id;
   let text = "";
   let msgType: DirectMessageType = DirectMessageType.TEXT;
   let mediaPath: string | null = null;
@@ -74,7 +75,7 @@ export async function POST(req: NextRequest) {
 
   if (contentType.includes("multipart/form-data")) {
     const form = await req.formData();
-    if (isAdmin && form.get("patientId")) targetPatientId = String(form.get("patientId"));
+    if (isStaff && form.get("patientId")) targetPatientId = String(form.get("patientId"));
     text = String(form.get("text") || "").trim();
     const kind = String(form.get("type") || "TEXT").toUpperCase();
     const file = form.get("file");
@@ -93,9 +94,9 @@ export async function POST(req: NextRequest) {
       text?: string;
       mode?: ThreadMode;
     };
-    if (isAdmin && body.patientId) targetPatientId = body.patientId;
+    if (isStaff && body.patientId) targetPatientId = body.patientId;
     text = (body.text || "").trim();
-    if (isAdmin && (body.mode === "BOT" || body.mode === "HUMAN")) {
+    if (isStaff && (body.mode === "BOT" || body.mode === "HUMAN")) {
       switchMode = body.mode;
     }
   }
@@ -117,8 +118,8 @@ export async function POST(req: NextRequest) {
   const message = await prisma.directMessage.create({
     data: {
       threadId: thread.id,
-      senderId: session.user.id,
-      senderRole: isAdmin ? "ADMIN" : "PATIENT",
+      senderId: auth.user.id,
+      senderRole: isStaff ? "ADMIN" : "PATIENT",
       type: msgType,
       text: text || null,
       mediaPath,
@@ -130,11 +131,11 @@ export async function POST(req: NextRequest) {
     where: { id: thread.id },
     data: {
       lastMessageAt: new Date(),
-      ...(isAdmin ? { unreadByPatient: { increment: 1 } } : { unreadByAdmin: { increment: 1 } }),
+      ...(isStaff ? { unreadByPatient: { increment: 1 } } : { unreadByAdmin: { increment: 1 } }),
     },
   });
 
-  if (isAdmin) {
+  if (isStaff) {
     await sendPushToUser(
       targetPatientId,
       "Nova mensagem da nutricionista",
@@ -146,7 +147,7 @@ export async function POST(req: NextRequest) {
   await emitWebhookEvent("direct_message.created", {
     threadId: thread.id,
     patientId: targetPatientId,
-    senderRole: isAdmin ? "ADMIN" : "PATIENT",
+    senderRole: isStaff ? "ADMIN" : "PATIENT",
     type: msgType,
   });
 

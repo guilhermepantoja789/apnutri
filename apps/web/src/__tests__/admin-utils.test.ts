@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   getInitials,
+  isStaffRole,
   minutesToTimeString,
+  ROLE_META,
   sanitizePixEmvText,
   timeStringToMinutes,
   validateUserLifecycleGuard,
@@ -94,6 +96,30 @@ describe("admin-labels helpers", () => {
         action: "delete",
       }).allowed,
     ).toBe(true);
+
+    // Allowed for nutritionists even when there is only 1 active admin
+    expect(
+      validateUserLifecycleGuard({
+        actorUserId: "admin1",
+        targetUserId: "nutri1",
+        targetRole: "NUTRITIONIST",
+        targetIsActive: true,
+        activeAdminCount: 1,
+        action: "deactivate",
+      }).allowed,
+    ).toBe(true);
+  });
+
+  it("recognizes ADMIN and NUTRITIONIST as staff roles and exposes labels", () => {
+    expect(isStaffRole("ADMIN")).toBe(true);
+    expect(isStaffRole("NUTRITIONIST")).toBe(true);
+    expect(isStaffRole("PATIENT")).toBe(false);
+    expect(isStaffRole(null)).toBe(false);
+    expect(isStaffRole(undefined)).toBe(false);
+
+    expect(ROLE_META.ADMIN.label).toBe("Administrador");
+    expect(ROLE_META.NUTRITIONIST.label).toBe("Nutricionista");
+    expect(ROLE_META.PATIENT.label).toBe("Paciente");
   });
 });
 

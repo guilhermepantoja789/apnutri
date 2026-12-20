@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getSession } from "@/lib/session";
+import { getAuthenticatedApiUser } from "@/lib/session";
+import { isStaffRole } from "@/lib/admin-labels";
 import { prisma } from "@apnutri/db";
 import { emitWebhookEvent } from "@/lib/webhooks";
 import { z } from "zod";
@@ -45,8 +46,8 @@ const SavePlanSchema = z.object({
 });
 
 export async function GET(_req: NextRequest, context: { params: Promise<{ id: string }> }) {
-  const session = await getSession();
-  if (!session) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
+  const auth = await getAuthenticatedApiUser();
+  if (!auth) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
   const { id } = await context.params;
   const plan = await prisma.mealPlan.findUnique({
     where: { id },
@@ -69,16 +70,16 @@ export async function GET(_req: NextRequest, context: { params: Promise<{ id: st
   });
   if (!plan) return NextResponse.json({ error: "Plano não encontrado" }, { status: 404 });
 
-  const isAdmin = (session.user as { role?: string }).role === "ADMIN";
-  if (!isAdmin && (plan.patientId !== session.user.id || !plan.publishedAt)) {
+  const isStaff = isStaffRole(auth.user.role);
+  if (!isStaff && (plan.patientId !== auth.user.id || !plan.publishedAt)) {
     return NextResponse.json({ error: "Sem permissão" }, { status: 403 });
   }
   return NextResponse.json({ plan });
 }
 
 export async function PUT(req: NextRequest, context: { params: Promise<{ id: string }> }) {
-  const session = await getSession();
-  if (!session || (session.user as { role?: string }).role !== "ADMIN") {
+  const auth = await getAuthenticatedApiUser();
+  if (!auth || !isStaffRole(auth.user.role)) {
     return NextResponse.json({ error: "Acesso restrito" }, { status: 403 });
   }
 
@@ -184,8 +185,8 @@ export async function PUT(req: NextRequest, context: { params: Promise<{ id: str
 }
 
 export async function DELETE(_req: NextRequest, context: { params: Promise<{ id: string }> }) {
-  const session = await getSession();
-  if (!session || (session.user as { role?: string }).role !== "ADMIN") {
+  const auth = await getAuthenticatedApiUser();
+  if (!auth || !isStaffRole(auth.user.role)) {
     return NextResponse.json({ error: "Acesso restrito" }, { status: 403 });
   }
   const { id } = await context.params;

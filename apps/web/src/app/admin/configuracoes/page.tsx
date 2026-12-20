@@ -1,13 +1,13 @@
 import { prisma } from "@apnutri/db";
 import { AdminShell } from "@/components/admin-shell";
 import { PageHeader } from "@/components/admin/ui";
-import { requireAdmin } from "@/lib/session";
+import { requireStaff } from "@/lib/session";
 import SegurancaClient from "./ui";
 
 export const dynamic = "force-dynamic";
 
 export default async function ConfigPage() {
-  const session = await requireAdmin();
+  const session = await requireStaff();
   const user = await prisma.user.findUnique({
     where: { id: session.user.id },
     select: { email: true, twoFactorEnabled: true },

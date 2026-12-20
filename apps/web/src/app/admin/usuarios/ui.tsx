@@ -5,12 +5,14 @@ import { UserPlus, X } from "lucide-react";
 import { createAdminManagedUser } from "./actions";
 import { ActionFeedback, FormField, SubmitButton, type ActionState } from "@/components/admin/form-controls";
 
+import type { AppRole } from "@/lib/admin-labels";
+
 export function CreateUserModal({
   defaultOpen = false,
   defaultRole = "PATIENT",
 }: {
   defaultOpen?: boolean;
-  defaultRole?: "ADMIN" | "PATIENT";
+  defaultRole?: AppRole;
 }) {
   const [open, setOpen] = useState(defaultOpen);
   const [state, action] = useActionState<ActionState, FormData>(createAdminManagedUser, null);
@@ -43,7 +45,7 @@ export function CreateUserModal({
               <div>
                 <h2 className="font-heading text-2xl">Cadastrar novo usuário</h2>
                 <p className="text-xs text-[var(--muted)]">
-                  Crie uma conta de administrador ou paciente já pronta para login com e-mail e senha.
+                  Crie uma conta de administrador, nutricionista ou paciente já pronta para login com e-mail e senha.
                 </p>
               </div>
               <button
@@ -79,6 +81,7 @@ export function CreateUserModal({
                 <FormField label="Papel na aplicação" required>
                   <select className="input" name="role" defaultValue={defaultRole}>
                     <option value="PATIENT">Paciente</option>
+                    <option value="NUTRITIONIST">Nutricionista</option>
                     <option value="ADMIN">Administrador</option>
                   </select>
                 </FormField>

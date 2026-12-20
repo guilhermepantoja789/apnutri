@@ -3,7 +3,7 @@ import { Users, Shield, UserRound, UserX, Lock, Search, ArrowRight, Stethoscope 
 import { prisma } from "@apnutri/db";
 import { AdminShell } from "@/components/admin-shell";
 import { EmptyState, InlineNotice, PageHeader, StatCard, StatusBadge } from "@/components/admin/ui";
-import { getInitials, getStatusMeta, ROLE_META } from "@/lib/admin-labels";
+import { getInitials, getStatusMeta, ROLE_META, type AppRole } from "@/lib/admin-labels";
 import { requireAdmin } from "@/lib/session";
 import { CreateUserModal } from "./ui";
 
@@ -19,7 +19,7 @@ export default async function AdminUsuariosPage({
   const trimmedQ = q.trim();
 
   const where: Record<string, unknown> = {};
-  if (role === "ADMIN" || role === "PATIENT") where.role = role;
+  if (role === "ADMIN" || role === "NUTRITIONIST" || role === "PATIENT") where.role = role;
   if (status === "active") where.deletedAt = null;
   else if (status === "disabled") where.deletedAt = { not: null };
 
@@ -31,38 +31,42 @@ export default async function AdminUsuariosPage({
     ];
   }
 
-  const [users, totalUsers, adminsCount, activePatientsCount, disabledCount, with2faCount] = await Promise.all([
-    prisma.user.findMany({
-      where,
-      orderBy: [{ deletedAt: "asc" }, { createdAt: "desc" }],
-      take: 100,
-      include: {
-        _count: {
-          select: {
-            appointments: true,
-            mealPlans: true,
-            sessions: true,
-            measurements: true,
+  const [users, totalUsers, adminsCount, nutritionistsCount, activePatientsCount, disabledCount, with2faCount] =
+    await Promise.all([
+      prisma.user.findMany({
+        where,
+        orderBy: [{ deletedAt: "asc" }, { createdAt: "desc" }],
+        take: 100,
+        include: {
+          _count: {
+            select: {
+              appointments: true,
+              mealPlans: true,
+              sessions: true,
+              measurements: true,
+            },
           },
         },
-      },
-    }),
-    prisma.user.count(),
-    prisma.user.count({ where: { role: "ADMIN", deletedAt: null } }),
-    prisma.user.count({ where: { role: "PATIENT", deletedAt: null } }),
-    prisma.user.count({ where: { deletedAt: { not: null } } }),
-    prisma.user.count({ where: { deletedAt: null, twoFactorEnabled: true } }),
-  ]);
+      }),
+      prisma.user.count(),
+      prisma.user.count({ where: { role: "ADMIN", deletedAt: null } }),
+      prisma.user.count({ where: { role: "NUTRITIONIST", deletedAt: null } }),
+      prisma.user.count({ where: { role: "PATIENT", deletedAt: null } }),
+      prisma.user.count({ where: { deletedAt: { not: null } } }),
+      prisma.user.count({ where: { deletedAt: null, twoFactorEnabled: true } }),
+    ]);
 
-  const defaultOpenModal = newParam === "1" || newParam === "patient" || newParam === "admin";
-  const defaultModalRole = newParam === "admin" ? "ADMIN" : "PATIENT";
+  const defaultOpenModal =
+    newParam === "1" || newParam === "patient" || newParam === "nutritionist" || newParam === "admin";
+  const defaultModalRole: AppRole =
+    newParam === "admin" ? "ADMIN" : newParam === "nutritionist" ? "NUTRITIONIST" : "PATIENT";
   const hasFilters = Boolean(trimmedQ || role !== "all" || status !== "active");
 
   return (
     <AdminShell>
       <PageHeader
         title="Gestão de Usuários"
-        description="Gerencie contas de administradores e pacientes, permissões, segurança (senha, sessões, 2FA) e dependências vinculadas."
+        description="Gerencie contas de administradores, nutricionistas e pacientes, permissões, segurança (senha, sessões, 2FA) e dependências vinculadas."
         breadcrumbs={[{ label: "Painel", href: "/admin" }, { label: "Usuários" }]}
         actions={<CreateUserModal defaultOpen={defaultOpenModal} defaultRole={defaultModalRole} />}
       />
@@ -74,9 +78,10 @@ export default async function AdminUsuariosPage({
       )}
 
       {/* KPIs */}
-      <div className="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+      <div className="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
         <StatCard label="Total de contas" value={totalUsers} icon={<Users className="h-4 w-4" />} />
         <StatCard label="Administradores" value={adminsCount} hint="Ativos" icon={<Shield className="h-4 w-4" />} tone="brand" />
+        <StatCard label="Nutricionistas" value={nutritionistsCount} hint="Ativos" icon={<Stethoscope className="h-4 w-4" />} />
         <StatCard label="Pacientes ativos" value={activePatientsCount} icon={<UserRound className="h-4 w-4" />} />
         <StatCard
           label="Desativados"
@@ -102,6 +107,7 @@ export default async function AdminUsuariosPage({
         <select name="role" defaultValue={role} className="input">
           <option value="all">Todos os papéis</option>
           <option value="ADMIN">Administradores</option>
+          <option value="NUTRITIONIST">Nutricionistas</option>
           <option value="PATIENT">Pacientes</option>
         </select>
         <select name="status" defaultValue={status} className="input">
@@ -149,7 +155,9 @@ export default async function AdminUsuariosPage({
                           ? "bg-stone-200 text-stone-600"
                           : u.role === "ADMIN"
                             ? "bg-[var(--brand)] text-white"
-                            : "bg-[color-mix(in_oklab,var(--accent)_18%,transparent)] text-[var(--accent)]"
+                            : u.role === "NUTRITIONIST"
+                              ? "bg-emerald-700 text-white"
+                              : "bg-[color-mix(in_oklab,var(--accent)_18%,transparent)] text-[var(--accent)]"
                       }`}
                     >
                       {getInitials(u.name)}
@@ -229,7 +237,9 @@ export default async function AdminUsuariosPage({
                                 ? "bg-stone-200 text-stone-600"
                                 : u.role === "ADMIN"
                                   ? "bg-[var(--brand)] text-white"
-                                  : "bg-[color-mix(in_oklab,var(--accent)_18%,transparent)] text-[var(--accent)]"
+                                  : u.role === "NUTRITIONIST"
+                                    ? "bg-emerald-700 text-white"
+                                    : "bg-[color-mix(in_oklab,var(--accent)_18%,transparent)] text-[var(--accent)]"
                             }`}
                           >
                             {getInitials(u.name)}

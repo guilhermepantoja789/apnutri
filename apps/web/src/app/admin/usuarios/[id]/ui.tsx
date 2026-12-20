@@ -15,13 +15,14 @@ import {
 } from "../actions";
 import { ActionFeedback, FormField, SubmitButton, type ActionState } from "@/components/admin/form-controls";
 import { SectionCard } from "@/components/admin/ui";
+import type { AppRole } from "@/lib/admin-labels";
 
 export interface ManagedUserData {
   id: string;
   name: string;
   email: string;
   phone: string | null;
-  role: "ADMIN" | "PATIENT";
+  role: AppRole;
   emailVerified: boolean;
   twoFactorEnabled: boolean;
   dateOfBirth: string | null;
@@ -95,7 +96,7 @@ export function UserDetailsForms({ user }: { user: ManagedUserData }) {
       <div className="grid gap-6 lg:grid-cols-2">
         <SectionCard
           title="Papel & Permissões"
-          description="Define se a conta acessa o painel /admin ou a área do paciente /conta."
+          description="Define se a conta acessa todo o painel (/admin), apenas o painel clínico (Nutricionista) ou a área do paciente (/conta)."
         >
           <form action={roleAction} className="space-y-4">
             <input type="hidden" name="userId" value={user.id} />
@@ -106,12 +107,13 @@ export function UserDetailsForms({ user }: { user: ManagedUserData }) {
               hint={
                 user.isSelf
                   ? "Você não pode alterar seu próprio papel de administrador."
-                  : "Administradores têm acesso total ao painel e às configurações do sistema."
+                  : "Administradores têm acesso total ao sistema; Nutricionistas acessam agenda, pacientes, prontuário, planos, alimentos, mensagens, feed e comunidade."
               }
             >
               <select className="input" name="role" defaultValue={user.role} disabled={user.isSelf}>
                 <option value="PATIENT">Paciente (/conta)</option>
-                <option value="ADMIN">Administrador (/admin)</option>
+                <option value="NUTRITIONIST">Nutricionista (Painel clínico)</option>
+                <option value="ADMIN">Administrador (Acesso total)</option>
               </select>
             </FormField>
 

@@ -16,7 +16,7 @@ import {
   type EnergyFormula,
   type SkinfoldProtocol,
 } from "@apnutri/nutrition";
-import { requireAdmin } from "@/lib/session";
+import { requireAdmin, requireStaff } from "@/lib/session";
 import { revalidatePath } from "next/cache";
 import { calendarQueue, waitlistQueue } from "@/lib/queue";
 import { emitWebhookEvent } from "@/lib/webhooks";
@@ -36,6 +36,10 @@ async function admin() {
   return requireAdmin();
 }
 
+async function staff() {
+  return requireStaff();
+}
+
 function numOrNull(v: FormDataEntryValue | null): number | null {
   if (v === null || v === "") return null;
   const n = Number(String(v).replace(",", "."));
@@ -43,7 +47,7 @@ function numOrNull(v: FormDataEntryValue | null): number | null {
 }
 
 export async function saveAvailability(formData: FormData) {
-  await admin();
+  await staff();
   const weekday = Number(formData.get("weekday"));
   const startTimeRaw = String(formData.get("startTime") || "");
   const endTimeRaw = String(formData.get("endTime") || "");
@@ -69,14 +73,14 @@ export async function saveAvailability(formData: FormData) {
 }
 
 export async function deleteAvailability(formData: FormData) {
-  await admin();
+  await staff();
   await prisma.availabilityRule.delete({ where: { id: String(formData.get("id")) } });
   revalidatePath("/admin/disponibilidade");
   revalidatePath("/admin/setup");
 }
 
 export async function saveBlock(formData: FormData) {
-  await admin();
+  await staff();
   const start = new Date(String(formData.get("start")));
   const end = new Date(String(formData.get("end")));
   if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end <= start) return;
@@ -92,13 +96,13 @@ export async function saveBlock(formData: FormData) {
 }
 
 export async function deleteBlock(formData: FormData) {
-  await admin();
+  await staff();
   await prisma.blockedSlot.delete({ where: { id: String(formData.get("id")) } });
   revalidatePath("/admin/disponibilidade");
 }
 
 export async function updateWaitlistStatus(formData: FormData) {
-  await admin();
+  await staff();
   const id = String(formData.get("id") || "");
   const status = String(formData.get("status") || "") as "ACTIVE" | "OFFERED" | "BOOKED" | "EXPIRED" | "CANCELLED";
   if (!id || !["ACTIVE", "OFFERED", "BOOKED", "EXPIRED", "CANCELLED"].includes(status)) return;
@@ -108,7 +112,7 @@ export async function updateWaitlistStatus(formData: FormData) {
 }
 
 export async function saveType(formData: FormData) {
-  await admin();
+  await staff();
   const id = String(formData.get("id") || "");
   const colorRaw = String(formData.get("color") || "").trim();
   const data = {
@@ -129,7 +133,7 @@ export async function saveType(formData: FormData) {
 }
 
 export async function updateAppointmentStatus(formData: FormData) {
-  await admin();
+  await staff();
   const id = String(formData.get("id"));
   const status = String(formData.get("status")) as "SCHEDULED" | "CONFIRMED" | "COMPLETED" | "CANCELLED" | "NO_SHOW";
   await prisma.appointment.update({ where: { id }, data: { status } });
@@ -171,7 +175,7 @@ export async function updateAppointmentStatus(formData: FormData) {
 }
 
 export async function setPaymentStatus(formData: FormData) {
-  await admin();
+  await staff();
   const id = String(formData.get("id"));
   const paymentStatus = String(formData.get("paymentStatus")) as "PAID" | "REJECTED" | "WAIVED" | "PENDING";
   const appt = await prisma.appointment.update({
@@ -271,8 +275,13 @@ export async function saveBrandingSettings(_prev: ActionState, formData: FormDat
   await saveSettingsSection("branding", payload);
   revalidatePath("/admin/aparencia");
   revalidatePath("/admin/setup");
+  revalidatePath("/admin");
+  revalidatePath("/conta");
+  revalidatePath("/entrar");
+  revalidatePath("/cadastro");
+  revalidatePath("/manifest.webmanifest");
   revalidatePath("/");
-  return { ok: true, message: "Identidade visual e cores atualizadas." };
+  return { ok: true, message: "Identidade visual, logo e ícones do PWA atualizados." };
 }
 
 export async function saveContentSettings(_prev: ActionState, formData: FormData): Promise<ActionState> {
@@ -404,7 +413,7 @@ export async function saveMarketingAndLgpdSettings(_prev: ActionState, formData:
 }
 
 export async function saveAnamnesisStructured(_prev: ActionState, formData: FormData): Promise<ActionState> {
-  await admin();
+  await staff();
   const id = String(formData.get("id") || "");
   const title = String(formData.get("title") || "").trim();
   const description = String(formData.get("description") || "").trim();
@@ -491,7 +500,7 @@ export async function saveFlow(formData: FormData) {
 }
 
 export async function saveAnamnesisForm(formData: FormData) {
-  await admin();
+  await staff();
   const questions = JSON.parse(String(formData.get("questions")));
   const id = String(formData.get("id") || "");
   const data = {
@@ -506,7 +515,7 @@ export async function saveAnamnesisForm(formData: FormData) {
 }
 
 export async function saveNote(formData: FormData) {
-  const session = await requireAdmin();
+  const session = await staff();
   const patientId = String(formData.get("patientId"));
   await prisma.clinicalNote.create({
     data: {
@@ -520,7 +529,7 @@ export async function saveNote(formData: FormData) {
 }
 
 export async function saveMeasurement(formData: FormData) {
-  await admin();
+  await staff();
   const patientId = String(formData.get("patientId"));
   const user = await prisma.user.findUnique({ where: { id: patientId }, include: { profile: true } });
 
@@ -646,7 +655,7 @@ export async function saveMeasurement(formData: FormData) {
 }
 
 export async function saveEnergyCalculation(formData: FormData) {
-  await admin();
+  await staff();
   const patientId = String(formData.get("patientId"));
   const formula = String(formData.get("formula") || "MIFFLIN_ST_JEOR") as EnergyFormula;
   const sex = String(formData.get("sex") || "FEMALE") as "MALE" | "FEMALE";
@@ -707,7 +716,7 @@ export async function saveEnergyCalculation(formData: FormData) {
 }
 
 export async function saveGoal(formData: FormData) {
-  await admin();
+  await staff();
   const patientId = String(formData.get("patientId"));
   await prisma.goal.create({
     data: {
@@ -720,7 +729,7 @@ export async function saveGoal(formData: FormData) {
 }
 
 export async function saveMealPlan(formData: FormData) {
-  await admin();
+  await staff();
   const patientId = String(formData.get("patientId"));
   const published = formData.get("publish") === "on";
   const plan = await prisma.mealPlan.create({
@@ -738,7 +747,7 @@ export async function saveMealPlan(formData: FormData) {
 }
 
 export async function createStructuredMealPlan(formData: FormData) {
-  await admin();
+  await staff();
   const patientId = String(formData.get("patientId") || "") || null;
   const isTemplate = formData.get("isTemplate") === "true" || !patientId;
   const title = String(formData.get("title") || (isTemplate ? "Novo template de cardápio" : "Plano alimentar"));
@@ -816,7 +825,7 @@ export async function createStructuredMealPlan(formData: FormData) {
 }
 
 export async function savePlanAsTemplate(formData: FormData) {
-  await admin();
+  await staff();
   const sourceId = String(formData.get("sourceId"));
   const title = String(formData.get("title") || "Template salvo");
   const src = await prisma.mealPlan.findUnique({
@@ -874,7 +883,7 @@ export async function savePlanAsTemplate(formData: FormData) {
 }
 
 export async function saveProfile(formData: FormData) {
-  await admin();
+  await staff();
   const userId = String(formData.get("patientId"));
   const sexRaw = String(formData.get("biologicalSex") || "");
   const biologicalSex = sexRaw === "MALE" || sexRaw === "FEMALE" ? (sexRaw as BiologicalSex) : null;
@@ -911,7 +920,7 @@ export async function saveProfile(formData: FormData) {
 }
 
 export async function saveFeedPost(formData: FormData) {
-  const session = await admin();
+  const session = await staff();
   const id = String(formData.get("id") || "");
   const kind = String(formData.get("kind") || "TIP") as FeedPostKind;
   const data = {
@@ -932,14 +941,14 @@ export async function saveFeedPost(formData: FormData) {
 }
 
 export async function deleteFeedPost(formData: FormData) {
-  await admin();
+  await staff();
   await prisma.feedPost.delete({ where: { id: String(formData.get("id")) } });
   revalidatePath("/admin/feed");
   revalidatePath("/conta/feed");
 }
 
 export async function toggleFeedCommentHidden(formData: FormData) {
-  await admin();
+  await staff();
   const id = String(formData.get("id"));
   const hidden = formData.get("hidden") === "true";
   await prisma.feedComment.update({ where: { id }, data: { hidden } });
@@ -948,7 +957,7 @@ export async function toggleFeedCommentHidden(formData: FormData) {
 }
 
 export async function saveChallenge(formData: FormData) {
-  await admin();
+  await staff();
   const kind = String(formData.get("kind") || "HYDRATION") as ChallengeKind;
   const days = Math.max(1, Number(formData.get("durationDays") || 14));
   await prisma.challenge.create({
@@ -967,7 +976,7 @@ export async function saveChallenge(formData: FormData) {
 }
 
 export async function toggleCommunityPostHidden(formData: FormData) {
-  await admin();
+  await staff();
   const id = String(formData.get("id"));
   const hidden = formData.get("hidden") === "true";
   await prisma.communityPost.update({ where: { id }, data: { hidden } });

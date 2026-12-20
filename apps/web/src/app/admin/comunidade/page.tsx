@@ -2,14 +2,14 @@ import { Trophy, MessageCircle, Plus } from "lucide-react";
 import { AdminShell } from "@/components/admin-shell";
 import { EmptyState, PageHeader, SectionCard, StatusBadge } from "@/components/admin/ui";
 import { prisma } from "@apnutri/db";
-import { requireAdmin } from "@/lib/session";
+import { requireStaff } from "@/lib/session";
 import { saveChallenge, toggleCommunityPostHidden } from "@/app/admin/actions";
 import { CHALLENGE_KIND_LABELS } from "@/lib/admin-labels";
 
 export const dynamic = "force-dynamic";
 
 export default async function AdminComunidadePage() {
-  await requireAdmin();
+  await requireStaff();
   const [challenges, posts] = await Promise.all([
     prisma.challenge.findMany({
       include: { participations: true },

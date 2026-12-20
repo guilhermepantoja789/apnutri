@@ -3,14 +3,14 @@ import { notFound } from "next/navigation";
 import { AdminShell } from "@/components/admin-shell";
 import { MealPlanBuilder } from "@/components/meal-plan-builder";
 import { prisma } from "@apnutri/db";
-import { requireAdmin } from "@/lib/session";
+import { requireStaff } from "@/lib/session";
 
 export default async function PatientMealPlanBuilderPage({
   params,
 }: {
   params: Promise<{ id: string; planId: string }>;
 }) {
-  await requireAdmin();
+  await requireStaff();
   const { id, planId } = await params;
 
   const plan = await prisma.mealPlan.findUnique({

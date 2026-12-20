@@ -1,13 +1,13 @@
 import { AdminShell } from "@/components/admin-shell";
 import { PageHeader, StatusBadge } from "@/components/admin/ui";
 import { prisma } from "@apnutri/db";
-import { requireAdmin } from "@/lib/session";
+import { requireStaff } from "@/lib/session";
 import { AnamneseBuilderClient, type AnamnesisQuestion } from "./ui";
 
 export const dynamic = "force-dynamic";
 
 export default async function AnamneseAdmin() {
-  await requireAdmin();
+  await requireStaff();
   const [form, responseCount] = await Promise.all([
     prisma.anamnesisForm.findFirst({ orderBy: { createdAt: "desc" } }),
     prisma.anamnesisResponse.count(),

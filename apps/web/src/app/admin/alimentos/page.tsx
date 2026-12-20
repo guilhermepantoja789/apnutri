@@ -2,13 +2,13 @@ import { Apple } from "lucide-react";
 import { AdminShell } from "@/components/admin-shell";
 import { InlineNotice, PageHeader, StatCard } from "@/components/admin/ui";
 import { prisma } from "@apnutri/db";
-import { requireAdmin } from "@/lib/session";
+import { requireStaff } from "@/lib/session";
 import { FoodCatalogClient } from "./ui";
 
 export const dynamic = "force-dynamic";
 
 export default async function AlimentosAdminPage() {
-  await requireAdmin();
+  await requireStaff();
   const [counts, groups] = await Promise.all([
     prisma.food.groupBy({ by: ["source"], _count: { id: true } }),
     prisma.substitutionGroup.findMany({ orderBy: { sortOrder: "asc" } }),

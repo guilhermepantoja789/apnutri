@@ -1,16 +1,27 @@
 import Link from "next/link";
+import { prisma } from "@apnutri/db";
 import { getSettings } from "@/lib/settings";
 import { getSession } from "@/lib/session";
+import { isStaffRole } from "@/lib/admin-labels";
 
 export async function SiteHeader() {
   const { branding } = await getSettings();
   let session: Awaited<ReturnType<typeof getSession>> = null;
+  let role: string | undefined;
   try {
     session = await getSession();
+    if (session?.user?.id) {
+      const dbUser = await prisma.user.findUnique({
+        where: { id: session.user.id },
+        select: { role: true, deletedAt: true },
+      });
+      if (dbUser && !dbUser.deletedAt) role = dbUser.role;
+      else session = null;
+    }
   } catch {
     session = null;
   }
-  const role = (session?.user as { role?: string } | undefined)?.role;
+  const staff = isStaffRole(role);
 
   return (
     <header className="pt-safe sticky top-0 z-30 border-b border-[color-mix(in_oklab,var(--ink)_7%,transparent)] bg-[var(--surface)]/88 backdrop-blur-xl">
@@ -35,8 +46,8 @@ export async function SiteHeader() {
             Como funciona
           </Link>
           {session?.user ? (
-            <Link href={role === "ADMIN" ? "/admin" : "/conta"} className="btn btn-primary btn-sm">
-              {role === "ADMIN" ? "Painel" : "Minha conta"}
+            <Link href={staff ? "/admin" : "/conta"} className="btn btn-primary btn-sm">
+              {staff ? "Painel" : "Minha conta"}
             </Link>
           ) : (
             <>

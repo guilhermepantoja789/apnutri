@@ -2,14 +2,14 @@ import { CalendarClock, CalendarOff, Plus, Trash2 } from "lucide-react";
 import { AdminShell } from "@/components/admin-shell";
 import { EmptyState, PageHeader, SectionCard, StatusBadge } from "@/components/admin/ui";
 import { prisma, minutesToLabel } from "@apnutri/db";
-import { requireAdmin } from "@/lib/session";
+import { requireStaff } from "@/lib/session";
 import { deleteAvailability, deleteBlock, saveAvailability, saveBlock } from "@/app/admin/actions";
 import { WEEKDAYS_FULL, WEEKDAYS_SHORT } from "@/lib/admin-labels";
 
 export const dynamic = "force-dynamic";
 
 export default async function DisponibilidadePage() {
-  await requireAdmin();
+  await requireStaff();
   const [rules, blocks] = await Promise.all([
     prisma.availabilityRule.findMany({ orderBy: [{ weekday: "asc" }, { startMin: "asc" }] }),
     prisma.blockedSlot.findMany({ orderBy: { start: "asc" }, take: 50 }),

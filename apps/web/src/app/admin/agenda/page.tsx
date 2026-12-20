@@ -3,7 +3,7 @@ import { CalendarDays, ExternalLink } from "lucide-react";
 import { AdminShell } from "@/components/admin-shell";
 import { EmptyState, PageHeader, StatusBadge } from "@/components/admin/ui";
 import { prisma, formatWhen, formatBRL } from "@apnutri/db";
-import { requireAdmin } from "@/lib/session";
+import { requireStaff } from "@/lib/session";
 import { setPaymentStatus, updateAppointmentStatus } from "@/app/admin/actions";
 import { APPOINTMENT_STATUS_META, getStatusMeta, PAYMENT_STATUS_META } from "@/lib/admin-labels";
 
@@ -14,7 +14,8 @@ export default async function AdminAgenda({
 }: {
   searchParams: Promise<{ status?: string; payment?: string }>;
 }) {
-  await requireAdmin();
+  const session = await requireStaff();
+  const isAdmin = session.role === "ADMIN";
   const { status = "all", payment = "all" } = await searchParams;
 
   const where: Record<string, unknown> = {};
@@ -112,10 +113,12 @@ export default async function AdminAgenda({
           action={
             hasFilters
               ? { label: "Ver todas as consultas", href: "/admin/agenda" }
-              : { label: "Verificar Setup", href: "/admin/setup" }
+              : isAdmin
+                ? { label: "Verificar Setup", href: "/admin/setup" }
+                : { label: "Definir horários", href: "/admin/disponibilidade" }
           }
           secondaryAction={
-            totalCount === 0 ? { label: "Definir horários", href: "/admin/disponibilidade" } : undefined
+            totalCount === 0 && isAdmin ? { label: "Definir horários", href: "/admin/disponibilidade" } : undefined
           }
         />
       ) : (

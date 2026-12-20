@@ -1,11 +1,11 @@
 import { cache } from "react";
 import { prisma } from "@apnutri/db";
-import { requireAdmin } from "@/lib/session";
+import { requireStaff } from "@/lib/session";
 import { getSettings } from "@/lib/settings";
 import { getQuickSetupPendingCount } from "@/lib/setup-diagnostics";
 import { AdminNav } from "@/components/admin/admin-nav";
 
-const getAdminShellData = cache(async (userId: string) => {
+const getAdminShellData = cache(async (userId: string, role: "ADMIN" | "NUTRITIONIST") => {
   const [settings, user, unreadAgg, pendingPix, activeWaitlist, setupPending] = await Promise.all([
     getSettings(),
     prisma.user.findUnique({
@@ -17,14 +17,16 @@ const getAdminShellData = cache(async (userId: string) => {
       .count({ where: { paymentStatus: { in: ["PENDING", "SUBMITTED"] }, status: { not: "CANCELLED" } } })
       .catch(() => 0),
     prisma.waitlistEntry.count({ where: { status: "ACTIVE" } }).catch(() => 0),
-    getQuickSetupPendingCount(userId),
+    role === "ADMIN" ? getQuickSetupPendingCount(userId) : Promise.resolve(0),
   ]);
 
   return {
     clinicName: settings.branding.clinicName || "Apnutri",
+    logoUrl: settings.branding.logoUrl || "",
     user: {
-      name: user?.name || "Administrador",
+      name: user?.name || (role === "ADMIN" ? "Administrador" : "Nutricionista"),
       email: user?.email || "",
+      role,
       twoFactorEnabled: Boolean(user?.twoFactorEnabled),
     },
     badges: {
@@ -37,11 +39,11 @@ const getAdminShellData = cache(async (userId: string) => {
 });
 
 export async function AdminShell({ children }: { children: React.ReactNode }) {
-  const session = await requireAdmin();
-  const data = await getAdminShellData(session.user.id);
+  const session = await requireStaff();
+  const data = await getAdminShellData(session.user.id, session.role);
 
   return (
-    <AdminNav clinicName={data.clinicName} user={data.user} badges={data.badges}>
+    <AdminNav clinicName={data.clinicName} logoUrl={data.logoUrl} user={data.user} badges={data.badges}>
       {children}
     </AdminNav>
   );

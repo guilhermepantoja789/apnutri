@@ -5,7 +5,7 @@ import { BioimpedanceTools } from "@/components/bioimpedance-tools";
 import { SimpleLineChart } from "@/components/evolution-charts";
 import { prisma, formatWhen } from "@apnutri/db";
 import { ACTIVITY_FACTORS, ENERGY_FORMULA_LABELS, SKINFOLD_PROTOCOL_LABELS } from "@apnutri/nutrition";
-import { requireAdmin } from "@/lib/session";
+import { requireStaff } from "@/lib/session";
 import {
   createStructuredMealPlan,
   saveEnergyCalculation,
@@ -17,7 +17,7 @@ import {
 } from "@/app/admin/actions";
 
 export default async function PacientePage({ params }: { params: Promise<{ id: string }> }) {
-  await requireAdmin();
+  await requireStaff();
   const { id } = await params;
   const [user, templates] = await Promise.all([
     prisma.user.findUnique({

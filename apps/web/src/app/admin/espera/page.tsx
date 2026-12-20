@@ -3,14 +3,14 @@ import { Clock3 } from "lucide-react";
 import { AdminShell } from "@/components/admin-shell";
 import { EmptyState, PageHeader, StatusBadge } from "@/components/admin/ui";
 import { prisma, formatWhen } from "@apnutri/db";
-import { requireAdmin } from "@/lib/session";
+import { requireStaff } from "@/lib/session";
 import { getStatusMeta, WAITLIST_STATUS_META } from "@/lib/admin-labels";
 import { updateWaitlistStatus } from "@/app/admin/actions";
 
 export const dynamic = "force-dynamic";
 
 export default async function EsperaAdmin() {
-  await requireAdmin();
+  await requireStaff();
   const list = await prisma.waitlistEntry.findMany({
     include: { patient: true, type: true },
     orderBy: { createdAt: "asc" },

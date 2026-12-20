@@ -3,13 +3,14 @@ import { UserRound, Search, UserPlus, ArrowRight, MessageSquare } from "lucide-r
 import { AdminShell } from "@/components/admin-shell";
 import { EmptyState, PageHeader } from "@/components/admin/ui";
 import { prisma } from "@apnutri/db";
-import { requireAdmin } from "@/lib/session";
+import { requireStaff } from "@/lib/session";
 import { getInitials } from "@/lib/admin-labels";
 
 export const dynamic = "force-dynamic";
 
 export default async function PacientesPage({ searchParams }: { searchParams: Promise<{ q?: string }> }) {
-  await requireAdmin();
+  const session = await requireStaff();
+  const isAdmin = session.role === "ADMIN";
   const { q = "" } = await searchParams;
   const trimmedQ = q.trim();
 
@@ -41,10 +42,12 @@ export default async function PacientesPage({ searchParams }: { searchParams: Pr
         description="Acesse o prontuário nutricional, medidas, cálculos energéticos, planos alimentares e diário de cada paciente."
         breadcrumbs={[{ label: "Painel", href: "/admin" }, { label: "Pacientes" }]}
         actions={
-          <Link href="/admin/usuarios?new=patient" className="btn btn-primary btn-sm">
-            <UserPlus className="h-4 w-4" />
-            Novo paciente
-          </Link>
+          isAdmin ? (
+            <Link href="/admin/usuarios?new=patient" className="btn btn-primary btn-sm">
+              <UserPlus className="h-4 w-4" />
+              Novo paciente
+            </Link>
+          ) : null
         }
       />
 
@@ -80,7 +83,9 @@ export default async function PacientesPage({ searchParams }: { searchParams: Pr
           action={
             trimmedQ
               ? { label: "Limpar busca", href: "/admin/pacientes" }
-              : { label: "Cadastrar primeiro paciente", href: "/admin/usuarios?new=patient" }
+              : isAdmin
+                ? { label: "Cadastrar primeiro paciente", href: "/admin/usuarios?new=patient" }
+                : undefined
           }
         />
       ) : (

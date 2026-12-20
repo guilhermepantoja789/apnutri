@@ -2,14 +2,14 @@ import { ClipboardList, Plus } from "lucide-react";
 import { AdminShell } from "@/components/admin-shell";
 import { EmptyState, PageHeader, SectionCard, StatusBadge } from "@/components/admin/ui";
 import { prisma, formatBRL } from "@apnutri/db";
-import { requireAdmin } from "@/lib/session";
+import { requireStaff } from "@/lib/session";
 import { saveType } from "@/app/admin/actions";
 import { getStatusMeta, MODALITY_META } from "@/lib/admin-labels";
 
 export const dynamic = "force-dynamic";
 
 export default async function TiposPage() {
-  await requireAdmin();
+  await requireStaff();
   const types = await prisma.appointmentType.findMany({
     orderBy: { sortOrder: "asc" },
     include: { _count: { select: { appointments: true } } },

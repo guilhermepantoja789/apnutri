@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getSession } from "@/lib/session";
+import { getAuthenticatedApiUser } from "@/lib/session";
+import { isStaffRole } from "@/lib/admin-labels";
 import { FoodSource, normalizeSearch, prisma } from "@apnutri/db";
 import { z } from "zod";
 
@@ -22,8 +23,8 @@ const CreateFoodSchema = z.object({
 });
 
 export async function POST(req: NextRequest) {
-  const session = await getSession();
-  if (!session || (session.user as { role?: string }).role !== "ADMIN") {
+  const auth = await getAuthenticatedApiUser();
+  if (!auth || !isStaffRole(auth.user.role)) {
     return NextResponse.json({ error: "Acesso restrito" }, { status: 403 });
   }
 
@@ -50,7 +51,7 @@ export async function POST(req: NextRequest) {
       fiberG: d.fiberG,
       sodiumMg: d.sodiumMg ?? null,
       verified: true,
-      createdById: session.user.id,
+      createdById: auth.user.id,
       measures: {
         create:
           d.measures && d.measures.length > 0

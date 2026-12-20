@@ -30,8 +30,15 @@ export const WAITLIST_STATUS_META: Record<string, StatusMeta> = {
   CANCELLED: { label: "Cancelada", tone: "danger" },
 };
 
+export type AppRole = "ADMIN" | "NUTRITIONIST" | "PATIENT";
+
+export function isStaffRole(role?: string | null): role is "ADMIN" | "NUTRITIONIST" {
+  return role === "ADMIN" || role === "NUTRITIONIST";
+}
+
 export const ROLE_META: Record<string, StatusMeta> = {
   ADMIN: { label: "Administrador", tone: "info" },
+  NUTRITIONIST: { label: "Nutricionista", tone: "success" },
   PATIENT: { label: "Paciente", tone: "neutral" },
 };
 
@@ -129,7 +136,7 @@ export function sanitizePixEmvText(value: string, maxLen: number): string {
 export function validateUserLifecycleGuard(params: {
   actorUserId: string;
   targetUserId: string;
-  targetRole: "ADMIN" | "PATIENT";
+  targetRole: AppRole;
   targetIsActive: boolean;
   activeAdminCount: number;
   action: "demote" | "deactivate" | "delete";

@@ -7,7 +7,7 @@ import { prisma, Role } from "@apnutri/db";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireAdmin } from "@/lib/session";
-import { validateUserLifecycleGuard } from "@/lib/admin-labels";
+import { ROLE_META, validateUserLifecycleGuard, type AppRole } from "@/lib/admin-labels";
 import type { ActionState } from "@/components/admin/form-controls";
 
 const createUserSchema = z.object({
@@ -15,7 +15,7 @@ const createUserSchema = z.object({
   email: z.string().trim().toLowerCase().email("Informe um e-mail válido."),
   phone: z.string().trim().optional(),
   password: z.string().min(8, "A senha deve ter pelo menos 8 caracteres."),
-  role: z.enum(["ADMIN", "PATIENT"]),
+  role: z.enum(["ADMIN", "NUTRITIONIST", "PATIENT"]),
   emailVerified: z.boolean(),
 });
 
@@ -114,7 +114,8 @@ export async function createAdminManagedUser(
   revalidatePath("/admin/pacientes");
   revalidatePath("/admin");
 
-  return { ok: true, message: `Usuário ${name} (${role === "ADMIN" ? "Administrador" : "Paciente"}) criado com sucesso.` };
+  const roleLabel = ROLE_META[role]?.label || role;
+  return { ok: true, message: `Usuário ${name} (${roleLabel}) criado com sucesso.` };
 }
 
 export async function updateUserDetails(_prev: ActionState, formData: FormData): Promise<ActionState> {
@@ -167,9 +168,9 @@ export async function updateUserDetails(_prev: ActionState, formData: FormData):
 export async function updateUserRole(_prev: ActionState, formData: FormData): Promise<ActionState> {
   const session = await requireAdmin();
   const userId = String(formData.get("userId") || "");
-  const nextRole = String(formData.get("role") || "") as "ADMIN" | "PATIENT";
+  const nextRole = String(formData.get("role") || "") as AppRole;
 
-  if (!["ADMIN", "PATIENT"].includes(nextRole)) {
+  if (!["ADMIN", "NUTRITIONIST", "PATIENT"].includes(nextRole)) {
     return { ok: false, message: "Papel inválido." };
   }
 
@@ -181,7 +182,7 @@ export async function updateUserRole(_prev: ActionState, formData: FormData): Pr
   if (!target) return { ok: false, message: "Usuário não encontrado." };
   if (target.role === nextRole) return { ok: true, message: "O papel do usuário já está atualizado." };
 
-  if (target.role === "ADMIN" && nextRole === "PATIENT") {
+  if (target.role === "ADMIN" && nextRole !== "ADMIN") {
     const guard = validateUserLifecycleGuard({
       actorUserId: session.user.id,
       targetUserId: target.id,
@@ -211,9 +212,10 @@ export async function updateUserRole(_prev: ActionState, formData: FormData): Pr
   revalidatePath("/admin/usuarios");
   revalidatePath("/admin/pacientes");
 
+  const nextRoleLabel = ROLE_META[nextRole]?.label || nextRole;
   return {
     ok: true,
-    message: `Papel alterado para ${nextRole === "ADMIN" ? "Administrador" : "Paciente"}.`,
+    message: `Papel alterado para ${nextRoleLabel}.`,
   };
 }
 

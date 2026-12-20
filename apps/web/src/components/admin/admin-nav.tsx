@@ -45,6 +45,7 @@ export interface AdminNavBadges {
 export interface AdminNavUser {
   name: string;
   email: string;
+  role: "ADMIN" | "NUTRITIONIST";
   twoFactorEnabled: boolean;
 }
 
@@ -55,6 +56,7 @@ interface NavItem {
   badgeKey?: keyof AdminNavBadges;
   badgeTone?: "warn" | "accent";
   exact?: boolean;
+  adminOnly?: boolean;
 }
 
 interface NavGroup {
@@ -67,18 +69,18 @@ const NAV_GROUPS: NavGroup[] = [
     title: "Visão Geral",
     items: [
       { href: "/admin", label: "Painel", icon: LayoutDashboard, exact: true },
-      { href: "/admin/setup", label: "Setup & Saúde", icon: ShieldCheck, badgeKey: "setupPending", badgeTone: "warn" },
+      { href: "/admin/setup", label: "Setup & Saúde", icon: ShieldCheck, badgeKey: "setupPending", badgeTone: "warn", adminOnly: true },
     ],
   },
   {
     title: "Gestão & Sistema",
     items: [
-      { href: "/admin/usuarios", label: "Usuários", icon: Users },
-      { href: "/admin/aparencia", label: "Aparência & Site", icon: Palette },
-      { href: "/admin/pix", label: "Pix & Pagamentos", icon: QrCode },
-      { href: "/admin/marketing", label: "Marketing & LGPD", icon: Megaphone },
-      { href: "/admin/integracoes", label: "Integrações & IA", icon: Plug },
-      { href: "/admin/calendario", label: "Google Calendar", icon: CalendarSync },
+      { href: "/admin/usuarios", label: "Usuários", icon: Users, adminOnly: true },
+      { href: "/admin/aparencia", label: "Aparência & Site", icon: Palette, adminOnly: true },
+      { href: "/admin/pix", label: "Pix & Pagamentos", icon: QrCode, adminOnly: true },
+      { href: "/admin/marketing", label: "Marketing & LGPD", icon: Megaphone, adminOnly: true },
+      { href: "/admin/integracoes", label: "Integrações & IA", icon: Plug, adminOnly: true },
+      { href: "/admin/calendario", label: "Google Calendar", icon: CalendarSync, adminOnly: true },
       { href: "/admin/configuracoes", label: "Segurança (2FA)", icon: Lock },
     ],
   },
@@ -101,7 +103,7 @@ const NAV_GROUPS: NavGroup[] = [
       { href: "/admin/templates", label: "Templates", icon: BookOpen },
       { href: "/admin/feed", label: "Feed da Clínica", icon: Newspaper },
       { href: "/admin/comunidade", label: "Comunidade", icon: Trophy },
-      { href: "/admin/fluxos", label: "Fluxos (Bot)", icon: Workflow },
+      { href: "/admin/fluxos", label: "Fluxos (Bot)", icon: Workflow, adminOnly: true },
     ],
   },
 ];
@@ -115,17 +117,25 @@ const MOBILE_BOTTOM_TABS: NavItem[] = [
 
 export function AdminNav({
   clinicName,
+  logoUrl,
   user,
   badges,
   children,
 }: {
   clinicName: string;
+  logoUrl?: string | null;
   user: AdminNavUser;
   badges: AdminNavBadges;
   children?: React.ReactNode;
 }) {
   const pathname = usePathname() || "/admin";
   const [mobileOpen, setMobileOpen] = useState(false);
+  const isAdmin = user.role === "ADMIN";
+  const visibleGroups = NAV_GROUPS.map((group) => ({
+    ...group,
+    title: !isAdmin && group.title === "Gestão & Sistema" ? "Conta & Segurança" : group.title,
+    items: group.items.filter((item) => isAdmin || !item.adminOnly),
+  })).filter((group) => group.items.length > 0);
 
   useEffect(() => {
     setMobileOpen(false);
@@ -160,10 +170,22 @@ export function AdminNav({
 
   const sidebarContent = (
     <div className="flex h-full flex-col">
-      <div className="pt-safe flex items-center justify-between gap-2 border-b border-[color-mix(in_oklab,var(--ink)_8%,transparent)] px-4 py-4">
-        <Link href="/admin" className="min-w-0">
-          <p className="font-heading truncate text-xl leading-tight text-[var(--ink)]">{clinicName}</p>
-          <p className="text-[11px] font-medium uppercase tracking-wider text-[var(--muted)]">Painel Admin</p>
+      <div className="flex items-center justify-between gap-2 border-b border-[color-mix(in_oklab,var(--ink)_8%,transparent)] px-4 pb-4 pt-[max(1rem,env(safe-area-inset-top,0px))]">
+        <Link href="/admin" className="flex min-w-0 items-center gap-2.5">
+          {logoUrl ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={logoUrl} alt="" className="h-9 w-9 shrink-0 rounded-xl object-cover shadow-sm" />
+          ) : (
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--brand)] text-sm font-bold text-white shadow-sm">
+              {clinicName.slice(0, 1).toUpperCase()}
+            </span>
+          )}
+          <div className="min-w-0">
+            <p className="font-heading truncate text-xl leading-tight text-[var(--ink)]">{clinicName}</p>
+            <p className="text-[11px] font-medium uppercase tracking-wider text-[var(--muted)]">
+              {isAdmin ? "Painel Admin" : "Painel Clínico"}
+            </p>
+          </div>
         </Link>
         <button
           type="button"
@@ -176,7 +198,7 @@ export function AdminNav({
       </div>
 
       <nav className="admin-scroll pwa-scroll space-y-5 px-3 py-4" aria-label="Navegação administrativa">
-        {NAV_GROUPS.map((group) => (
+        {visibleGroups.map((group) => (
           <div key={group.title}>
             <p className="mb-1.5 px-2.5 text-[10px] font-bold uppercase tracking-wider text-[var(--muted)]/85">
               {group.title}
@@ -226,7 +248,7 @@ export function AdminNav({
         ))}
       </nav>
 
-      <div className="pb-safe border-t border-[color-mix(in_oklab,var(--ink)_8%,transparent)] p-3 space-y-2">
+      <div className="border-t border-[color-mix(in_oklab,var(--ink)_8%,transparent)] px-3 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] space-y-2">
         <div className="flex items-center gap-2.5 rounded-xl bg-[var(--paper)]/80 px-2.5 py-2">
           <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--brand)] text-xs font-bold text-white">
             {getInitials(user.name)}
@@ -281,13 +303,21 @@ export function AdminNav({
             >
               <Menu className="h-5 w-5" />
             </button>
-            <div className="min-w-0">
-              <p className="font-heading truncate text-lg leading-tight text-[var(--ink)]">{clinicName}</p>
-              <p className="text-[10px] font-semibold uppercase tracking-wider text-[var(--muted)]">Admin</p>
-            </div>
+            <Link href="/admin" className="flex min-w-0 items-center gap-2">
+              {logoUrl && (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={logoUrl} alt="" className="h-8 w-8 shrink-0 rounded-lg object-cover shadow-xs" />
+              )}
+              <div className="min-w-0">
+                <p className="font-heading truncate text-lg leading-tight text-[var(--ink)]">{clinicName}</p>
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-[var(--muted)]">
+                  {isAdmin ? "Admin" : "Nutri"}
+                </p>
+              </div>
+            </Link>
           </div>
 
-          {badges.setupPending > 0 && (
+          {isAdmin && badges.setupPending > 0 && (
             <Link
               href="/admin/setup"
               className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs font-semibold text-amber-900"
@@ -357,7 +387,7 @@ export function AdminNav({
               }`}
             >
               <LayoutGrid className="h-[20px] w-[20px]" />
-              {badges.setupPending + badges.activeWaitlist > 0 && (
+              {(isAdmin ? badges.setupPending : 0) + badges.activeWaitlist > 0 && (
                 <span className="absolute right-2 top-1 h-2 w-2 rounded-full bg-amber-500" />
               )}
             </span>

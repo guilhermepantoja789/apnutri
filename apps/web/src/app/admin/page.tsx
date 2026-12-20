@@ -11,18 +11,21 @@ import {
   Newspaper,
   CheckCircle2,
   AlertTriangle,
+  Stethoscope,
 } from "lucide-react";
 import { AdminShell } from "@/components/admin-shell";
 import { EmptyState, PageHeader, SectionCard, StatCard, StatusBadge } from "@/components/admin/ui";
 import { prisma, formatWhen } from "@apnutri/db";
-import { requireAdmin } from "@/lib/session";
+import { requireStaff } from "@/lib/session";
 import { getSystemDiagnostics } from "@/lib/setup-diagnostics";
 import { APPOINTMENT_STATUS_META, getStatusMeta, PAYMENT_STATUS_META } from "@/lib/admin-labels";
 
 export const dynamic = "force-dynamic";
 
 export default async function AdminHome() {
-  const session = await requireAdmin();
+  const session = await requireStaff();
+  const isAdmin = session.role === "ADMIN";
+
   const [
     upcoming,
     pendingPix,
@@ -41,7 +44,7 @@ export default async function AdminHome() {
     }),
     prisma.waitlistEntry.count({ where: { status: "ACTIVE" } }),
     prisma.user.count({ where: { role: "PATIENT", deletedAt: null } }),
-    prisma.user.count({ where: { deletedAt: null } }),
+    isAdmin ? prisma.user.count({ where: { deletedAt: null } }) : Promise.resolve(0),
     prisma.directThread.aggregate({ _sum: { unreadByAdmin: true } }),
     prisma.appointment.findMany({
       where: { start: { gte: new Date() }, status: { in: ["SCHEDULED", "CONFIRMED"] } },
@@ -49,92 +52,130 @@ export default async function AdminHome() {
       orderBy: { start: "asc" },
       take: 6,
     }),
-    getSystemDiagnostics(session.user.id),
+    isAdmin ? getSystemDiagnostics(session.user.id) : Promise.resolve(null),
   ]);
 
   const unreadMessages = unreadAgg._sum.unreadByAdmin || 0;
-  const pendingEssential = diagnostics.checks.filter((c) => c.required && c.status !== "ok");
+  const pendingEssential = diagnostics ? diagnostics.checks.filter((c) => c.required && c.status !== "ok") : [];
+
+  const quickActions = isAdmin
+    ? [
+        { href: "/admin/setup", label: "Verificar Setup & Saúde", sub: "Banco, Redis, IA, canais", icon: ShieldCheck },
+        { href: "/admin/usuarios", label: "Gerenciar Usuários", sub: "Contas, papéis, sessões", icon: Users },
+        { href: "/admin/pix", label: "Configurar Pix", sub: "Chave e QR Code EMV", icon: QrCode },
+        { href: "/admin/feed", label: "Publicar no Feed", sub: "Dicas e avisos aos pacientes", icon: Newspaper },
+      ]
+    : [
+        { href: "/admin/agenda", label: "Abrir Agenda", sub: "Consultas e confirmações", icon: CalendarDays },
+        { href: "/admin/pacientes", label: "Prontuários", sub: "Medidas, metas e planos", icon: Stethoscope },
+        { href: "/admin/mensagens", label: "Mensagens 1:1", sub: "Responder pacientes", icon: MessageSquare },
+        { href: "/admin/feed", label: "Publicar no Feed", sub: "Dicas e avisos aos pacientes", icon: Newspaper },
+      ];
 
   return (
     <AdminShell>
       <PageHeader
-        title="Painel Administrativo"
-        description="Visão geral da saúde da aplicação, gestão de usuários e operação diária da clínica."
+        title={isAdmin ? "Painel Administrativo" : "Painel Clínico"}
+        description={
+          isAdmin
+            ? "Visão geral da saúde da aplicação, gestão de usuários e operação diária da clínica."
+            : "Visão geral da agenda, pacientes, prontuários e mensagens da clínica."
+        }
         actions={
-          <>
-            <Link href="/admin/setup" className="btn btn-ghost btn-sm">
-              <ShieldCheck className="h-4 w-4" />
-              Setup ({diagnostics.summary.readinessPct}%)
+          isAdmin && diagnostics ? (
+            <>
+              <Link href="/admin/setup" className="btn btn-ghost btn-sm">
+                <ShieldCheck className="h-4 w-4" />
+                Setup ({diagnostics.summary.readinessPct}%)
+              </Link>
+              <Link href="/admin/usuarios?new=1" className="btn btn-primary btn-sm">
+                <UserPlus className="h-4 w-4" />
+                Novo usuário
+              </Link>
+            </>
+          ) : (
+            <Link href="/admin/pacientes" className="btn btn-primary btn-sm">
+              <Stethoscope className="h-4 w-4" />
+              Ver pacientes
             </Link>
-            <Link href="/admin/usuarios?new=1" className="btn btn-primary btn-sm">
-              <UserPlus className="h-4 w-4" />
-              Novo usuário
-            </Link>
-          </>
+          )
         }
       />
 
-      {/* Setup readiness banner */}
-      {pendingEssential.length > 0 ? (
-        <div className="card mb-6 border-amber-200/90 bg-gradient-to-br from-amber-50/75 to-[var(--surface)] p-5">
-          <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-            <div className="space-y-1.5">
-              <div className="flex items-center gap-2">
-                <AlertTriangle className="h-4 w-4 text-amber-600" />
-                <p className="text-xs font-bold uppercase tracking-wider text-amber-900">
-                  Setup da aplicação: {diagnostics.summary.readinessPct}% concluído
-                </p>
+      {/* Setup readiness banner (ADMIN only) */}
+      {isAdmin && diagnostics && (
+        pendingEssential.length > 0 ? (
+          <div className="card mb-6 border-amber-200/90 bg-gradient-to-br from-amber-50/75 to-[var(--surface)] p-5">
+            <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+              <div className="space-y-1.5">
+                <div className="flex items-center gap-2">
+                  <AlertTriangle className="h-4 w-4 text-amber-600" />
+                  <p className="text-xs font-bold uppercase tracking-wider text-amber-900">
+                    Setup da aplicação: {diagnostics.summary.readinessPct}% concluído
+                  </p>
+                </div>
+                <h2 className="font-heading text-xl text-[var(--ink)]">
+                  Faltam {pendingEssential.length} item(ns) essencial(is) para deixar tudo pronto
+                </h2>
+                <div className="flex flex-wrap gap-2 pt-1">
+                  {pendingEssential.slice(0, 4).map((item) => (
+                    <Link
+                      key={item.id}
+                      href={item.actionHref || "/admin/setup"}
+                      className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-white px-3 py-1 text-xs font-medium text-amber-950 hover:border-amber-400"
+                    >
+                      {item.title}
+                      <ArrowRight className="h-3 w-3" />
+                    </Link>
+                  ))}
+                </div>
               </div>
-              <h2 className="font-heading text-xl text-[var(--ink)]">
-                Faltam {pendingEssential.length} item(ns) essencial(is) para deixar tudo pronto
-              </h2>
-              <div className="flex flex-wrap gap-2 pt-1">
-                {pendingEssential.slice(0, 4).map((item) => (
-                  <Link
-                    key={item.id}
-                    href={item.actionHref || "/admin/setup"}
-                    className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-white px-3 py-1 text-xs font-medium text-amber-950 hover:border-amber-400"
-                  >
-                    {item.title}
-                    <ArrowRight className="h-3 w-3" />
-                  </Link>
-                ))}
-              </div>
+              <Link href="/admin/setup" className="btn btn-primary btn-sm shrink-0">
+                Abrir Central de Setup
+                <ArrowRight className="h-4 w-4" />
+              </Link>
             </div>
-            <Link href="/admin/setup" className="btn btn-primary btn-sm shrink-0">
-              Abrir Central de Setup
-              <ArrowRight className="h-4 w-4" />
+            <div className="mt-4 h-2 w-full overflow-hidden rounded-full bg-amber-950/10">
+              <div
+                className="h-full rounded-full bg-[var(--brand)] transition-all"
+                style={{ width: `${diagnostics.summary.readinessPct}%` }}
+              />
+            </div>
+          </div>
+        ) : (
+          <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50/75 px-4 py-3 text-xs text-emerald-950">
+            <div className="flex items-center gap-2 font-medium">
+              <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+              Todos os {diagnostics.summary.essentialTotal} itens essenciais do sistema estão configurados e operacionais.
+            </div>
+            <Link href="/admin/setup" className="font-semibold text-emerald-800 hover:underline">
+              Ver diagnóstico completo →
             </Link>
           </div>
-          <div className="mt-4 h-2 w-full overflow-hidden rounded-full bg-amber-950/10">
-            <div
-              className="h-full rounded-full bg-[var(--brand)] transition-all"
-              style={{ width: `${diagnostics.summary.readinessPct}%` }}
-            />
-          </div>
-        </div>
-      ) : (
-        <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50/75 px-4 py-3 text-xs text-emerald-950">
-          <div className="flex items-center gap-2 font-medium">
-            <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-            Todos os {diagnostics.summary.essentialTotal} itens essenciais do sistema estão configurados e operacionais.
-          </div>
-          <Link href="/admin/setup" className="font-semibold text-emerald-800 hover:underline">
-            Ver diagnóstico completo →
-          </Link>
-        </div>
+        )
       )}
 
       {/* KPIs */}
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-        <StatCard
-          label="Usuários ativos"
-          value={totalUsers}
-          hint={`${patients} paciente(s)`}
-          icon={<Users className="h-4 w-4" />}
-          href="/admin/usuarios"
-          tone="brand"
-        />
+        {isAdmin ? (
+          <StatCard
+            label="Usuários ativos"
+            value={totalUsers}
+            hint={`${patients} paciente(s)`}
+            icon={<Users className="h-4 w-4" />}
+            href="/admin/usuarios"
+            tone="brand"
+          />
+        ) : (
+          <StatCard
+            label="Pacientes ativos"
+            value={patients}
+            hint="Com prontuário"
+            icon={<Stethoscope className="h-4 w-4" />}
+            href="/admin/pacientes"
+            tone="brand"
+          />
+        )}
         <StatCard
           label="Próximas consultas"
           value={upcoming}
@@ -217,12 +258,7 @@ export default async function AdminHome() {
 
         <SectionCard title="Ações Rápidas" description="Atalhos mais usados no dia a dia.">
           <div className="space-y-2">
-            {[
-              { href: "/admin/setup", label: "Verificar Setup & Saúde", sub: "Banco, Redis, IA, canais", icon: ShieldCheck },
-              { href: "/admin/usuarios", label: "Gerenciar Usuários", sub: "Contas, papéis, sessões", icon: Users },
-              { href: "/admin/pix", label: "Configurar Pix", sub: "Chave e QR Code EMV", icon: QrCode },
-              { href: "/admin/feed", label: "Publicar no Feed", sub: "Dicas e avisos aos pacientes", icon: Newspaper },
-            ].map((item) => {
+            {quickActions.map((item) => {
               const Icon = item.icon;
               return (
                 <Link

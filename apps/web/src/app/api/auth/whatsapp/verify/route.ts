@@ -4,6 +4,7 @@ import { randomBytes } from "crypto";
 import { prisma, Role } from "@apnutri/db";
 import { digitsPhone } from "@/lib/utils";
 import { auth } from "@/lib/auth";
+import { isStaffRole } from "@/lib/admin-labels";
 
 export async function POST(req: NextRequest) {
   const { phone, code, name } = await req.json();
@@ -52,7 +53,7 @@ export async function POST(req: NextRequest) {
   const ctx = await auth.$context;
   const session = await ctx.internalAdapter.createSession(user.id, false);
   const cookieName = ctx.authCookies.sessionToken.name;
-  const res = NextResponse.json({ ok: true, redirect: user.role === "ADMIN" ? "/admin" : "/conta" });
+  const res = NextResponse.json({ ok: true, redirect: isStaffRole(user.role) ? "/admin" : "/conta" });
   res.cookies.set(cookieName, session.token, {
     httpOnly: true,
     sameSite: "lax",

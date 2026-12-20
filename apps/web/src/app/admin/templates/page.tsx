@@ -3,13 +3,13 @@ import { BookOpen, Plus, FileDown } from "lucide-react";
 import { AdminShell } from "@/components/admin-shell";
 import { EmptyState, PageHeader } from "@/components/admin/ui";
 import { prisma } from "@apnutri/db";
-import { requireAdmin } from "@/lib/session";
+import { requireStaff } from "@/lib/session";
 import { createStructuredMealPlan } from "@/app/admin/actions";
 
 export const dynamic = "force-dynamic";
 
 export default async function TemplatesPage() {
-  await requireAdmin();
+  await requireStaff();
   const templates = await prisma.mealPlan.findMany({
     where: { isTemplate: true },
     include: { meals: { include: { items: true } } },
