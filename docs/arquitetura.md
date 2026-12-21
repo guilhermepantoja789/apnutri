@@ -6,7 +6,7 @@ Este documento descreve a topologia de infraestrutura, as fronteiras de rede, o 
 
 ## 1. Topologia de Infraestrutura e Segmentação de Rede
 
-O ambiente de produção não publica portas no host. O tráfego externo entra exclusivamente pelo túnel de saída `cloudflared`, passa pelo proxy reverso `caddy` e chega ao `app`. A camada de dados (`postgres` e `redis`) fica isolada em `data_net` (`internal: true`, sem acesso à internet), e o `n8n` (perfil opcional `automation`) roda em `automation_net` sem acesso direto ao banco ou ao Redis.
+O ambiente de produção não publica portas no host (`docker-compose.yml` + `docker-compose.prod.yml`, projeto `apnutri`). O tráfego externo entra exclusivamente pelo túnel de saída `cloudflared` (`prod_edge_net`), passa pelo proxy reverso `caddy` (`prod_edge_net` + `prod_app_net`) e chega ao `app`. A camada de dados (`postgres` e `redis`) fica isolada em `prod_internal_net` (`internal: true`, sem acesso à internet), e o `n8n` (perfil opcional `automation`) roda em `automation_net` sem acesso direto ao banco ou ao Redis. O ambiente de homologação (`docker-compose.staging.yml`, projeto `apnutri-staging`) opera em stack, volumes e redes totalmente segregadas (`staging_data_net` + `staging_net`), sem `cloudflared`, acessível apenas por LAN/Tailscale/ZeroTier (veja [cicd-e-ambientes.md](cicd-e-ambientes.md)).
 
 ```mermaid
 flowchart LR

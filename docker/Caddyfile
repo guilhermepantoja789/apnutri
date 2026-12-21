@@ -1,47 +1,49 @@
 {
-  admin off
-  servers {
-    trusted_proxies static private_ranges
-  }
+	admin 127.0.0.1:2019
+	servers {
+		trusted_proxies static private_ranges
+	}
 }
 
 :80 {
-  encode gzip zstd
+	encode gzip zstd
 
-  request_body {
-    max_size 15MB
-  }
+	request_body {
+		max_size 15MB
+	}
 
-  header {
-    X-Content-Type-Options "nosniff"
-    X-Frame-Options "DENY"
-    Referrer-Policy "strict-origin-when-cross-origin"
-    -Server
-  }
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(self), microphone=(self), geolocation=()"
+		-Server
+		-X-Powered-By
+	}
 
-  handle /caddy-health {
-    header Cache-Control "no-store"
-    respond "ok" 200
-  }
+	handle /caddy-health {
+		header Cache-Control "no-store"
+		respond "ok" 200
+	}
 
-  @health path /api/health
-  header @health Cache-Control "no-store"
+	@health path /api/health
+	header @health Cache-Control "no-store"
 
-  # Only public brand assets (clinic logo) may be served statically.
-  # All clinical uploads (plans, BIA reports, meals, proofs, chat audio/media) are served via authenticated /api/files.
-  handle_path /uploads/brand/* {
-    root * /srv/uploads/brand
-    header Cache-Control "public, max-age=86400"
-    header X-Content-Type-Options "nosniff"
-    file_server
-  }
+	# Only public brand assets (clinic logo) may be served statically.
+	# All clinical uploads (plans, BIA reports, meals, proofs, chat audio/media) are served via authenticated /api/files.
+	handle_path /uploads/brand/* {
+		root * /srv/uploads/brand
+		header Cache-Control "public, max-age=86400"
+		header X-Content-Type-Options "nosniff"
+		file_server
+	}
 
-  handle /uploads/* {
-    respond "Forbidden" 403
-  }
+	handle /uploads/* {
+		respond "Forbidden" 403
+	}
 
-  reverse_proxy app:3000 {
-    header_up X-Forwarded-Host {host}
-    flush_interval -1
-  }
+	reverse_proxy app:3000 {
+		flush_interval -1
+	}
 }

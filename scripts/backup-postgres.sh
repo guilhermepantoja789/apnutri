@@ -60,18 +60,24 @@ trap 'rm -rf "$TMP_DIR"' EXIT
 DB_RAW="$TMP_DIR/apnutri-${STAMP}.dump"
 UPLOADS_RAW="$TMP_DIR/uploads-${STAMP}.tar.gz"
 
+COMPOSE_PROJECT="${COMPOSE_PROJECT_NAME:-apnutri}"
+COMPOSE_ARGS=(-p "$COMPOSE_PROJECT" -f "$ROOT/docker-compose.yml")
+if [ -f "$ROOT/docker-compose.prod.yml" ] && [ "$COMPOSE_PROJECT" = "apnutri" ]; then
+  COMPOSE_ARGS+=(-f "$ROOT/docker-compose.prod.yml")
+fi
+
 echo "1/4 Dumping PostgreSQL ($DB_NAME)..."
-docker compose exec -T postgres pg_dump -U "$USER_NAME" --format=custom --no-owner "$DB_NAME" > "$DB_RAW"
+docker compose "${COMPOSE_ARGS[@]}" exec -T postgres pg_dump -U "$USER_NAME" --format=custom --no-owner "$DB_NAME" > "$DB_RAW"
 if [ ! -s "$DB_RAW" ]; then
   echo "Erro: dump do PostgreSQL vazio!" >&2
   exit 1
 fi
 
 # Valida integridade estrutural do dump customizado
-docker compose exec -T postgres pg_restore --list < "$DB_RAW" > /dev/null
+docker compose "${COMPOSE_ARGS[@]}" exec -T postgres pg_restore --list < "$DB_RAW" > /dev/null
 
 echo "2/4 Arquivando volume /data/uploads..."
-docker compose exec -T app tar -czf - -C /data uploads > "$UPLOADS_RAW"
+docker compose "${COMPOSE_ARGS[@]}" exec -T app tar -czf - -C /data uploads > "$UPLOADS_RAW"
 gzip -t "$UPLOADS_RAW"
 
 BUNDLE_TAR="$TMP_DIR/apnutri-full-${STAMP}.tar"

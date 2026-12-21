@@ -43,6 +43,9 @@ const nextConfig: NextConfig = {
   },
   poweredByHeader: false,
   async headers() {
+    // Keep build-time headers safe for both staging (private HTTP) and production (HTTPS)
+    // so the exact same immutable Docker image can be promoted across environments.
+    // Runtime HSTS, upgrade-insecure-requests, and X-Robots-Tag are enforced in middleware.ts and Caddy.
     const isProd = process.env.NODE_ENV === "production";
     const scriptSrc = [
       "'self'",
@@ -64,7 +67,6 @@ const nextConfig: NextConfig = {
       "base-uri 'self'",
       "form-action 'self'",
       "frame-ancestors 'none'",
-      ...(isProd ? ["upgrade-insecure-requests"] : []),
     ].join("; ");
 
     return [
@@ -78,9 +80,6 @@ const nextConfig: NextConfig = {
           { key: "Content-Security-Policy", value: csp },
           { key: "Cross-Origin-Opener-Policy", value: "same-origin" },
           { key: "Cross-Origin-Resource-Policy", value: "same-origin" },
-          ...(isProd
-            ? [{ key: "Strict-Transport-Security", value: "max-age=31536000; includeSubDomains" }]
-            : []),
         ],
       },
     ];
