@@ -9,6 +9,7 @@ export async function hasAssignedMealPlan(userId?: string | null): Promise<boole
     where: {
       patientId: userId,
       isTemplate: false,
+      isActive: true,
       publishedAt: { not: null },
     },
     select: { id: true },

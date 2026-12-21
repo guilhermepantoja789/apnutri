@@ -2,15 +2,16 @@ import { UtensilsCrossed } from "lucide-react";
 import Link from "next/link";
 import { PatientShell } from "@/components/patient-shell";
 import { requirePatient } from "@/lib/session";
+import { activeMealPlanWhere } from "@/lib/meal-plans";
 import { prisma } from "@apnutri/db";
 import { buildShoppingList, summarizeMealPlan } from "@apnutri/nutrition";
 import { PatientPlanViewer } from "./ui";
 
 export default async function PlanoPage() {
   const session = await requirePatient();
-  const plans = await prisma.mealPlan.findMany({
-    where: { patientId: session.user.id, publishedAt: { not: null } },
-    orderBy: { publishedAt: "desc" },
+  const active = await prisma.mealPlan.findFirst({
+    where: activeMealPlanWhere(session.user.id),
+    orderBy: [{ publishedAt: "desc" }, { updatedAt: "desc" }],
     include: {
       meals: {
         orderBy: { sortOrder: "asc" },
@@ -26,10 +27,7 @@ export default async function PlanoPage() {
         },
       },
     },
-    take: 5,
   });
-
-  const active = plans[0];
   const calcMeals = active
     ? active.meals.map((m) => ({
         name: m.name,

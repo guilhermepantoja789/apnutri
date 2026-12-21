@@ -17,6 +17,7 @@ import { PatientShell } from "@/components/patient-shell";
 import { EnablePush } from "@/components/enable-push";
 import { QuickHydrationCard } from "@/components/quick-hydration-card";
 import { requirePatient } from "@/lib/session";
+import { activeMealPlanWhere } from "@/lib/meal-plans";
 import { prisma, formatWhen } from "@apnutri/db";
 
 export default async function ContaHome() {
@@ -48,9 +49,9 @@ export default async function ContaHome() {
       orderBy: { start: "asc" },
     }),
     prisma.mealPlan.findFirst({
-      where: { patientId: session.user.id, publishedAt: { not: null } },
+      where: activeMealPlanWhere(session.user.id),
       include: { meals: true },
-      orderBy: { publishedAt: "desc" },
+      orderBy: [{ publishedAt: "desc" }, { updatedAt: "desc" }],
     }),
     prisma.foodLogEntry.findMany({
       where: { patientId: session.user.id, loggedAt: { gte: startOfDay } },

@@ -1,13 +1,14 @@
 import { PatientShell } from "@/components/patient-shell";
 import { requirePatient } from "@/lib/session";
+import { activeMealPlanWhere } from "@/lib/meal-plans";
 import { prisma } from "@apnutri/db";
 import { PatientDiaryClient } from "./ui";
 
 export default async function DiarioPage() {
   const session = await requirePatient();
   const plan = await prisma.mealPlan.findFirst({
-    where: { patientId: session.user.id, isTemplate: false, publishedAt: { not: null } },
-    orderBy: { publishedAt: "desc" },
+    where: activeMealPlanWhere(session.user.id),
+    orderBy: [{ publishedAt: "desc" }, { updatedAt: "desc" }],
     select: { targetKcal: true, targetProteinG: true, targetCarbsG: true, targetFatG: true, waterMl: true },
   });
 

@@ -869,18 +869,30 @@ export async function saveMealPlan(formData: FormData) {
   await staff();
   const patientId = String(formData.get("patientId"));
   const published = formData.get("publish") === "on";
-  const plan = await prisma.mealPlan.create({
-    data: {
-      patientId,
-      title: String(formData.get("title")),
-      bodyMd: String(formData.get("bodyMd") || "") || null,
-      publishedAt: published ? new Date() : null,
-    },
+  const plan = await prisma.$transaction(async (tx) => {
+    if (published) {
+      await tx.mealPlan.updateMany({
+        where: { patientId, isTemplate: false, isActive: true },
+        data: { isActive: false },
+      });
+    }
+    return tx.mealPlan.create({
+      data: {
+        patientId,
+        title: String(formData.get("title")),
+        bodyMd: String(formData.get("bodyMd") || "") || null,
+        isActive: published,
+        publishedAt: published ? new Date() : null,
+      },
+    });
   });
   if (published) {
     await emitWebhookEvent("mealplan.published", { mealPlanId: plan.id, patientId, title: plan.title });
   }
   revalidatePath(`/admin/pacientes/${patientId}`);
+  revalidatePath("/conta");
+  revalidatePath("/conta/plano");
+  revalidatePath("/conta/diario");
 }
 
 export async function createStructuredMealPlan(formData: FormData) {

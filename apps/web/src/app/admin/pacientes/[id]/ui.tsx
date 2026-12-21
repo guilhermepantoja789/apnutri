@@ -1,18 +1,25 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   Activity,
+  AlertCircle,
   BookmarkPlus,
   Calculator,
   Calendar,
+  CheckCircle2,
+  Copy,
   MessageCircle,
+  PauseCircle,
   Pencil,
   Plus,
   StickyNote,
   Target,
+  Trash2,
   UtensilsCrossed,
+  X,
 } from "lucide-react";
 import {
   ACTIVITY_FACTORS,
@@ -35,6 +42,25 @@ import { PdfActionButton } from "@/components/pdf-action-button";
 import { SimpleLineChart } from "@/components/evolution-charts";
 import { BioimpedanceTools, type ExtractedBiaData } from "@/components/bioimpedance-tools";
 import { FormField } from "@/components/admin/form-controls";
+import { getMealPlanStatus, sortPatientMealPlans } from "@/lib/meal-plan-utils";
+
+export interface PatientMealPlanSummary {
+  id: string;
+  title: string;
+  isActive: boolean;
+  published: boolean;
+  publishedAt: string | null;
+  publishedAtLabel: string | null;
+  sentWhatsappAtLabel: string | null;
+  updatedAt: string;
+  updatedAtLabel: string;
+  mealsCount: number;
+  itemsCount: number;
+  targetKcal: number | null;
+  targetProteinG: number | null;
+  targetCarbsG: number | null;
+  targetFatG: number | null;
+}
 
 export interface PatientChartData {
   patient: {
@@ -54,13 +80,7 @@ export interface PatientChartData {
       adminNotes: string | null;
     } | null;
   };
-  mealPlans: Array<{
-    id: string;
-    title: string;
-    published: boolean;
-    mealsCount: number;
-    targetKcal: number | null;
-  }>;
+  mealPlans: PatientMealPlanSummary[];
   templates: Array<{
     id: string;
     title: string;
@@ -123,17 +143,187 @@ export interface PatientChartData {
 type TabKey = "resumo" | "planos" | "energia" | "avaliacoes" | "diario" | "clinico" | "consultas";
 
 export function PatientChartClient({ data }: { data: PatientChartData }) {
+  const router = useRouter();
   const { patient } = data;
   const latestMeasure = data.measurements[0] || null;
   const latestCalc = data.energyCalculations[0] || null;
 
   const [tab, setTab] = useState<TabKey>("resumo");
+  const [mealPlans, setMealPlans] = useState<PatientMealPlanSummary[]>(() => sortPatientMealPlans(data.mealPlans));
+  const [planFilter, setPlanFilter] = useState<"all" | "active" | "draft" | "history">("all");
+  const [planBusyId, setPlanBusyId] = useState<string | null>(null);
+  const [planFeedback, setPlanFeedback] = useState<{ tone: "ok" | "err"; text: string } | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<PatientMealPlanSummary | null>(null);
+  const [renameTarget, setRenameTarget] = useState<PatientMealPlanSummary | null>(null);
+  const [renameValue, setRenameValue] = useState("");
+
   const [profileOpen, setProfileOpen] = useState(false);
   const [newPlanOpen, setNewPlanOpen] = useState(false);
   const [energyOpen, setEnergyOpen] = useState(false);
   const [measureOpen, setMeasureOpen] = useState(false);
   const [goalOpen, setGoalOpen] = useState(false);
   const [noteOpen, setNoteOpen] = useState(false);
+
+  useEffect(() => {
+    setMealPlans(sortPatientMealPlans(data.mealPlans));
+  }, [data.mealPlans]);
+
+  useEffect(() => {
+    if (!planFeedback) return;
+    const t = setTimeout(() => setPlanFeedback(null), 5000);
+    return () => clearTimeout(t);
+  }, [planFeedback]);
+
+  const activePlan = mealPlans.find((p) => p.isActive && p.published) || null;
+  const draftPlansCount = mealPlans.filter((p) => getMealPlanStatus(p) === "draft").length;
+  const historyPlansCount = mealPlans.filter((p) => getMealPlanStatus(p) === "history").length;
+  const filteredMealPlans = mealPlans.filter((p) => {
+    if (planFilter === "all") return true;
+    return getMealPlanStatus(p) === planFilter;
+  });
+
+  async function handleActivatePlan(plan: PatientMealPlanSummary) {
+    setPlanBusyId(plan.id);
+    try {
+      const res = await fetch(`/api/meal-plans/${plan.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "activate" }),
+      });
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setPlanFeedback({ tone: "err", text: payload.error || "Erro ao ativar o plano." });
+        return;
+      }
+      const nowIso = new Date().toISOString();
+      const todayLabel = new Date().toLocaleDateString("pt-BR");
+      setMealPlans((prev) =>
+        sortPatientMealPlans(
+          prev.map((p) =>
+            p.id === plan.id
+              ? {
+                  ...p,
+                  isActive: true,
+                  published: true,
+                  publishedAt: p.publishedAt || nowIso,
+                  publishedAtLabel: p.publishedAtLabel || todayLabel,
+                  updatedAt: nowIso,
+                  updatedAtLabel: todayLabel,
+                }
+              : { ...p, isActive: false },
+          ),
+        ),
+      );
+      setPlanFeedback({ tone: "ok", text: `"${plan.title}" agora é o plano alimentar ativo do paciente.` });
+      router.refresh();
+    } finally {
+      setPlanBusyId(null);
+    }
+  }
+
+  async function handleDeactivatePlan(plan: PatientMealPlanSummary) {
+    setPlanBusyId(plan.id);
+    try {
+      const res = await fetch(`/api/meal-plans/${plan.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "deactivate" }),
+      });
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setPlanFeedback({ tone: "err", text: payload.error || "Erro ao desativar o plano." });
+        return;
+      }
+      setMealPlans((prev) => sortPatientMealPlans(prev.map((p) => (p.id === plan.id ? { ...p, isActive: false } : p))));
+      setPlanFeedback({
+        tone: "ok",
+        text: `"${plan.title}" foi desativado e movido para o histórico (não aparece mais no app do paciente).`,
+      });
+      router.refresh();
+    } finally {
+      setPlanBusyId(null);
+    }
+  }
+
+  async function handleDuplicatePlan(plan: PatientMealPlanSummary) {
+    setPlanBusyId(plan.id);
+    try {
+      const res = await fetch(`/api/meal-plans/${plan.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "duplicate" }),
+      });
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok || !payload.plan) {
+        setPlanFeedback({ tone: "err", text: payload.error || "Erro ao duplicar o plano." });
+        return;
+      }
+      const nowIso = new Date().toISOString();
+      const todayLabel = new Date().toLocaleDateString("pt-BR");
+      const cloned: PatientMealPlanSummary = {
+        ...plan,
+        id: payload.plan.id,
+        title: payload.plan.title,
+        isActive: false,
+        published: false,
+        publishedAt: null,
+        publishedAtLabel: null,
+        sentWhatsappAtLabel: null,
+        updatedAt: nowIso,
+        updatedAtLabel: todayLabel,
+      };
+      setMealPlans((prev) => sortPatientMealPlans([cloned, ...prev]));
+      setPlanFeedback({ tone: "ok", text: `Cópia "${cloned.title}" criada em rascunho.` });
+      router.refresh();
+    } finally {
+      setPlanBusyId(null);
+    }
+  }
+
+  async function handleRenamePlan() {
+    if (!renameTarget) return;
+    const trimmed = renameValue.trim();
+    if (!trimmed) return;
+    setPlanBusyId(renameTarget.id);
+    try {
+      const res = await fetch(`/api/meal-plans/${renameTarget.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "rename", title: trimmed }),
+      });
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setPlanFeedback({ tone: "err", text: payload.error || "Erro ao renomear o plano." });
+        return;
+      }
+      setMealPlans((prev) => prev.map((p) => (p.id === renameTarget.id ? { ...p, title: trimmed } : p)));
+      setPlanFeedback({ tone: "ok", text: `Plano renomeado para "${trimmed}".` });
+      setRenameTarget(null);
+      router.refresh();
+    } finally {
+      setPlanBusyId(null);
+    }
+  }
+
+  async function handleDeletePlan() {
+    if (!deleteTarget) return;
+    setPlanBusyId(deleteTarget.id);
+    try {
+      const res = await fetch(`/api/meal-plans/${deleteTarget.id}`, { method: "DELETE" });
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setPlanFeedback({ tone: "err", text: payload.error || "Erro ao excluir o plano." });
+        return;
+      }
+      const deletedTitle = deleteTarget.title;
+      setMealPlans((prev) => prev.filter((p) => p.id !== deleteTarget.id));
+      setDeleteTarget(null);
+      setPlanFeedback({ tone: "ok", text: `Plano "${deletedTitle}" excluído permanentemente.` });
+      router.refresh();
+    } finally {
+      setPlanBusyId(null);
+    }
+  }
 
   // Controlled BIA / Measurement fields so BioimpedanceTools fills state without DOM queries
   const [biaValues, setBiaValues] = useState<ExtractedBiaData>({
@@ -167,7 +357,7 @@ export function PatientChartClient({ data }: { data: PatientChartData }) {
 
   const tabs: Array<{ key: TabKey; label: string; count?: number }> = [
     { key: "resumo", label: "Resumo" },
-    { key: "planos", label: "Planos", count: data.mealPlans.length },
+    { key: "planos", label: "Planos", count: mealPlans.length },
     { key: "energia", label: "Energia", count: data.energyCalculations.length },
     { key: "avaliacoes", label: "Avaliações & BIA", count: data.measurements.length },
     { key: "diario", label: "Diário", count: data.foodLogs.length },
@@ -243,10 +433,13 @@ export function PatientChartClient({ data }: { data: PatientChartData }) {
           )}
         </div>
         <div className="card p-4">
-          <p className="text-xs text-[var(--muted)]">Planos ativos</p>
-          <p className="font-heading mt-1 text-2xl">{data.mealPlans.length}</p>
+          <p className="text-xs text-[var(--muted)]">Plano ativo</p>
+          <p className="font-heading mt-1 truncate text-xl leading-snug sm:text-2xl" title={activePlan?.title}>
+            {activePlan ? activePlan.title : "Nenhum"}
+          </p>
           <p className="text-[11px] text-[var(--muted)]">
-            {data.mealPlans.filter((p) => p.published).length} publicado(s)
+            {mealPlans.length} plano(s) no total
+            {draftPlansCount > 0 ? ` · ${draftPlansCount} rascunho(s)` : ""}
           </p>
         </div>
       </div>
@@ -281,37 +474,103 @@ export function PatientChartClient({ data }: { data: PatientChartData }) {
         })}
       </div>
 
+      {planFeedback && (
+        <div
+          role="status"
+          className={`flex items-center justify-between gap-2 rounded-2xl border px-4 py-2.5 text-xs font-medium ${
+            planFeedback.tone === "err"
+              ? "border-rose-200 bg-rose-50 text-rose-900"
+              : "border-emerald-200 bg-emerald-50 text-emerald-900"
+          }`}
+        >
+          <span>{planFeedback.text}</span>
+          <button type="button" onClick={() => setPlanFeedback(null)} aria-label="Fechar aviso">
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
+
       {/* TAB: RESUMO */}
       {tab === "resumo" && (
         <div className="grid gap-5 lg:grid-cols-2">
           <div className="card space-y-3 p-5">
             <div className="flex items-center justify-between gap-2">
               <h2 className="font-heading text-xl">Planos alimentares</h2>
-              <button type="button" onClick={() => setNewPlanOpen(true)} className="text-xs font-semibold text-[var(--brand)] hover:underline">
-                + Novo plano
-              </button>
+              <div className="flex items-center gap-3">
+                {mealPlans.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setTab("planos")}
+                    className="text-xs font-medium text-[var(--muted)] hover:text-[var(--ink)] hover:underline"
+                  >
+                    Gerenciar ({mealPlans.length})
+                  </button>
+                )}
+                <button type="button" onClick={() => setNewPlanOpen(true)} className="text-xs font-semibold text-[var(--brand)] hover:underline">
+                  + Novo plano
+                </button>
+              </div>
             </div>
-            {data.mealPlans.length === 0 ? (
+            {mealPlans.length === 0 ? (
               <p className="text-sm text-[var(--muted)]">Nenhum plano alimentar ainda.</p>
             ) : (
               <div className="space-y-2">
-                {data.mealPlans.slice(0, 4).map((p) => (
-                  <div
-                    key={p.id}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[color-mix(in_oklab,var(--ink)_8%,transparent)] bg-white p-3 text-sm"
-                  >
-                    <div>
-                      <p className="font-semibold">{p.title}</p>
-                      <p className="text-xs text-[var(--muted)]">
-                        {p.published ? "Publicado" : "Rascunho"} · {p.mealsCount} refeições
-                        {p.targetKcal ? ` · ${Math.round(p.targetKcal)} kcal` : ""}
-                      </p>
-                    </div>
-                    <Link href={`/admin/pacientes/${patient.id}/planos/${p.id}`} className="btn btn-primary btn-sm">
-                      Abrir
-                    </Link>
+                {!activePlan && (
+                  <div className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50/75 px-3 py-2 text-xs text-amber-900">
+                    <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                    <span>Nenhum plano ativo no app do paciente. Ative um plano abaixo.</span>
                   </div>
-                ))}
+                )}
+                {mealPlans.slice(0, 4).map((p) => {
+                  const st = getMealPlanStatus(p);
+                  const isBusy = planBusyId === p.id;
+                  return (
+                    <div
+                      key={p.id}
+                      className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border p-3 text-sm ${
+                        st === "active"
+                          ? "border-emerald-200 bg-emerald-50/40"
+                          : "border-[color-mix(in_oklab,var(--ink)_8%,transparent)] bg-white"
+                      }`}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <p className="truncate font-semibold">{p.title}</p>
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                              st === "active"
+                                ? "bg-emerald-100 text-emerald-800"
+                                : st === "history"
+                                  ? "bg-slate-100 text-slate-700"
+                                  : "bg-amber-100 text-amber-800"
+                            }`}
+                          >
+                            {st === "active" ? "Ativo" : st === "history" ? "Histórico" : "Rascunho"}
+                          </span>
+                        </div>
+                        <p className="text-xs text-[var(--muted)]">
+                          {p.mealsCount} refeições
+                          {p.targetKcal ? ` · ${Math.round(p.targetKcal)} kcal` : ""} · {p.updatedAtLabel}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {st !== "active" && (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleActivatePlan(p)}
+                            className="btn btn-outline btn-sm !text-xs text-emerald-800 hover:border-emerald-300 hover:bg-emerald-50"
+                          >
+                            Ativar
+                          </button>
+                        )}
+                        <Link href={`/admin/pacientes/${patient.id}/planos/${p.id}`} className="btn btn-primary btn-sm">
+                          Abrir
+                        </Link>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>
@@ -402,55 +661,257 @@ export function PatientChartClient({ data }: { data: PatientChartData }) {
 
       {/* TAB: PLANOS */}
       {tab === "planos" && (
-        <div className="card space-y-4 p-5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="font-heading text-2xl">Planos alimentares</h2>
-            <button type="button" onClick={() => setNewPlanOpen(true)} className="btn btn-primary btn-sm">
-              <Plus className="h-4 w-4" />
-              Novo plano no Construtor
-            </button>
-          </div>
-          {data.mealPlans.length === 0 ? (
-            <p className="py-6 text-center text-sm text-[var(--muted)]">
-              Nenhum plano alimentar criado ainda. Clique em <strong>Novo plano no Construtor</strong>.
-            </p>
-          ) : (
-            <div className="space-y-2.5">
-              {data.mealPlans.map((p) => (
-                <div
-                  key={p.id}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[color-mix(in_oklab,var(--ink)_8%,transparent)] bg-white p-4 text-sm"
-                >
-                  <div>
-                    <p className="font-semibold">{p.title}</p>
-                    <p className="text-xs text-[var(--muted)]">
-                      {p.published ? "Publicado" : "Rascunho"} · {p.mealsCount} refeições ·{" "}
-                      {p.targetKcal ? `Meta ${Math.round(p.targetKcal)} kcal` : "Sem meta"}
-                    </p>
+        <div className="space-y-4">
+          {/* Active Plan Banner */}
+          {activePlan ? (
+            <div className="card border-emerald-200/90 bg-gradient-to-br from-emerald-50/60 via-white to-white p-5">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="min-w-0 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-2.5 py-0.5 text-[11px] font-bold text-white">
+                      <CheckCircle2 className="h-3 w-3" />
+                      Plano ativo no app do paciente
+                    </span>
+                    {activePlan.sentWhatsappAtLabel && (
+                      <span className="rounded-full bg-white px-2 py-0.5 text-[11px] font-medium text-[var(--muted)] border border-[color-mix(in_oklab,var(--ink)_10%,transparent)]">
+                        WhatsApp em {activePlan.sentWhatsappAtLabel}
+                      </span>
+                    )}
                   </div>
-                  <div className="flex flex-wrap gap-2">
-                    <Link href={`/admin/pacientes/${patient.id}/planos/${p.id}`} className="btn btn-primary btn-sm">
-                      <UtensilsCrossed className="h-3.5 w-3.5" />
-                      Abrir Construtor
-                    </Link>
-                    <PdfActionButton
-                      href={`/api/meal-plans/${p.id}/pdf`}
-                      shareTitle={p.title}
-                      className="btn btn-outline btn-sm"
-                    />
-                    <form action={savePlanAsTemplate}>
-                      <input type="hidden" name="sourceId" value={p.id} />
-                      <input type="hidden" name="title" value={`Template — ${p.title}`} />
-                      <button type="submit" className="btn btn-ghost btn-sm">
-                        <BookmarkPlus className="h-3.5 w-3.5" />
-                        Template
-                      </button>
-                    </form>
-                  </div>
+                  <h3 className="font-heading text-2xl text-[var(--ink)]">{activePlan.title}</h3>
+                  <p className="text-xs text-[var(--muted)]">
+                    {activePlan.mealsCount} refeição(ões) · {activePlan.itemsCount} alimento(s)
+                    {activePlan.targetKcal ? ` · Meta ${Math.round(activePlan.targetKcal)} kcal` : ""}
+                    {activePlan.targetProteinG != null && activePlan.targetCarbsG != null && activePlan.targetFatG != null
+                      ? ` (P ${Math.round(activePlan.targetProteinG)}g · C ${Math.round(activePlan.targetCarbsG)}g · G ${Math.round(activePlan.targetFatG)}g)`
+                      : ""}
+                    {activePlan.publishedAtLabel ? ` · Publicado em ${activePlan.publishedAtLabel}` : ""}
+                  </p>
                 </div>
-              ))}
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <Link
+                    href={`/admin/pacientes/${patient.id}/planos/${activePlan.id}`}
+                    className="btn btn-primary btn-sm"
+                  >
+                    <UtensilsCrossed className="h-3.5 w-3.5" />
+                    Abrir Construtor
+                  </Link>
+                  <PdfActionButton
+                    href={`/api/meal-plans/${activePlan.id}/pdf`}
+                    shareTitle={activePlan.title}
+                    className="btn btn-outline btn-sm"
+                  />
+                  <button
+                    type="button"
+                    disabled={planBusyId === activePlan.id}
+                    onClick={() => handleDeactivatePlan(activePlan)}
+                    className="btn btn-outline btn-sm"
+                  >
+                    <PauseCircle className="h-3.5 w-3.5" />
+                    Desativar
+                  </button>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-col gap-3 rounded-2xl border border-amber-200 bg-amber-50/75 p-4 text-sm text-amber-950 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-start gap-2.5">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+                <div>
+                  <p className="font-semibold">Nenhum plano alimentar ativo no momento</p>
+                  <p className="text-xs text-amber-900/80">
+                    O paciente não verá um cardápio no aplicativo até que você clique em <strong>Definir como ativo</strong>{" "}
+                    em um dos planos abaixo ou crie um novo plano.
+                  </p>
+                </div>
+              </div>
+              <button type="button" onClick={() => setNewPlanOpen(true)} className="btn btn-primary btn-sm shrink-0">
+                <Plus className="h-4 w-4" />
+                Novo plano
+              </button>
             </div>
           )}
+
+          {/* Plans List & Management */}
+          <div className="card space-y-4 p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="font-heading text-2xl">Todos os planos ({mealPlans.length})</h2>
+                <p className="text-xs text-[var(--muted)]">
+                  Apenas um plano fica ativo por vez no app do paciente. Os demais permanecem salvos como rascunho ou histórico.
+                </p>
+              </div>
+              <button type="button" onClick={() => setNewPlanOpen(true)} className="btn btn-primary btn-sm">
+                <Plus className="h-4 w-4" />
+                Novo plano no Construtor
+              </button>
+            </div>
+
+            {mealPlans.length > 1 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(
+                  [
+                    ["all", `Todos (${mealPlans.length})`],
+                    ["active", `Ativo (${activePlan ? 1 : 0})`],
+                    ["draft", `Rascunhos (${draftPlansCount})`],
+                    ["history", `Histórico (${historyPlansCount})`],
+                  ] as const
+                ).map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setPlanFilter(key)}
+                    className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
+                      planFilter === key
+                        ? "bg-[var(--brand)] text-white"
+                        : "bg-[var(--paper)] text-[var(--muted)] hover:text-[var(--ink)]"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {filteredMealPlans.length === 0 ? (
+              <p className="py-6 text-center text-sm text-[var(--muted)]">
+                {mealPlans.length === 0 ? (
+                  <>
+                    Nenhum plano alimentar criado ainda. Clique em <strong>Novo plano no Construtor</strong>.
+                  </>
+                ) : (
+                  "Nenhum plano encontrado neste filtro."
+                )}
+              </p>
+            ) : (
+              <div className="space-y-2.5">
+                {filteredMealPlans.map((p) => {
+                  const st = getMealPlanStatus(p);
+                  const isBusy = planBusyId === p.id;
+                  return (
+                    <div
+                      key={p.id}
+                      className={`space-y-3 rounded-2xl border p-4 text-sm transition ${
+                        st === "active"
+                          ? "border-emerald-200 bg-emerald-50/35"
+                          : "border-[color-mix(in_oklab,var(--ink)_8%,transparent)] bg-white"
+                      }`}
+                    >
+                      <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <p className="font-semibold text-[var(--ink)]">{p.title}</p>
+                            <span
+                              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                st === "active"
+                                  ? "bg-emerald-100 text-emerald-800"
+                                  : st === "history"
+                                    ? "bg-slate-100 text-slate-700"
+                                    : "bg-amber-100 text-amber-800"
+                              }`}
+                            >
+                              {st === "active" && <CheckCircle2 className="h-3 w-3" />}
+                              {st === "active" ? "Ativo" : st === "history" ? "Histórico" : "Rascunho"}
+                            </span>
+                            {p.sentWhatsappAtLabel && (
+                              <span className="rounded-full bg-[var(--paper)] px-2 py-0.5 text-[10px] font-medium text-[var(--muted)]">
+                                Enviado em {p.sentWhatsappAtLabel}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs text-[var(--muted)]">
+                            {p.mealsCount} refeição(ões) · {p.itemsCount} item(ns) ·{" "}
+                            {p.targetKcal ? `Meta ${Math.round(p.targetKcal)} kcal` : "Sem meta"} · Atualizado em{" "}
+                            {p.updatedAtLabel}
+                          </p>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                          {st !== "active" ? (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => handleActivatePlan(p)}
+                              className="btn btn-sm border border-emerald-300 bg-emerald-600 text-white hover:bg-emerald-700"
+                            >
+                              <CheckCircle2 className="h-3.5 w-3.5" />
+                              {isBusy ? "Ativando…" : "Definir como ativo"}
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => handleDeactivatePlan(p)}
+                              className="btn btn-outline btn-sm"
+                            >
+                              <PauseCircle className="h-3.5 w-3.5" />
+                              Desativar
+                            </button>
+                          )}
+                          <Link href={`/admin/pacientes/${patient.id}/planos/${p.id}`} className="btn btn-primary btn-sm">
+                            <UtensilsCrossed className="h-3.5 w-3.5" />
+                            Abrir
+                          </Link>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5 border-t border-[color-mix(in_oklab,var(--ink)_6%,transparent)] pt-2.5">
+                        <PdfActionButton
+                          href={`/api/meal-plans/${p.id}/pdf`}
+                          shareTitle={p.title}
+                          className="btn btn-outline btn-sm !min-h-[32px] !px-3 !text-xs"
+                        />
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => handleDuplicatePlan(p)}
+                          className="btn btn-outline btn-sm !min-h-[32px] !px-3 !text-xs"
+                        >
+                          <Copy className="h-3.5 w-3.5" />
+                          Duplicar
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => {
+                            setRenameTarget(p);
+                            setRenameValue(p.title);
+                          }}
+                          className="btn btn-outline btn-sm !min-h-[32px] !px-3 !text-xs"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                          Renomear
+                        </button>
+                        <form
+                          action={async (fd) => {
+                            await savePlanAsTemplate(fd);
+                            setPlanFeedback({ tone: "ok", text: `Template criado a partir de "${p.title}".` });
+                          }}
+                        >
+                          <input type="hidden" name="sourceId" value={p.id} />
+                          <input type="hidden" name="title" value={`Template — ${p.title}`} />
+                          <button type="submit" className="btn btn-ghost btn-sm !min-h-[32px] !px-3 !text-xs">
+                            <BookmarkPlus className="h-3.5 w-3.5" />
+                            Salvar template
+                          </button>
+                        </form>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => setDeleteTarget(p)}
+                          className="btn btn-outline btn-sm !min-h-[32px] !px-3 !text-xs text-rose-700 hover:border-rose-200 hover:bg-rose-50 sm:ml-auto"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          Excluir
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </div>
       )}
 
@@ -1067,6 +1528,85 @@ export function PatientChartClient({ data }: { data: PatientChartData }) {
             </button>
           </div>
         </form>
+      </ResponsiveDialog>
+
+      {/* MODAL: Renomear Plano */}
+      <ResponsiveDialog
+        open={Boolean(renameTarget)}
+        onClose={() => setRenameTarget(null)}
+        size="sm"
+        title="Renomear plano alimentar"
+        description={renameTarget ? `Altere o título exibido para "${renameTarget.title}".` : undefined}
+        footer={
+          <>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setRenameTarget(null)}>
+              Cancelar
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              disabled={!renameValue.trim() || Boolean(planBusyId)}
+              onClick={handleRenamePlan}
+            >
+              Salvar título
+            </button>
+          </>
+        }
+      >
+        <FormField label="Novo título" required>
+          <input
+            className="input"
+            value={renameValue}
+            onChange={(e) => setRenameValue(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                void handleRenamePlan();
+              }
+            }}
+            autoFocus
+          />
+        </FormField>
+      </ResponsiveDialog>
+
+      {/* MODAL: Confirmar Exclusão de Plano */}
+      <ResponsiveDialog
+        open={Boolean(deleteTarget)}
+        onClose={() => !planBusyId && setDeleteTarget(null)}
+        size="sm"
+        title="Excluir plano alimentar?"
+        description={
+          deleteTarget?.isActive
+            ? `Atenção: "${deleteTarget.title}" é o plano ATIVO deste paciente. Ao excluir, o paciente ficará sem plano ativo no aplicativo.`
+            : deleteTarget
+              ? `Tem certeza que deseja excluir "${deleteTarget.title}"? Esta ação não pode ser desfeita.`
+              : undefined
+        }
+        footer={
+          <>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              disabled={Boolean(planBusyId)}
+              onClick={() => setDeleteTarget(null)}
+            >
+              Cancelar
+            </button>
+            <button
+              type="button"
+              className="btn btn-danger btn-sm"
+              disabled={Boolean(planBusyId)}
+              onClick={handleDeletePlan}
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              {planBusyId ? "Excluindo…" : "Excluir definitivamente"}
+            </button>
+          </>
+        }
+      >
+        <p className="text-xs leading-relaxed text-[var(--muted)]">
+          Todas as refeições, alimentos, substituições e receitas deste plano serão removidos permanentemente.
+        </p>
       </ResponsiveDialog>
 
       {/* MODAL: Nova Nota Privada */}

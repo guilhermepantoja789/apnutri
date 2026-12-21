@@ -1,8 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
+import { revalidatePath } from "next/cache";
 import { getAuthenticatedApiUser } from "@/lib/session";
 import { isStaffRole } from "@/lib/admin-labels";
 import { prisma } from "@apnutri/db";
 import { emitWebhookEvent } from "@/lib/webhooks";
+import {
+  activatePatientMealPlan,
+  deactivatePatientMealPlan,
+  deleteMealPlanById,
+  duplicateMealPlan,
+  renameMealPlan,
+} from "@/lib/meal-plans";
 import { z } from "zod";
 
 const SavePlanSchema = z.object({
@@ -10,6 +18,7 @@ const SavePlanSchema = z.object({
   notes: z.string().optional().nullable(),
   isTemplate: z.boolean().optional(),
   publish: z.boolean().optional(),
+  activate: z.boolean().optional(),
   targetKcal: z.number().optional().nullable(),
   targetProteinG: z.number().optional().nullable(),
   targetCarbsG: z.number().optional().nullable(),
@@ -44,6 +53,24 @@ const SavePlanSchema = z.object({
     }),
   ),
 });
+
+const PatchPlanSchema = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("activate") }),
+  z.object({ action: z.literal("deactivate") }),
+  z.object({ action: z.literal("duplicate"), title: z.string().optional() }),
+  z.object({ action: z.literal("rename"), title: z.string().min(1).max(140) }),
+]);
+
+function revalidateMealPlanPaths(patientId?: string | null, planId?: string) {
+  if (patientId) {
+    revalidatePath(`/admin/pacientes/${patientId}`);
+    if (planId) revalidatePath(`/admin/pacientes/${patientId}/planos/${planId}`);
+  }
+  revalidatePath("/admin/templates");
+  revalidatePath("/conta");
+  revalidatePath("/conta/plano");
+  revalidatePath("/conta/diario");
+}
 
 export async function GET(_req: NextRequest, context: { params: Promise<{ id: string }> }) {
   const auth = await getAuthenticatedApiUser();
@@ -94,9 +121,34 @@ export async function PUT(req: NextRequest, context: { params: Promise<{ id: str
   if (!existing) return NextResponse.json({ error: "Plano não encontrado" }, { status: 404 });
 
   const wasPublished = Boolean(existing.publishedAt);
-  const publishedAt = d.publish === undefined ? existing.publishedAt : d.publish ? existing.publishedAt || new Date() : null;
+  const isPatientPlan = !existing.isTemplate && Boolean(existing.patientId);
+
+  let publishedAt = existing.publishedAt;
+  let isActive = existing.isActive;
+
+  if (d.publish === true || d.activate === true) {
+    publishedAt = existing.publishedAt || new Date();
+    if (isPatientPlan) isActive = true;
+  } else if (d.activate === false) {
+    isActive = false;
+  } else if (d.publish === false) {
+    publishedAt = null;
+    isActive = false;
+  }
 
   await prisma.$transaction(async (tx) => {
+    if (isActive && isPatientPlan && existing.patientId) {
+      await tx.mealPlan.updateMany({
+        where: {
+          patientId: existing.patientId,
+          isTemplate: false,
+          id: { not: id },
+          isActive: true,
+        },
+        data: { isActive: false },
+      });
+    }
+
     await tx.meal.deleteMany({ where: { mealPlanId: id } });
     await tx.mealPlan.update({
       where: { id },
@@ -111,6 +163,7 @@ export async function PUT(req: NextRequest, context: { params: Promise<{ id: str
         targetFiberG: d.targetFiberG ?? existing.targetFiberG,
         waterMl: d.waterMl ?? existing.waterMl,
         ...(d.recipesJson !== undefined ? { recipesJson: d.recipesJson as object } : {}),
+        isActive,
         publishedAt,
       },
     });
@@ -162,6 +215,8 @@ export async function PUT(req: NextRequest, context: { params: Promise<{ id: str
     });
   }
 
+  revalidateMealPlanPaths(existing.patientId, id);
+
   const updated = await prisma.mealPlan.findUnique({
     where: { id },
     include: {
@@ -184,12 +239,61 @@ export async function PUT(req: NextRequest, context: { params: Promise<{ id: str
   return NextResponse.json({ plan: updated });
 }
 
+export async function PATCH(req: NextRequest, context: { params: Promise<{ id: string }> }) {
+  const auth = await getAuthenticatedApiUser();
+  if (!auth || !isStaffRole(auth.user.role)) {
+    return NextResponse.json({ error: "Acesso restrito" }, { status: 403 });
+  }
+
+  const { id } = await context.params;
+  let rawBody: unknown;
+  try {
+    rawBody = await req.json();
+  } catch {
+    return NextResponse.json({ error: "JSON inválido" }, { status: 400 });
+  }
+
+  const parsed = PatchPlanSchema.safeParse(rawBody);
+  if (!parsed.success) {
+    return NextResponse.json({ error: "Ação inválida", details: parsed.error.flatten() }, { status: 400 });
+  }
+
+  const body = parsed.data;
+  if (body.action === "activate") {
+    const res = await activatePatientMealPlan(id);
+    if (!res.ok) return NextResponse.json({ error: res.error }, { status: res.status });
+    revalidateMealPlanPaths(res.plan.patientId, id);
+    return NextResponse.json({ ok: true, plan: res.plan });
+  }
+
+  if (body.action === "deactivate") {
+    const res = await deactivatePatientMealPlan(id);
+    if (!res.ok) return NextResponse.json({ error: res.error }, { status: res.status });
+    revalidateMealPlanPaths(res.plan.patientId, id);
+    return NextResponse.json({ ok: true, plan: res.plan });
+  }
+
+  if (body.action === "duplicate") {
+    const res = await duplicateMealPlan(id, body.title);
+    if (!res.ok) return NextResponse.json({ error: res.error }, { status: res.status });
+    revalidateMealPlanPaths(res.plan.patientId, res.plan.id);
+    return NextResponse.json({ ok: true, plan: res.plan });
+  }
+
+  const res = await renameMealPlan(id, body.title);
+  if (!res.ok) return NextResponse.json({ error: res.error }, { status: res.status });
+  revalidateMealPlanPaths(res.plan.patientId, id);
+  return NextResponse.json({ ok: true, plan: res.plan });
+}
+
 export async function DELETE(_req: NextRequest, context: { params: Promise<{ id: string }> }) {
   const auth = await getAuthenticatedApiUser();
   if (!auth || !isStaffRole(auth.user.role)) {
     return NextResponse.json({ error: "Acesso restrito" }, { status: 403 });
   }
   const { id } = await context.params;
-  await prisma.mealPlan.delete({ where: { id } });
-  return NextResponse.json({ ok: true });
+  const res = await deleteMealPlanById(id);
+  if (!res.ok) return NextResponse.json({ error: res.error }, { status: res.status });
+  revalidateMealPlanPaths(res.deleted.patientId, id);
+  return NextResponse.json({ ok: true, deleted: res.deleted });
 }

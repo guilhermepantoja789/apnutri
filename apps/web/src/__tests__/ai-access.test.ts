@@ -73,13 +73,14 @@ describe("AI access guard (assigned meal plan)", () => {
     expect(mockFindFirst).not.toHaveBeenCalled();
   });
 
-  it("checks for a published, non-template meal plan assigned to the user", async () => {
+  it("checks for an active, published, non-template meal plan assigned to the user", async () => {
     mockFindFirst.mockResolvedValueOnce({ id: "plan_1" });
     expect(await hasAssignedMealPlan("user_1")).toBe(true);
     expect(mockFindFirst).toHaveBeenCalledWith({
       where: {
         patientId: "user_1",
         isTemplate: false,
+        isActive: true,
         publishedAt: { not: null },
       },
       select: { id: true },

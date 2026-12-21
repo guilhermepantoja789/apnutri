@@ -5,7 +5,7 @@ import { EmptyState, PageHeader } from "@/components/admin/ui";
 import { PdfActionButton } from "@/components/pdf-action-button";
 import { prisma } from "@apnutri/db";
 import { requireStaff } from "@/lib/session";
-import { AssignTemplateButton, CreateTemplateButton } from "./ui";
+import { AssignTemplateButton, CreateTemplateButton, TemplateCardActions } from "./ui";
 
 export const dynamic = "force-dynamic";
 
@@ -65,6 +65,7 @@ export default async function TemplatesPage() {
                     shareTitle={t.title}
                     className="btn btn-ghost btn-sm"
                   />
+                  <TemplateCardActions templateId={t.id} templateTitle={t.title} />
                 </div>
               </div>
             );

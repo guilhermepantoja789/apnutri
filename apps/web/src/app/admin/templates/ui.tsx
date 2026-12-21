@@ -1,7 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { Plus, UserCheck } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { Copy, Plus, Trash2, UserCheck } from "lucide-react";
 import { createStructuredMealPlan } from "@/app/admin/actions";
 import { ResponsiveDialog } from "@/components/ui/responsive-dialog";
 import { FormField } from "@/components/admin/form-controls";
@@ -133,6 +134,85 @@ export function AssignTemplateButton({
             </div>
           </form>
         )}
+      </ResponsiveDialog>
+    </>
+  );
+}
+
+export function TemplateCardActions({ templateId, templateTitle }: { templateId: string; templateTitle: string }) {
+  const router = useRouter();
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  async function duplicate() {
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/meal-plans/${templateId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "duplicate" }),
+      });
+      if (res.ok) router.refresh();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function remove() {
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/meal-plans/${templateId}`, { method: "DELETE" });
+      if (res.ok) {
+        setConfirmOpen(false);
+        router.refresh();
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <>
+      <button
+        type="button"
+        disabled={busy}
+        onClick={duplicate}
+        className="btn btn-outline btn-sm"
+        title="Duplicar template"
+      >
+        <Copy className="h-3.5 w-3.5" />
+        Duplicar
+      </button>
+      <button
+        type="button"
+        disabled={busy}
+        onClick={() => setConfirmOpen(true)}
+        className="btn btn-outline btn-sm text-rose-700 hover:border-rose-200 hover:bg-rose-50"
+        title="Excluir template"
+      >
+        <Trash2 className="h-3.5 w-3.5" />
+        Excluir
+      </button>
+
+      <ResponsiveDialog
+        open={confirmOpen}
+        onClose={() => !busy && setConfirmOpen(false)}
+        size="sm"
+        title="Excluir template?"
+        description={`Tem certeza que deseja excluir o template "${templateTitle}"? Planos já aplicados a pacientes não serão afetados.`}
+        footer={
+          <>
+            <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => setConfirmOpen(false)}>
+              Cancelar
+            </button>
+            <button type="button" className="btn btn-danger btn-sm" disabled={busy} onClick={remove}>
+              <Trash2 className="h-3.5 w-3.5" />
+              {busy ? "Excluindo…" : "Excluir"}
+            </button>
+          </>
+        }
+      >
+        <p className="text-xs text-[var(--muted)]">Esta ação remove apenas o modelo reutilizável.</p>
       </ResponsiveDialog>
     </>
   );

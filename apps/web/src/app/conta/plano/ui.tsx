@@ -17,6 +17,7 @@ import { requestWakeLock, shareContent, vibrateLight, type WakeLockSentinel } fr
 import { FoodThumbnail } from "@/components/food-thumbnail";
 import { PdfActionButton } from "@/components/pdf-action-button";
 import { ResponsiveDialog } from "@/components/ui/responsive-dialog";
+import { formatQuantityPtBr } from "@/lib/meal-plan-utils";
 
 interface ViewerPlan {
   id: string;
@@ -324,7 +325,7 @@ export function PatientPlanViewer({
                               <p className="font-medium text-[var(--ink)] leading-snug">{it.foodName}</p>
                               <p className="mt-0.5 text-xs text-[var(--muted)]">
                                 {it.measureLabel
-                                  ? `${it.quantity} × ${it.measureLabel} (${Math.round(it.grams)}g)`
+                                  ? `${formatQuantityPtBr(it.quantity)} × ${it.measureLabel} (${Math.round(it.grams)}g)`
                                   : `${Math.round(it.grams)}g`}
                                 {it.notes ? ` · ${it.notes}` : ""}
                               </p>
@@ -523,7 +524,9 @@ export function PatientPlanViewer({
         description={
           subItem
             ? `No lugar de ${subItem.foodName} (${
-                subItem.measureLabel ? `${subItem.quantity}× ${subItem.measureLabel}` : `${Math.round(subItem.grams)}g`
+                subItem.measureLabel
+                  ? `${formatQuantityPtBr(subItem.quantity)}× ${subItem.measureLabel}`
+                  : `${Math.round(subItem.grams)}g`
               })`
             : undefined
         }
@@ -540,7 +543,7 @@ export function PatientPlanViewer({
                   <p className="font-semibold text-[var(--ink)]">{s.foodName}</p>
                   <p className="mt-0.5 text-xs text-[var(--muted)]">
                     {s.measureLabel
-                      ? `${s.quantity} × ${s.measureLabel} (${Math.round(s.grams)}g)`
+                      ? `${formatQuantityPtBr(s.quantity)} × ${s.measureLabel} (${Math.round(s.grams)}g)`
                       : `${Math.round(s.grams)}g`}
                   </p>
                 </div>

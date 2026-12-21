@@ -64,9 +64,27 @@ export async function POST(_req: NextRequest, context: { params: Promise<{ id: s
   });
 
   const filePath = await saveBufferUpload(pdfBuffer, "pdf", "plans");
-  await prisma.mealPlan.update({
-    where: { id },
-    data: { filePath, publishedAt: plan.publishedAt || new Date(), sentWhatsappAt: new Date() },
+  await prisma.$transaction(async (tx) => {
+    if (plan.patientId && !plan.isTemplate) {
+      await tx.mealPlan.updateMany({
+        where: {
+          patientId: plan.patientId,
+          isTemplate: false,
+          id: { not: id },
+          isActive: true,
+        },
+        data: { isActive: false },
+      });
+    }
+    await tx.mealPlan.update({
+      where: { id },
+      data: {
+        filePath,
+        isActive: !plan.isTemplate && Boolean(plan.patientId),
+        publishedAt: plan.publishedAt || new Date(),
+        sentWhatsappAt: new Date(),
+      },
+    });
   });
 
   let whatsappSent = false;

@@ -309,8 +309,8 @@ async function runAction(
       return { data, extraMessages };
     }
     const plan = await prisma.mealPlan.findFirst({
-      where: { patientId: user.id, publishedAt: { not: null } },
-      orderBy: { publishedAt: "desc" },
+      where: { patientId: user.id, isTemplate: false, isActive: true, publishedAt: { not: null } },
+      orderBy: [{ publishedAt: "desc" }, { updatedAt: "desc" }],
     });
     if (!plan) extraMessages.push({ type: "text", text: "Ainda não há plano publicado." });
     else {

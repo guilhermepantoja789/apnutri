@@ -1,10 +1,11 @@
 import { NextResponse } from "next/server";
 import { getAuthenticatedApiUser } from "@/lib/session";
+import { activeMealPlanWhere } from "@/lib/meal-plans";
 import { prisma } from "@apnutri/db";
 import { buildShoppingList, summarizeMealPlan } from "@apnutri/nutrition";
 
 /**
- * Compact JSON snapshot of the patient's latest published meal plan,
+ * Compact JSON snapshot of the patient's active meal plan,
  * substitutions, recipes and 7-day shopping list. Cached by Serwist
  * so the patient can consult their plan & shopping list offline.
  */
@@ -13,8 +14,8 @@ export async function GET() {
   if (!auth) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
 
   const plan = await prisma.mealPlan.findFirst({
-    where: { patientId: auth.user.id, publishedAt: { not: null } },
-    orderBy: { publishedAt: "desc" },
+    where: activeMealPlanWhere(auth.user.id),
+    orderBy: [{ publishedAt: "desc" }, { updatedAt: "desc" }],
     include: {
       meals: {
         orderBy: { sortOrder: "asc" },
