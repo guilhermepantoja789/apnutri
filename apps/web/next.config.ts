@@ -11,6 +11,20 @@ const withSerwist = withSerwistInit({
 const nextConfig: NextConfig = {
   output: "standalone",
   outputFileTracingRoot: path.join(__dirname, "../../"),
+  ...(process.env.NODE_ENV !== "production"
+    ? {
+        allowedDevOrigins: [
+          "localhost",
+          "127.0.0.1",
+          "192.168.*",
+          "10.*",
+          "100.*",
+          "172.*",
+          "*.local",
+          "*.ts.net",
+        ],
+      }
+    : {}),
   transpilePackages: ["@apnutri/db", "@apnutri/flows", "@apnutri/whatsapp", "@apnutri/nutrition", "@apnutri/ai"],
   serverExternalPackages: [
     "@prisma/client",
@@ -30,9 +44,17 @@ const nextConfig: NextConfig = {
   poweredByHeader: false,
   async headers() {
     const isProd = process.env.NODE_ENV === "production";
+    const scriptSrc = [
+      "'self'",
+      "'unsafe-inline'",
+      ...(isProd ? [] : ["'unsafe-eval'"]),
+      "https://www.googletagmanager.com",
+      "https://www.google-analytics.com",
+      "https://connect.facebook.net",
+    ].join(" ");
     const csp = [
       "default-src 'self'",
-      "script-src 'self' 'unsafe-inline' https://www.googletagmanager.com https://www.google-analytics.com https://connect.facebook.net",
+      `script-src ${scriptSrc}`,
       "style-src 'self' 'unsafe-inline'",
       "img-src 'self' data: blob: https://www.google-analytics.com https://www.facebook.com https://lh3.googleusercontent.com",
       "font-src 'self' data:",

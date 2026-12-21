@@ -21,7 +21,7 @@ if (isProd && (!process.env.BETTER_AUTH_SECRET || process.env.BETTER_AUTH_SECRET
   console.error("[security] BETTER_AUTH_SECRET ausente ou fraco em produção. Gere com: openssl rand -base64 48");
 }
 
-const trustedOrigins = Array.from(
+const staticTrustedOrigins = Array.from(
   new Set(
     isProd
       ? [appUrl, betterAuthUrl]
@@ -35,6 +35,34 @@ const trustedOrigins = Array.from(
         ],
   ),
 );
+
+function isPrivateDevOrigin(origin: string): boolean {
+  try {
+    const u = new URL(origin);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return false;
+    const h = u.hostname.toLowerCase();
+    if (h === "localhost" || h === "127.0.0.1" || h === "::1") return true;
+    if (h.endsWith(".local") || h.endsWith(".ts.net")) return true;
+    if (/^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(h)) return true;
+    if (/^192\.168\.\d{1,3}\.\d{1,3}$/.test(h)) return true;
+    if (/^172\.(1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3}$/.test(h)) return true;
+    // Tailscale CGNAT 100.64.0.0/10
+    if (/^100\.(6[4-9]|[7-9]\d|1[0-1]\d|12[0-7])\.\d{1,3}\.\d{1,3}$/.test(h)) return true;
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+const trustedOrigins = isProd
+  ? staticTrustedOrigins
+  : (request?: Request) => {
+      const origin = request?.headers?.get("origin");
+      if (origin && isPrivateDevOrigin(origin)) {
+        return [...staticTrustedOrigins, origin];
+      }
+      return staticTrustedOrigins;
+    };
 
 export const auth = betterAuth({
   database: prismaAdapter(prisma, { provider: "postgresql" }),
@@ -220,7 +248,7 @@ export const auth = betterAuth({
     useSecureCookies: appUrl.startsWith("https://"),
     ipAddress: {
       ipAddressHeaders: ["cf-connecting-ip", "x-forwarded-for", "x-real-ip"],
-      trustedProxies: ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.1/32", "::1/128"],
+      trustedProxies: ["10.0.0.0/8", "100.64.0.0/10", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.1/32", "::1/128"],
     },
   },
 });

@@ -9,6 +9,7 @@
     "migrate": "prisma migrate dev",
     "push": "prisma db push",
     "seed": "tsx src/seed.ts",
+    "seed:dev": "tsx src/seed-dev.ts",
     "import-foods": "tsx src/importers/import-foods.ts",
     "studio": "prisma studio"
   },

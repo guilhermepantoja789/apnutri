@@ -23,19 +23,31 @@ services:
         "noeviction",
       ]
 
+  migrate:
+    command:
+      [
+        "sh",
+        "-c",
+        "mkdir -p /data/uploads && chown -R 1000:1000 /data/uploads && chmod 777 /data/uploads && npx prisma migrate deploy --schema packages/db/prisma/schema.prisma && npx tsx packages/db/src/seed.ts",
+      ]
+
   app:
     build:
       context: .
       dockerfile: docker/Dockerfile
       target: dev
+    mem_limit: 3g
+    cpus: 2.5
     ports:
-      - "127.0.0.1:${APP_PORT:-3001}:3000"
+      - "${DEV_BIND_HOST:-0.0.0.0}:${APP_PORT:-3001}:3000"
     environment:
       NODE_ENV: development
+      NODE_OPTIONS: "--max-old-space-size=2560"
       APP_URL: http://${DEV_HOST:-localhost}:${CADDY_PORT:-8081}
       BETTER_AUTH_URL: http://${DEV_HOST:-localhost}:${CADDY_PORT:-8081}
       REQUIRE_STAFF_2FA: "false"
     volumes:
+      - ./apps/web/next.config.ts:/app/apps/web/next.config.ts:ro
       - ./apps/web/src:/app/apps/web/src
       - ./apps/web/public:/app/apps/web/public
       - ./packages:/app/packages
@@ -57,7 +69,7 @@ services:
 
   caddy:
     ports:
-      - "127.0.0.1:${CADDY_PORT:-8081}:80"
+      - "${DEV_BIND_HOST:-0.0.0.0}:${CADDY_PORT:-8081}:80"
 
   cloudflared:
     profiles:
