@@ -1,11 +1,21 @@
 import { NextRequest, NextResponse } from "next/server";
-import { readFile } from "fs/promises";
+import { readFile, stat } from "fs/promises";
 import path from "path";
 import { hashIp, prisma, verifyFileAccessToken } from "@apnutri/db";
 import { getAuthenticatedApiUser } from "@/lib/session";
 import { isStaffRole } from "@/lib/admin-labels";
 import { uploadRoot } from "@/lib/uploads";
 import { getClientIp } from "@/lib/rate-limit";
+import {
+  computeWeakEtag,
+  getCacheControlForFolder,
+  getOrCreateImageVariant,
+  matchesIfNoneMatch,
+  normalizeImageFit,
+  normalizeImageWidth,
+  OPTIMIZABLE_IMAGE_FOLDERS,
+  RASTER_IMAGE_EXTS,
+} from "@/lib/image-delivery";
 
 const MIME_BY_EXT: Record<string, string> = {
   png: "image/png",
@@ -115,16 +125,57 @@ export async function GET(
     return NextResponse.json({ error: "Caminho inválido" }, { status: 400 });
   }
 
+  const requestedWidth = normalizeImageWidth(req.nextUrl.searchParams.get("w"));
+  const requestedFit = normalizeImageFit(req.nextUrl.searchParams.get("fit"));
+  const canOptimizeVariant = Boolean(
+    requestedWidth && OPTIMIZABLE_IMAGE_FOLDERS.has(folder) && RASTER_IMAGE_EXTS.has(ext),
+  );
+  const cacheControl = getCacheControlForFolder(folder);
+  const ifNoneMatch = req.headers.get("if-none-match");
+
   // Public branding assets
   if (folder === "brand") {
     try {
+      const fileStat = await stat(target);
+      const variantKey = canOptimizeVariant ? `w${requestedWidth}-${requestedFit}-webp` : "orig";
+      const etag = computeWeakEtag(fileStat.size, fileStat.mtimeMs, variantKey);
+      const baseHeaders: Record<string, string> = {
+        "X-Content-Type-Options": "nosniff",
+        "Cache-Control": cacheControl,
+        ETag: etag,
+      };
+      if (matchesIfNoneMatch(ifNoneMatch, etag)) {
+        return new NextResponse(null, { status: 304, headers: baseHeaders });
+      }
+      if (canOptimizeVariant && requestedWidth) {
+        const variant = await getOrCreateImageVariant({
+          root,
+          folder,
+          filename,
+          ext,
+          originalPath: target,
+          originalSize: fileStat.size,
+          originalMtimeMs: fileStat.mtimeMs,
+          width: requestedWidth,
+          fit: requestedFit,
+        });
+        if (variant) {
+          return new NextResponse(new Uint8Array(variant.buffer), {
+            status: 200,
+            headers: {
+              ...baseHeaders,
+              "Content-Type": variant.contentType,
+              ETag: variant.etag,
+            },
+          });
+        }
+      }
       const buf = await readFile(target);
       return new NextResponse(new Uint8Array(buf), {
         status: 200,
         headers: {
+          ...baseHeaders,
           "Content-Type": contentType,
-          "X-Content-Type-Options": "nosniff",
-          "Cache-Control": "public, max-age=86400",
         },
       });
     } catch {
@@ -170,16 +221,53 @@ export async function GET(
   }
 
   try {
-    const buf = await readFile(target);
+    const fileStat = await stat(target);
+    const supportsEtag = OPTIMIZABLE_IMAGE_FOLDERS.has(folder);
+    const variantKey = canOptimizeVariant ? `w${requestedWidth}-${requestedFit}-webp` : "orig";
+    const etag = supportsEtag ? computeWeakEtag(fileStat.size, fileStat.mtimeMs, variantKey) : null;
+
     const resolvedContentType =
       folder === "chat-audio" && ext === "mp4" ? "audio/mp4" : contentType;
     const headers: Record<string, string> = {
       "Content-Type": resolvedContentType,
       "X-Content-Type-Options": "nosniff",
-      "Cache-Control": folder === "foods" ? "private, max-age=86400, immutable" : "private, no-store",
+      "Cache-Control": cacheControl,
       "Content-Security-Policy": "sandbox",
       "Cross-Origin-Resource-Policy": "same-origin",
     };
+    if (etag) {
+      headers.ETag = etag;
+      if (matchesIfNoneMatch(ifNoneMatch, etag)) {
+        return new NextResponse(null, { status: 304, headers });
+      }
+    }
+
+    if (canOptimizeVariant && requestedWidth) {
+      const variant = await getOrCreateImageVariant({
+        root,
+        folder,
+        filename,
+        ext,
+        originalPath: target,
+        originalSize: fileStat.size,
+        originalMtimeMs: fileStat.mtimeMs,
+        width: requestedWidth,
+        fit: requestedFit,
+      });
+      if (variant) {
+        return new NextResponse(new Uint8Array(variant.buffer), {
+          status: 200,
+          headers: {
+            ...headers,
+            "Content-Type": variant.contentType,
+            ETag: variant.etag,
+            "Content-Length": String(variant.buffer.length),
+          },
+        });
+      }
+    }
+
+    const buf = await readFile(target);
     if (ATTACHMENT_EXT.has(ext)) {
       headers["Content-Disposition"] = `attachment; filename="${filename}"`;
     }

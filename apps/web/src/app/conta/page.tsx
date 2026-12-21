@@ -12,65 +12,108 @@ import {
   ChevronRight,
   Sparkles,
   ShieldCheck,
+  Clock,
+  Camera,
+  ChefHat,
+  PlayCircle,
+  Bell,
 } from "lucide-react";
 import { PatientShell } from "@/components/patient-shell";
 import { EnablePush } from "@/components/enable-push";
 import { QuickHydrationCard } from "@/components/quick-hydration-card";
+import { FoodCollageStrip, MacroSplitBar, ProgressRing } from "@/components/visual-rings";
+import { OptimizedImage } from "@/components/optimized-image";
 import { requirePatient } from "@/lib/session";
 import { activeMealPlanWhere } from "@/lib/meal-plans";
 import { prisma, formatWhen } from "@apnutri/db";
 
+const FEED_KIND_META: Record<string, { label: string; badgeClass: string; Icon: typeof Sparkles }> = {
+  RECIPE: { label: "Receita", badgeClass: "bg-emerald-50 text-emerald-800", Icon: ChefHat },
+  TIP: { label: "Dica", badgeClass: "bg-amber-50 text-amber-800", Icon: Sparkles },
+  VIDEO: { label: "Vídeo", badgeClass: "bg-sky-50 text-sky-800", Icon: PlayCircle },
+  NOTICE: { label: "Aviso", badgeClass: "bg-rose-50 text-rose-800", Icon: Bell },
+};
+
+function parseMinutes(hhmm?: string | null): number | null {
+  if (!hhmm) return null;
+  const match = /^(\d{1,2}):(\d{2})/.exec(hhmm.trim());
+  if (!match) return null;
+  return Number(match[1]) * 60 + Number(match[2]);
+}
+
 export default async function ContaHome() {
   const session = await requirePatient();
-  const startOfDay = new Date();
+  const now = new Date();
+  const startOfDay = new Date(now);
   startOfDay.setHours(0, 0, 0, 0);
 
-  const [currentUser, nextConfirmed, nextRequested, plan, todayLogs, todayWater, latestPost, thread, pendingPixCount] = await Promise.all([
-    prisma.user.findUnique({
-      where: { id: session.user.id },
-      select: { lgpdConsentAt: true },
-    }),
-    prisma.appointment.findFirst({
-      where: {
-        patientId: session.user.id,
-        start: { gte: new Date() },
-        status: { in: ["SCHEDULED", "CONFIRMED"] },
-      },
-      include: { type: true },
-      orderBy: { start: "asc" },
-    }),
-    prisma.appointment.findFirst({
-      where: {
-        patientId: session.user.id,
-        start: { gte: new Date() },
-        status: "REQUESTED",
-      },
-      include: { type: true },
-      orderBy: { start: "asc" },
-    }),
-    prisma.mealPlan.findFirst({
-      where: activeMealPlanWhere(session.user.id),
-      include: { meals: true },
-      orderBy: [{ publishedAt: "desc" }, { updatedAt: "desc" }],
-    }),
-    prisma.foodLogEntry.findMany({
-      where: { patientId: session.user.id, loggedAt: { gte: startOfDay } },
-    }),
-    prisma.hydrationLog.aggregate({
-      where: { patientId: session.user.id, loggedAt: { gte: startOfDay } },
-      _sum: { amountMl: true },
-    }),
-    prisma.feedPost.findFirst({ where: { published: true }, orderBy: [{ pinned: "desc" }, { createdAt: "desc" }] }),
-    prisma.directThread.findUnique({ where: { patientId: session.user.id } }),
-    prisma.appointment.count({
-      where: {
-        patientId: session.user.id,
-        paymentStatus: { in: ["PENDING", "REJECTED"] },
-        pixPayload: { not: null },
-        status: { not: "CANCELLED" },
-      },
-    }),
-  ]);
+  const [currentUser, nextConfirmed, nextRequested, plan, todayLogs, todayWater, latestPost, thread, pendingPixCount] =
+    await Promise.all([
+      prisma.user.findUnique({
+        where: { id: session.user.id },
+        select: { lgpdConsentAt: true },
+      }),
+      prisma.appointment.findFirst({
+        where: {
+          patientId: session.user.id,
+          start: { gte: now },
+          status: { in: ["SCHEDULED", "CONFIRMED"] },
+        },
+        include: { type: true },
+        orderBy: { start: "asc" },
+      }),
+      prisma.appointment.findFirst({
+        where: {
+          patientId: session.user.id,
+          start: { gte: now },
+          status: "REQUESTED",
+        },
+        include: { type: true },
+        orderBy: { start: "asc" },
+      }),
+      prisma.mealPlan.findFirst({
+        where: activeMealPlanWhere(session.user.id),
+        include: {
+          meals: {
+            orderBy: { sortOrder: "asc" },
+            include: {
+              items: {
+                orderBy: { sortOrder: "asc" },
+                include: {
+                  food: { select: { id: true, name: true, imagePath: true, category: true } },
+                },
+              },
+            },
+          },
+        },
+        orderBy: [{ publishedAt: "desc" }, { updatedAt: "desc" }],
+      }),
+      prisma.foodLogEntry.findMany({
+        where: { patientId: session.user.id, loggedAt: { gte: startOfDay } },
+        include: {
+          food: { select: { id: true, name: true, imagePath: true, category: true } },
+        },
+        orderBy: { loggedAt: "desc" },
+      }),
+      prisma.hydrationLog.aggregate({
+        where: { patientId: session.user.id, loggedAt: { gte: startOfDay } },
+        _sum: { amountMl: true },
+      }),
+      prisma.feedPost.findFirst({
+        where: { published: true },
+        orderBy: [{ pinned: "desc" }, { createdAt: "desc" }],
+      }),
+      prisma.directThread.findUnique({ where: { patientId: session.user.id } }),
+      prisma.appointment.count({
+        where: {
+          patientId: session.user.id,
+          paymentStatus: { in: ["PENDING", "REJECTED"] },
+          pixPayload: { not: null },
+          status: { not: "CANCELLED" },
+        },
+      }),
+    ]);
+
   const next = nextConfirmed || nextRequested;
 
   const kcalToday = Math.round(todayLogs.reduce((a, b) => a + b.energyKcal, 0));
@@ -79,16 +122,70 @@ export default async function ContaHome() {
   const fatToday = Math.round(todayLogs.reduce((a, b) => a + b.fatG, 0));
   const kcalGoal = Math.round(plan?.targetKcal || 1900);
   const kcalPct = Math.min(100, Math.round((kcalToday / Math.max(1, kcalGoal)) * 100));
+  const kcalRemaining = Math.max(0, kcalGoal - kcalToday);
 
   const waterToday = todayWater._sum.amountMl || 0;
   const waterGoal = plan?.waterMl || 2000;
   const firstName = session.user.name?.split(" ")[0] || "você";
 
-  const todayLabel = new Date().toLocaleDateString("pt-BR", {
+  const todayLabel = now.toLocaleDateString("pt-BR", {
     weekday: "long",
     day: "numeric",
     month: "long",
   });
+
+  // Deduplicated photos captured today (plate photos first, then food catalog photos)
+  const todayVisualMeals = (() => {
+    const seen = new Set<string>();
+    const list: Array<{ id: string; src: string; mealName: string; label: string; kcal: number; isPlate: boolean }> =
+      [];
+    for (const entry of todayLogs) {
+      const src = entry.photoPath || entry.food?.imagePath || null;
+      if (!src || seen.has(src)) continue;
+      seen.add(src);
+      list.push({
+        id: entry.id,
+        src,
+        mealName: entry.mealName,
+        label: entry.food?.name || entry.customLabel || entry.mealName,
+        kcal: Math.round(entry.energyKcal),
+        isPlate: Boolean(entry.photoPath),
+      });
+    }
+    return list.sort((a, b) => Number(b.isPlate) - Number(a.isPlate)).slice(0, 6);
+  })();
+
+  // Deduplicated foods from the active plan for the visual collage strip
+  const planCollageItems = (() => {
+    if (!plan) return [];
+    const seen = new Set<string>();
+    const items: Array<{ id: string; name: string; imagePath?: string | null; category?: string | null }> = [];
+    for (const meal of plan.meals) {
+      for (const it of meal.items) {
+        if (seen.has(it.food.id)) continue;
+        seen.add(it.food.id);
+        items.push({
+          id: it.food.id,
+          name: it.food.name,
+          imagePath: it.food.imagePath,
+          category: it.food.category,
+        });
+      }
+    }
+    return items;
+  })();
+
+  // Highlight the next upcoming meal by schedule time
+  const nowMinutes = now.getHours() * 60 + now.getMinutes();
+  const nextMeal =
+    plan?.meals.find((m) => {
+      const mins = parseMinutes(m.time);
+      return mins !== null && mins >= nowMinutes - 30;
+    }) ||
+    plan?.meals[0] ||
+    null;
+
+  const latestKind = latestPost ? FEED_KIND_META[latestPost.kind] || FEED_KIND_META.TIP : null;
 
   return (
     <PatientShell>
@@ -100,6 +197,7 @@ export default async function ContaHome() {
             <h1 className="font-heading text-4xl text-[var(--ink)]">Olá, {firstName}</h1>
           </div>
           <Link href="/conta/diario" className="btn btn-primary btn-sm">
+            <Camera className="h-4 w-4" />
             Registrar refeição
           </Link>
         </div>
@@ -110,7 +208,7 @@ export default async function ContaHome() {
         </p>
 
         {/* Actionable alert pills */}
-        {((!currentUser?.lgpdConsentAt) || (thread && thread.unreadByPatient > 0) || pendingPixCount > 0) && (
+        {(!currentUser?.lgpdConsentAt || (thread && thread.unreadByPatient > 0) || pendingPixCount > 0) && (
           <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
             {!currentUser?.lgpdConsentAt && (
               <Link
@@ -151,40 +249,45 @@ export default async function ContaHome() {
           </div>
         )}
 
-        {/* Daily Energy + Hydration Bento */}
+        {/* Daily Energy Ring + Hydration Ring Bento */}
         <div className="grid gap-3.5 md:grid-cols-2">
-          <div className="card p-4 sm:p-5 flex flex-col justify-between gap-3">
-            <div className="flex items-start justify-between gap-2">
-              <div className="flex items-center gap-2.5">
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[color-mix(in_oklab,var(--brand)_12%,transparent)] text-[var(--brand)]">
-                  <Flame className="h-5 w-5" />
+          <div className="card relative overflow-hidden p-4 sm:p-5 flex flex-col justify-between gap-4">
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute -right-10 -top-10 h-28 w-28 rounded-full bg-[var(--brand)]/10 blur-2xl"
+            />
+
+            <div className="relative flex items-center justify-between gap-3">
+              <div className="min-w-0 space-y-1">
+                <div className="flex items-center gap-1.5">
+                  <span className="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-[color-mix(in_oklab,var(--brand)_14%,transparent)] text-[var(--brand)]">
+                    <Flame className="h-3.5 w-3.5" />
+                  </span>
+                  <p className="text-xs font-semibold uppercase tracking-wider text-[var(--muted)]">Energia hoje</p>
                 </div>
-                <div>
-                  <p className="text-xs font-medium text-[var(--muted)]">Energia hoje</p>
-                  <p className="font-heading text-xl leading-tight text-[var(--ink)]">
-                    {kcalToday}{" "}
-                    <span className="font-body text-xs font-normal text-[var(--muted)]">/ {kcalGoal} kcal</span>
-                  </p>
-                </div>
+                <p className="font-heading text-2xl leading-tight text-[var(--ink)] tabular-nums">
+                  {kcalToday}{" "}
+                  <span className="font-body text-xs font-normal text-[var(--muted)]">/ {kcalGoal} kcal</span>
+                </p>
+                <p className="text-xs text-[var(--muted)]">
+                  {kcalToday >= kcalGoal
+                    ? "Meta energética do dia alcançada"
+                    : `Restam ${kcalRemaining} kcal previstas`}
+                </p>
               </div>
-              <span className="rounded-full bg-[color-mix(in_oklab,var(--brand)_12%,transparent)] px-2.5 py-0.5 text-xs font-bold text-[var(--brand)]">
-                {kcalPct}%
-              </span>
+
+              <ProgressRing
+                valuePct={kcalPct}
+                size={68}
+                strokeWidth={6.5}
+                color="var(--brand)"
+                ariaLabel={`Energia consumida em ${kcalPct}%`}
+              >
+                <span className="text-xs font-bold tabular-nums text-[var(--ink)]">{kcalPct}%</span>
+              </ProgressRing>
             </div>
 
-            <div className="space-y-2">
-              <div className="h-2.5 w-full overflow-hidden rounded-full bg-[var(--paper)]">
-                <div
-                  className="h-full rounded-full bg-[var(--brand)] transition-all duration-300"
-                  style={{ width: `${kcalPct}%` }}
-                />
-              </div>
-              <div className="flex items-center justify-between text-[11px] text-[var(--muted)]">
-                <span>Prot {proteinToday}g</span>
-                <span>Carb {carbsToday}g</span>
-                <span>Gord {fatToday}g</span>
-              </div>
-            </div>
+            <MacroSplitBar proteinG={proteinToday} carbsG={carbsToday} fatG={fatToday} />
 
             <Link href="/conta/diario" className="btn btn-primary btn-sm w-full">
               Registrar refeição
@@ -195,13 +298,57 @@ export default async function ContaHome() {
           <QuickHydrationCard initialWaterMl={waterToday} goalMl={waterGoal} />
         </div>
 
+        {/* Today's Visual Plate Strip (shown whenever there are real food/plate photos today) */}
+        {todayVisualMeals.length > 0 && (
+          <section className="space-y-2.5">
+            <div className="flex items-center justify-between px-0.5">
+              <div className="flex items-center gap-1.5">
+                <Camera className="h-4 w-4 text-[var(--brand)]" />
+                <h2 className="font-heading text-lg text-[var(--ink)]">Registros visuais de hoje</h2>
+              </div>
+              <Link href="/conta/diario" className="text-xs font-semibold text-[var(--brand)] hover:underline">
+                Ver diário
+              </Link>
+            </div>
+            <div className="no-scrollbar flex gap-3 overflow-x-auto pb-1">
+              {todayVisualMeals.map((item, idx) => (
+                <div key={item.id} className="w-40 shrink-0 sm:w-44">
+                  <div className="card overflow-hidden">
+                    <div className="relative aspect-[4/3] w-full">
+                      <OptimizedImage
+                        src={item.src}
+                        alt={item.label}
+                        width={400}
+                        fit="cover"
+                        priority={idx < 2}
+                        zoomable
+                        caption={`${item.mealName} · ${item.label}${item.kcal > 0 ? ` (${item.kcal} kcal)` : ""}`}
+                        className="h-full w-full"
+                      />
+                      <span className="glass-badge pointer-events-none absolute left-2 top-2 max-w-[85%] truncate rounded-full px-2 py-0.5 text-[10px] font-semibold">
+                        {item.mealName}
+                      </span>
+                    </div>
+                    <div className="px-2.5 py-2">
+                      <p className="truncate text-xs font-semibold text-[var(--ink)]">{item.label}</p>
+                      <p className="text-[11px] tabular-nums text-[var(--muted)]">
+                        {item.kcal > 0 ? `${item.kcal} kcal` : "Foto registrada"}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
         {/* Fast 4-tile Shortcuts */}
         <div className="grid grid-cols-4 gap-2 sm:gap-3">
           {[
-            { href: "/conta/evolucao", label: "Evolução", icon: TrendingUp },
-            { href: "/conta/agenda", label: "Agendar", icon: CalendarPlus },
-            { href: "/conta/feed", label: "Feed", icon: Newspaper },
-            { href: "/conta/pagamentos", label: "Pix", icon: QrCode },
+            { href: "/conta/evolucao", label: "Evolução", icon: TrendingUp, tint: "bg-emerald-50 text-emerald-700" },
+            { href: "/conta/agenda", label: "Agendar", icon: CalendarPlus, tint: "bg-amber-50 text-amber-700" },
+            { href: "/conta/feed", label: "Feed", icon: Newspaper, tint: "bg-sky-50 text-sky-700" },
+            { href: "/conta/pagamentos", label: "Pix", icon: QrCode, tint: "bg-violet-50 text-violet-700" },
           ].map((tile) => {
             const Icon = tile.icon;
             return (
@@ -210,7 +357,7 @@ export default async function ContaHome() {
                 href={tile.href}
                 className="card card-interactive flex flex-col items-center justify-center gap-1.5 px-2 py-3.5 text-center"
               >
-                <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[color-mix(in_oklab,var(--brand)_10%,transparent)] text-[var(--brand)]">
+                <div className={`flex h-10 w-10 items-center justify-center rounded-2xl ${tile.tint}`}>
                   <Icon className="h-5 w-5" />
                 </div>
                 <span className="text-xs font-semibold text-[var(--ink)]">{tile.label}</span>
@@ -219,11 +366,14 @@ export default async function ContaHome() {
           })}
         </div>
 
-        {/* Meal Plan + Next Appointment */}
+        {/* Meal Plan (with real food photo collage) + Next Appointment */}
         <div className="grid gap-3.5 md:grid-cols-2">
-          <Link href="/conta/plano" className="card card-interactive group flex flex-col justify-between gap-3 p-4 sm:p-5">
+          <Link
+            href="/conta/plano"
+            className="card card-interactive group flex flex-col justify-between gap-3.5 p-4 sm:p-5"
+          >
             <div className="flex items-start justify-between gap-3">
-              <div className="flex items-center gap-2.5">
+              <div className="flex items-center gap-2.5 min-w-0">
                 <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[color-mix(in_oklab,var(--brand)_12%,transparent)] text-[var(--brand)]">
                   <UtensilsCrossed className="h-5 w-5" />
                 </div>
@@ -236,6 +386,22 @@ export default async function ContaHome() {
               </div>
               <ChevronRight className="h-5 w-5 shrink-0 text-[var(--muted)] transition group-hover:translate-x-0.5" />
             </div>
+
+            {plan && planCollageItems.length > 0 && (
+              <div className="flex items-center justify-between gap-3 rounded-2xl bg-[var(--paper)]/75 px-3 py-2.5">
+                <FoodCollageStrip items={planCollageItems} max={4} size="sm" />
+                {nextMeal && (
+                  <div className="min-w-0 text-right">
+                    <p className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-[var(--brand)]">
+                      <Clock className="h-3 w-3" />
+                      {nextMeal.time ? `Próxima · ${nextMeal.time}` : "Em destaque"}
+                    </p>
+                    <p className="truncate text-xs font-semibold text-[var(--ink)]">{nextMeal.name}</p>
+                  </div>
+                )}
+              </div>
+            )}
+
             <p className="text-xs leading-relaxed text-[var(--muted)]">
               {plan
                 ? `${plan.meals.length} refeições · trocas inteligentes, receitas e lista de compras offline`
@@ -245,7 +411,7 @@ export default async function ContaHome() {
 
           <div className="card flex flex-col justify-between gap-3 p-4 sm:p-5">
             <div className="flex items-start justify-between gap-3">
-              <div className="flex items-center gap-2.5">
+              <div className="flex items-center gap-2.5 min-w-0">
                 <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[color-mix(in_oklab,var(--accent)_14%,transparent)] text-[var(--accent)]">
                   <CalendarDays className="h-5 w-5" />
                 </div>
@@ -275,31 +441,65 @@ export default async function ContaHome() {
           </div>
         </div>
 
-        {/* Clinic Feed Highlight */}
-        {latestPost && (
-          <div className="card p-4 sm:p-5 space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[var(--accent)]">
-                <Sparkles className="h-3.5 w-3.5" />
-                <span>Novidade da Clínica</span>
+        {/* Clinic Feed Highlight (showcasing real coverPath when available) */}
+        {latestPost && latestKind && (
+          <article className="card overflow-hidden">
+            {latestPost.coverPath ? (
+              <div className="relative aspect-[16/9] max-h-60 w-full bg-[var(--paper)]">
+                <OptimizedImage
+                  src={latestPost.coverPath}
+                  alt={latestPost.title}
+                  width={800}
+                  fit="cover"
+                  zoomable
+                  caption={latestPost.title}
+                  className="h-full w-full"
+                />
+                <div className="pointer-events-none absolute inset-x-0 top-0 flex items-center justify-between gap-2 p-3">
+                  <span className="glass-badge inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-semibold uppercase tracking-wide">
+                    <Sparkles className="h-3 w-3" />
+                    Novidade · {latestKind.label}
+                  </span>
+                </div>
               </div>
-              <Link href="/conta/feed" className="text-xs font-semibold text-[var(--brand)] hover:underline">
-                Ver tudo
-              </Link>
+            ) : null}
+
+            <div className="p-4 sm:p-5 space-y-3">
+              {!latestPost.coverPath && (
+                <div className="flex items-center justify-between gap-2">
+                  <span
+                    className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide ${latestKind.badgeClass}`}
+                  >
+                    <latestKind.Icon className="h-3 w-3" />
+                    Novidade · {latestKind.label}
+                  </span>
+                  <Link href="/conta/feed" className="text-xs font-semibold text-[var(--brand)] hover:underline">
+                    Ver tudo
+                  </Link>
+                </div>
+              )}
+
+              <div>
+                <h2 className="font-heading text-xl text-[var(--ink)]">{latestPost.title}</h2>
+                <p className="mt-1 line-clamp-2 text-sm text-[var(--muted)]">{latestPost.bodyMd}</p>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex gap-2">
+                  <Link href="/conta/feed" className="btn btn-ghost btn-sm">
+                    Ler no Feed
+                  </Link>
+                  <Link href="/conta/comunidade" className="btn btn-outline btn-sm">
+                    Comunidade
+                  </Link>
+                </div>
+                {latestPost.coverPath && (
+                  <Link href="/conta/feed" className="text-xs font-semibold text-[var(--brand)] hover:underline">
+                    Ver tudo
+                  </Link>
+                )}
+              </div>
             </div>
-            <div>
-              <h2 className="font-heading text-xl text-[var(--ink)]">{latestPost.title}</h2>
-              <p className="mt-1 line-clamp-2 text-sm text-[var(--muted)]">{latestPost.bodyMd}</p>
-            </div>
-            <div className="flex gap-2">
-              <Link href="/conta/feed" className="btn btn-ghost btn-sm">
-                Ler no Feed
-              </Link>
-              <Link href="/conta/comunidade" className="btn btn-outline btn-sm">
-                Comunidade
-              </Link>
-            </div>
-          </div>
+          </article>
         )}
 
         <EnablePush />

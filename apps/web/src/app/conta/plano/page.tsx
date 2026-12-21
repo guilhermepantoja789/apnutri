@@ -4,7 +4,7 @@ import { PatientShell } from "@/components/patient-shell";
 import { requirePatient } from "@/lib/session";
 import { activeMealPlanWhere } from "@/lib/meal-plans";
 import { prisma } from "@apnutri/db";
-import { buildShoppingList, summarizeMealPlan } from "@apnutri/nutrition";
+import { buildShoppingList, nutrientsForGrams, summarizeMealPlan } from "@apnutri/nutrition";
 import { PatientPlanViewer } from "./ui";
 
 export default async function PlanoPage() {
@@ -28,6 +28,7 @@ export default async function PlanoPage() {
       },
     },
   });
+
   const calcMeals = active
     ? active.meals.map((m) => ({
         name: m.name,
@@ -35,8 +36,34 @@ export default async function PlanoPage() {
       }))
     : [];
 
+  const foodVisualById = new Map<string, { imagePath: string | null; category: string | null }>();
+  if (active) {
+    for (const m of active.meals) {
+      for (const it of m.items) {
+        if (!foodVisualById.has(it.foodId)) {
+          foodVisualById.set(it.foodId, {
+            imagePath: it.food.imagePath || null,
+            category: it.food.category || null,
+          });
+        }
+      }
+    }
+  }
+
   const summary = active ? summarizeMealPlan(calcMeals) : null;
-  const shopping = active ? buildShoppingList(calcMeals, 7) : [];
+  const shopping = active
+    ? buildShoppingList(calcMeals, 7).map((group) => ({
+        category: group.category,
+        items: group.items.map((item) => {
+          const meta = foodVisualById.get(item.foodId);
+          return {
+            ...item,
+            imagePath: meta?.imagePath || null,
+            category: meta?.category || group.category,
+          };
+        }),
+      }))
+    : [];
 
   return (
     <PatientShell>
@@ -67,33 +94,40 @@ export default async function PlanoPage() {
                     tip?: string;
                   }>;
                 } | null)?.recipes) || [],
-              meals: active.meals.map((m) => ({
-                id: m.id,
-                name: m.name,
-                time: m.time,
-                notes: m.notes,
-                items: m.items.map((it) => ({
-                  id: it.id,
-                  foodId: it.foodId,
-                  foodName: it.food.name,
-                  foodImagePath: it.food.imagePath || null,
-                  foodCategory: it.food.category || null,
-                  measureId: it.measureId,
-                  measureLabel: it.measure?.label || null,
-                  quantity: it.quantity,
-                  grams: it.grams,
-                  notes: it.notes,
-                  substitutions: it.substitutions.map((s) => ({
-                    id: s.id,
-                    foodName: s.food.name,
-                    foodImagePath: s.food.imagePath || null,
-                    foodCategory: s.food.category || null,
-                    measureLabel: s.measure?.label || null,
-                    quantity: s.quantity,
-                    grams: s.grams,
+              meals: active.meals.map((m) => {
+                const mealKcal = Math.round(
+                  m.items.reduce((acc, it) => acc + nutrientsForGrams(it.food, it.grams).energyKcal, 0),
+                );
+                return {
+                  id: m.id,
+                  name: m.name,
+                  time: m.time,
+                  notes: m.notes,
+                  kcal: mealKcal,
+                  items: m.items.map((it) => ({
+                    id: it.id,
+                    foodId: it.foodId,
+                    foodName: it.food.name,
+                    foodImagePath: it.food.imagePath || null,
+                    foodCategory: it.food.category || null,
+                    measureId: it.measureId,
+                    measureLabel: it.measure?.label || null,
+                    quantity: it.quantity,
+                    grams: it.grams,
+                    kcal: Math.round(nutrientsForGrams(it.food, it.grams).energyKcal),
+                    notes: it.notes,
+                    substitutions: it.substitutions.map((s) => ({
+                      id: s.id,
+                      foodName: s.food.name,
+                      foodImagePath: s.food.imagePath || null,
+                      foodCategory: s.food.category || null,
+                      measureLabel: s.measure?.label || null,
+                      quantity: s.quantity,
+                      grams: s.grams,
+                    })),
                   })),
-                })),
-              })),
+                };
+              }),
             }}
             summary={
               summary

@@ -177,8 +177,14 @@ export function PatientAppChrome({
     return 0;
   }
 
-  function handleSignOut() {
+  async function handleSignOut() {
     vibrateLight(14);
+    if (typeof window !== "undefined" && "caches" in window) {
+      await Promise.all([
+        window.caches.delete("apnutri-patient-offline").catch(() => false),
+        window.caches.delete("apnutri-food-feed-images").catch(() => false),
+      ]);
+    }
     void authClient.signOut({
       fetchOptions: {
         onSuccess: () => {
@@ -194,19 +200,24 @@ export function PatientAppChrome({
       <div className="safe-top-shield md:hidden" aria-hidden="true" />
 
       {/* Desktop Sidebar */}
-      <aside className="hidden w-64 shrink-0 flex-col border-r border-[color-mix(in_oklab,var(--ink)_8%,transparent)] bg-[var(--surface)] md:flex">
+      <aside className="hidden w-64 shrink-0 flex-col border-r border-[color-mix(in_oklab,var(--ink)_8%,transparent)] bg-[var(--surface)] shadow-[1px_0_0_rgba(0,0,0,0.02)] md:flex">
         <div className="flex items-center gap-3 border-b border-[color-mix(in_oklab,var(--ink)_8%,transparent)] px-5 py-4">
           {logoUrl ? (
             // eslint-disable-next-line @next/next/no-img-element
-            <img src={logoUrl} alt="" className="h-9 w-9 rounded-xl object-cover" />
+            <img
+              src={logoUrl}
+              alt=""
+              decoding="async"
+              className="h-10 w-10 rounded-2xl object-cover ring-1 ring-[color-mix(in_oklab,var(--ink)_8%,transparent)] shadow-xs"
+            />
           ) : (
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--brand)] text-sm font-bold text-white shadow-sm">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[var(--brand)] text-sm font-bold text-white shadow-sm">
               {clinicName.slice(0, 1).toUpperCase()}
             </span>
           )}
           <div className="min-w-0">
             <p className="font-heading truncate text-lg leading-tight text-[var(--ink)]">{clinicName}</p>
-            <p className="text-[11px] text-[var(--muted)]">Área do paciente</p>
+            <p className="text-[11px] font-medium text-[var(--muted)]">Área do paciente</p>
           </div>
         </div>
 
@@ -304,10 +315,13 @@ export function PatientAppChrome({
                 <ChevronLeft className="h-5 w-5" />
               </button>
             ) : (
-              <Link href="/conta" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--brand)] text-sm font-bold text-white shadow-sm">
+              <Link
+                href="/conta"
+                className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-[var(--brand)] text-sm font-bold text-white shadow-sm ring-1 ring-[color-mix(in_oklab,var(--ink)_8%,transparent)]"
+              >
                 {logoUrl ? (
                   // eslint-disable-next-line @next/next/no-img-element
-                  <img src={logoUrl} alt="" className="h-9 w-9 rounded-xl object-cover" />
+                  <img src={logoUrl} alt="" decoding="async" className="h-9 w-9 rounded-xl object-cover" />
                 ) : (
                   clinicName.slice(0, 1).toUpperCase()
                 )}

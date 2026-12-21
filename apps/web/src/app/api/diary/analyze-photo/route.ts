@@ -33,7 +33,10 @@ export async function POST(req: NextRequest) {
 
   let photoPath: string;
   try {
-    photoPath = await saveUpload(file, "meals", { allowedExts: ALLOWED_PHOTO_EXT });
+    photoPath = await saveUpload(file, "meals", {
+      allowedExts: ALLOWED_PHOTO_EXT,
+      resize: { width: 1200, height: 1200, fit: "inside", format: "webp", quality: 82 },
+    });
   } catch (err) {
     return NextResponse.json({ error: err instanceof Error ? err.message : "Imagem inválida" }, { status: 400 });
   }

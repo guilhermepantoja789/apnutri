@@ -1,7 +1,7 @@
 /// <reference lib="webworker" />
 import { defaultCache } from "@serwist/next/worker";
 import type { PrecacheEntry, SerwistGlobalConfig } from "serwist";
-import { NetworkFirst, Serwist } from "serwist";
+import { CacheFirst, CacheableResponsePlugin, ExpirationPlugin, NetworkFirst, Serwist } from "serwist";
 
 declare global {
   interface WorkerGlobalScope extends SerwistGlobalConfig {
@@ -11,6 +11,12 @@ declare global {
 
 declare const self: ServiceWorkerGlobalScope;
 
+const CACHEABLE_MEDIA_PREFIXES = ["/api/files/foods/", "/api/files/feed/", "/uploads/brand/"];
+
+function isCacheablePatientVisualAsset(pathname: string): boolean {
+  return CACHEABLE_MEDIA_PREFIXES.some((prefix) => pathname.startsWith(prefix));
+}
+
 const serwist = new Serwist({
   precacheEntries: self.__SW_MANIFEST,
   skipWaiting: true,
@@ -18,12 +24,28 @@ const serwist = new Serwist({
   navigationPreload: true,
   runtimeCaching: [
     {
+      matcher: ({ url, request }) =>
+        request.method === "GET" && isCacheablePatientVisualAsset(url.pathname),
+      handler: new CacheFirst({
+        cacheName: "apnutri-food-feed-images",
+        plugins: [
+          new CacheableResponsePlugin({ statuses: [200] }),
+          new ExpirationPlugin({
+            maxEntries: 250,
+            maxAgeSeconds: 30 * 24 * 60 * 60,
+            purgeOnQuotaError: true,
+          }),
+        ],
+      }),
+    },
+    {
       matcher: ({ url }) =>
         url.pathname === "/api/patient/plan-snapshot" ||
         url.pathname === "/conta" ||
         url.pathname === "/conta/plano" ||
         url.pathname === "/conta/diario" ||
-        url.pathname === "/conta/evolucao",
+        url.pathname === "/conta/evolucao" ||
+        url.pathname === "/conta/feed",
       handler: new NetworkFirst({
         cacheName: "apnutri-patient-offline",
         networkTimeoutSeconds: 4,
@@ -53,19 +75,22 @@ self.addEventListener("notificationclick", (event) => {
   event.waitUntil(self.clients.openWindow(url));
 });
 
-// Bypass Service Worker interception for media, PDF exports, and byte-range requests.
-// iOS Safari PWA fails with "Erro" when <audio>/<video> 206 Partial Content
-// requests pass through CacheFirst / RangeRequestsPlugin, and dynamic PDF
-// responses should always stream directly from the network without SW caching.
+// Bypass Service Worker interception for audio/video, PDF exports, byte-range requests,
+// and sensitive clinical files (/api/files/plans, bia-reports, proofs, meals, chat-*).
+// Non-PII catalog food thumbnails & clinic feed covers are allowed through to the
+// dedicated CacheFirst runtime cache above.
 self.addEventListener("fetch", (event) => {
   const { request } = event;
   const url = new URL(request.url);
+  const isPrivateApiFile =
+    url.pathname.startsWith("/api/files/") && !isCacheablePatientVisualAsset(url.pathname);
+
   if (
     request.headers.has("range") ||
     request.destination === "audio" ||
     request.destination === "video" ||
     url.pathname.startsWith("/uploads/chat-audio/") ||
-    url.pathname.startsWith("/api/files/") ||
+    isPrivateApiFile ||
     (url.pathname.startsWith("/api/meal-plans/") && url.pathname.endsWith("/pdf"))
   ) {
     event.stopImmediatePropagation();

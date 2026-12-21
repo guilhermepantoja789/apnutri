@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Camera,
   ChevronLeft,
@@ -8,6 +8,7 @@ import {
   ClipboardCheck,
   Droplets,
   Flame,
+  Images,
   Lock,
   Plus,
   ScanBarcode,
@@ -17,6 +18,8 @@ import {
 } from "lucide-react";
 import { compressImageFile, vibrateLight } from "@/lib/device";
 import { FoodThumbnail } from "@/components/food-thumbnail";
+import { OptimizedImage } from "@/components/optimized-image";
+import { ProgressRing } from "@/components/visual-rings";
 import { ResponsiveDialog } from "@/components/ui/responsive-dialog";
 
 interface DiaryEntry {
@@ -276,6 +279,31 @@ export function PatientDiaryClient({
   const kcalPct = Math.min(100, Math.round((totals.kcal / Math.max(1, targets.kcal)) * 100));
   const waterPct = Math.min(100, Math.round((waterMl / Math.max(500, targets.waterMl)) * 100));
 
+  // Deduplicated real plate photos logged on this date for the visual gallery
+  const dayPlateGallery = useMemo(() => {
+    const byPhoto = new Map<
+      string,
+      { photoPath: string; mealName: string; totalKcal: number; labels: string[] }
+    >();
+    for (const e of entries) {
+      if (!e.photoPath) continue;
+      const existing = byPhoto.get(e.photoPath);
+      const label = e.food?.name || e.customLabel || "Prato";
+      if (existing) {
+        existing.totalKcal += e.energyKcal;
+        if (!existing.labels.includes(label)) existing.labels.push(label);
+      } else {
+        byPhoto.set(e.photoPath, {
+          photoPath: e.photoPath,
+          mealName: e.mealName || "Refeição",
+          totalKcal: e.energyKcal,
+          labels: [label],
+        });
+      }
+    }
+    return Array.from(byPhoto.values());
+  }, [entries]);
+
   const groupedEntries = entries.reduce<Record<string, DiaryEntry[]>>((acc, entry) => {
     const key = entry.mealName || "Outros";
     if (!acc[key]) acc[key] = [];
@@ -335,26 +363,37 @@ export function PatientDiaryClient({
         </button>
       </div>
 
-      {/* Compact Macros & Hydration Bento */}
+      {/* Visual Energy Ring & Hydration Ring Bento */}
       <div className="grid gap-3 md:grid-cols-2">
-        <div className="card space-y-2.5 p-4">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Flame className="h-4 w-4 text-[var(--brand)]" />
-              <span className="text-xs font-semibold uppercase tracking-wider text-[var(--muted)]">Energia</span>
+        <div className="card space-y-3 p-4">
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0 space-y-0.5">
+              <div className="flex items-center gap-1.5">
+                <Flame className="h-4 w-4 text-[var(--brand)]" />
+                <span className="text-xs font-semibold uppercase tracking-wider text-[var(--muted)]">Energia</span>
+              </div>
+              <p className="font-heading text-2xl leading-tight text-[var(--ink)] tabular-nums">
+                {Math.round(totals.kcal)}{" "}
+                <span className="font-body text-xs font-normal text-[var(--muted)]">
+                  / {Math.round(targets.kcal)} kcal
+                </span>
+              </p>
             </div>
-            <span className="text-sm font-bold tabular-nums text-[var(--ink)]">
-              {Math.round(totals.kcal)}{" "}
-              <span className="font-normal text-[var(--muted)]">/ {Math.round(targets.kcal)} kcal</span>
-            </span>
+            <ProgressRing
+              valuePct={kcalPct}
+              size={60}
+              strokeWidth={6}
+              color="var(--brand)"
+              ariaLabel={`Energia em ${kcalPct}%`}
+            >
+              <span className="text-[11px] font-bold tabular-nums text-[var(--ink)]">{kcalPct}%</span>
+            </ProgressRing>
           </div>
-          <div className="h-2 overflow-hidden rounded-full bg-[var(--paper)]">
-            <div className="h-full rounded-full bg-[var(--brand)] transition-all duration-300" style={{ width: `${kcalPct}%` }} />
-          </div>
-          <div className="grid grid-cols-3 gap-2">
+
+          <div className="grid grid-cols-3 gap-2.5">
             {[
               { label: "Prot.", val: totals.proteinG, goal: targets.proteinG, color: "bg-emerald-500" },
-              { label: "Carbo", val: totals.carbsG, goal: targets.carbsG, color: "bg-amber-500" },
+              { label: "Carbo", val: totals.carbsG, goal: targets.carbsG, color: "bg-amber-400" },
               { label: "Gord.", val: totals.fatG, goal: targets.fatG, color: "bg-rose-400" },
             ].map((m) => {
               const p = Math.min(100, Math.round((m.val / Math.max(1, m.goal)) * 100));
@@ -365,7 +404,7 @@ export function PatientDiaryClient({
                     <span className="font-semibold text-[var(--ink)]">{Math.round(m.val)}g</span>
                   </div>
                   <div className="h-1.5 overflow-hidden rounded-full bg-[var(--paper)]">
-                    <div className={`h-full rounded-full ${m.color}`} style={{ width: `${p}%` }} />
+                    <div className={`h-full rounded-full transition-all duration-300 ${m.color}`} style={{ width: `${p}%` }} />
                   </div>
                 </div>
               );
@@ -373,22 +412,30 @@ export function PatientDiaryClient({
           </div>
         </div>
 
-        <div className="card flex flex-col justify-between gap-2.5 p-4">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Droplets className="h-4 w-4 text-sky-600" />
-              <span className="text-xs font-semibold uppercase tracking-wider text-[var(--muted)]">Hidratação</span>
+        <div className="card flex flex-col justify-between gap-3 p-4">
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0 space-y-0.5">
+              <div className="flex items-center gap-1.5">
+                <Droplets className="h-4 w-4 text-sky-600" />
+                <span className="text-xs font-semibold uppercase tracking-wider text-sky-800/80">Hidratação</span>
+              </div>
+              <p className="font-heading text-2xl leading-tight text-[var(--ink)] tabular-nums">
+                {(waterMl / 1000).toFixed(2)} L{" "}
+                <span className="font-body text-xs font-normal text-[var(--muted)]">
+                  / {(targets.waterMl / 1000).toFixed(1)} L
+                </span>
+              </p>
             </div>
-            <span className="text-sm font-bold tabular-nums text-[var(--ink)]">
-              {(waterMl / 1000).toFixed(2)} L{" "}
-              <span className="font-normal text-[var(--muted)]">/ {(targets.waterMl / 1000).toFixed(1)} L</span>
-            </span>
-          </div>
-          <div className="h-2 overflow-hidden rounded-full bg-[var(--paper)]">
-            <div
-              className="h-full rounded-full bg-gradient-to-r from-sky-500 to-cyan-400 transition-all duration-300"
-              style={{ width: `${waterPct}%` }}
-            />
+            <ProgressRing
+              valuePct={waterPct}
+              size={60}
+              strokeWidth={6}
+              color={waterPct >= 100 ? "#059669" : "#0284c7"}
+              trackColor="rgba(2, 132, 199, 0.14)"
+              ariaLabel={`Hidratação em ${waterPct}%`}
+            >
+              <span className="text-[11px] font-bold tabular-nums text-[var(--ink)]">{waterPct}%</span>
+            </ProgressRing>
           </div>
           <div className="grid grid-cols-2 gap-2">
             <button
@@ -411,7 +458,7 @@ export function PatientDiaryClient({
         </div>
       </div>
 
-      {/* Compact Quick-Action Bar (no giant always-open search card!) */}
+      {/* Compact Quick-Action Bar */}
       <div className="grid grid-cols-3 gap-2">
         <button
           type="button"
@@ -472,6 +519,51 @@ export function PatientDiaryClient({
         </div>
       )}
 
+      {/* Photographic Plate Gallery for the Selected Day */}
+      {dayPlateGallery.length > 0 && (
+        <section className="space-y-2.5">
+          <div className="flex items-center justify-between px-1">
+            <div className="flex items-center gap-1.5">
+              <Images className="h-4 w-4 text-[var(--brand)]" />
+              <h2 className="font-heading text-lg text-[var(--ink)]">Fotos dos pratos</h2>
+            </div>
+            <span className="text-xs font-medium text-[var(--muted)]">{dayPlateGallery.length} foto(s)</span>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+            {dayPlateGallery.map((plate, idx) => (
+              <div key={plate.photoPath} className="card overflow-hidden">
+                <div className="relative aspect-[4/3] w-full">
+                  <OptimizedImage
+                    src={plate.photoPath}
+                    alt={`${plate.mealName}: ${plate.labels.join(", ")}`}
+                    width={400}
+                    fit="cover"
+                    priority={idx < 2}
+                    zoomable
+                    caption={`${plate.mealName} · ${plate.labels.join(", ")}${
+                      plate.totalKcal > 0 ? ` (${Math.round(plate.totalKcal)} kcal)` : ""
+                    }`}
+                    className="h-full w-full"
+                  />
+                  <span className="glass-badge pointer-events-none absolute left-2 top-2 max-w-[85%] truncate rounded-full px-2.5 py-0.5 text-[10px] font-semibold">
+                    {plate.mealName}
+                  </span>
+                </div>
+                <div className="px-3 py-2">
+                  <p className="truncate text-xs font-semibold text-[var(--ink)]">{plate.labels.join(", ")}</p>
+                  {plate.totalKcal > 0 && (
+                    <p className="text-[11px] font-medium tabular-nums text-[var(--brand)]">
+                      {Math.round(plate.totalKcal)} kcal
+                    </p>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
       {/* Logged Items Immediately Visible Above the Fold */}
       <div className="space-y-3">
         <div className="flex items-center justify-between px-1">
@@ -502,10 +594,18 @@ export function PatientDiaryClient({
         ) : (
           Object.entries(groupedEntries).map(([meal, list]) => {
             const mealKcal = Math.round(list.reduce((s, e) => s + e.energyKcal, 0));
+            const mealProt = Math.round(list.reduce((s, e) => s + e.proteinG, 0));
+            const mealCarb = Math.round(list.reduce((s, e) => s + e.carbsG, 0));
+            const mealFat = Math.round(list.reduce((s, e) => s + e.fatG, 0));
             return (
               <div key={meal} className="card overflow-hidden">
-                <div className="flex items-center justify-between border-b border-[color-mix(in_oklab,var(--ink)_6%,transparent)] bg-[var(--paper)]/55 px-4 py-2.5">
-                  <span className="text-xs font-bold uppercase tracking-wider text-[var(--ink)]">{meal}</span>
+                <div className="flex items-center justify-between gap-2 border-b border-[color-mix(in_oklab,var(--ink)_6%,transparent)] bg-[var(--paper)]/55 px-4 py-2.5">
+                  <div className="min-w-0">
+                    <span className="text-xs font-bold uppercase tracking-wider text-[var(--ink)]">{meal}</span>
+                    <p className="text-[10px] tabular-nums text-[var(--muted)]">
+                      P {mealProt}g · C {mealCarb}g · G {mealFat}g
+                    </p>
+                  </div>
                   <div className="flex items-center gap-2">
                     <span className="text-xs font-semibold tabular-nums text-[var(--brand)]">{mealKcal} kcal</span>
                     <button
@@ -514,7 +614,7 @@ export function PatientDiaryClient({
                         setMealName(meal);
                         setAddSheetOpen(true);
                       }}
-                      className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-white text-[var(--brand)] shadow-xs"
+                      className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-white text-[var(--brand)] shadow-xs transition active:scale-95"
                       aria-label={`Adicionar em ${meal}`}
                     >
                       <Plus className="h-3.5 w-3.5" />
@@ -529,10 +629,12 @@ export function PatientDiaryClient({
                           src={e.photoPath || e.food?.imagePath}
                           alt={e.food?.name || e.customLabel || "Alimento"}
                           category={e.food?.category}
-                          size="sm"
+                          size="md"
+                          zoomable
+                          caption={`${meal} · ${e.food?.name || e.customLabel || "Alimento"} (${Math.round(e.energyKcal)} kcal)`}
                         />
                         <div className="min-w-0">
-                          <p className="truncate text-sm font-medium text-[var(--ink)]">
+                          <p className="truncate text-sm font-semibold text-[var(--ink)]">
                             {e.food?.name || e.customLabel || "Alimento"}
                           </p>
                           <p className="text-xs text-[var(--muted)]">
@@ -564,7 +666,9 @@ export function PatientDiaryClient({
         onClose={() => setAddSheetOpen(false)}
         size="md"
         title="Registrar alimento"
-        description={isRecall24h ? "Modo Recordatório 24h ativo." : "Escolha a refeição e pesquise na base nutricional."}
+        description={
+          isRecall24h ? "Modo Recordatório 24h ativo." : "Escolha a refeição e pesquise na base nutricional."
+        }
       >
         <div className="space-y-4">
           <div>
@@ -624,12 +728,12 @@ export function PatientDiaryClient({
                   key={f.id}
                   type="button"
                   onClick={() => logFood(f)}
-                  className="flex min-h-[56px] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left transition active:bg-[var(--paper)] hover:bg-[var(--paper)]/60"
+                  className="flex min-h-[60px] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left transition active:bg-[var(--paper)] hover:bg-[var(--paper)]/60"
                 >
                   <div className="flex min-w-0 items-center gap-3">
-                    <FoodThumbnail src={f.imagePath} alt={f.name} category={f.category} size="sm" />
+                    <FoodThumbnail src={f.imagePath} alt={f.name} category={f.category} size="md" />
                     <div className="min-w-0">
-                      <p className="truncate text-sm font-medium text-[var(--ink)]">{f.name}</p>
+                      <p className="truncate text-sm font-semibold text-[var(--ink)]">{f.name}</p>
                       <p className="text-xs text-[var(--muted)]">
                         {f.measures[0] ? `${f.measures[0].label} (${f.measures[0].grams}g)` : "100g"} ·{" "}
                         {Math.round(f.energyKcal)} kcal/100g

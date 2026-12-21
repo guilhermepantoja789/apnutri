@@ -1,12 +1,15 @@
-import { Flame, Activity, HeartPulse, Target } from "lucide-react";
+import { Flame, Activity, HeartPulse, Target, Scale, CalendarCheck2 } from "lucide-react";
 import { PatientShell } from "@/components/patient-shell";
 import { SimpleLineChart } from "@/components/evolution-charts";
+import { ProgressRing } from "@/components/visual-rings";
 import { requirePatient } from "@/lib/session";
 import { prisma } from "@apnutri/db";
 
 export default async function EvolucaoPage() {
   const session = await requirePatient();
-  const thirtyDaysAgo = new Date(Date.now() - 30 * 86400_000);
+  const now = new Date();
+  const thirtyDaysAgo = new Date(now.getTime() - 29 * 86400_000);
+  thirtyDaysAgo.setHours(0, 0, 0, 0);
 
   const [measurements, logs30d, goals] = await Promise.all([
     prisma.measurement.findMany({
@@ -16,7 +19,7 @@ export default async function EvolucaoPage() {
     }),
     prisma.foodLogEntry.findMany({
       where: { patientId: session.user.id, loggedAt: { gte: thirtyDaysAgo } },
-      select: { loggedAt: true, source: true },
+      select: { loggedAt: true, photoPath: true },
     }),
     prisma.goal.findMany({
       where: { patientId: session.user.id },
@@ -32,8 +35,37 @@ export default async function EvolucaoPage() {
         value: pick(m)!,
       }));
 
-  const uniqueActiveDays = new Set(logs30d.map((l) => l.loggedAt.toISOString().slice(0, 10))).size;
+  // Build 30-day visual consistency heatmap
+  const dayCounts = new Map<string, { count: number; hasPhoto: boolean }>();
+  for (const log of logs30d) {
+    const key = log.loggedAt.toISOString().slice(0, 10);
+    const prev = dayCounts.get(key) || { count: 0, hasPhoto: false };
+    dayCounts.set(key, {
+      count: prev.count + 1,
+      hasPhoto: prev.hasPhoto || Boolean(log.photoPath),
+    });
+  }
+
+  const heatmapDays = Array.from({ length: 30 }, (_, idx) => {
+    const dt = new Date(thirtyDaysAgo.getTime() + idx * 86400_000);
+    const iso = dt.toISOString().slice(0, 10);
+    const info = dayCounts.get(iso);
+    return {
+      iso,
+      label: dt.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" }),
+      count: info?.count || 0,
+      hasPhoto: Boolean(info?.hasPhoto),
+    };
+  });
+
+  const uniqueActiveDays = dayCounts.size;
+  const consistencyPct = Math.round((uniqueActiveDays / 30) * 100);
   const latest = measurements[measurements.length - 1];
+  const firstWeight = measurements.find((m) => m.weightKg != null)?.weightKg ?? null;
+  const weightDelta =
+    latest?.weightKg != null && firstWeight != null && measurements.length > 1
+      ? Math.round((latest.weightKg - firstWeight) * 10) / 10
+      : null;
 
   return (
     <PatientShell>
@@ -45,34 +77,131 @@ export default async function EvolucaoPage() {
           </p>
         </div>
 
+        {/* Visual Consistency Hero + 30-day Heatmap */}
+        <section className="card relative overflow-hidden p-4 sm:p-5 space-y-4">
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -right-12 -top-12 h-32 w-32 rounded-full bg-[var(--brand)]/10 blur-2xl"
+          />
+
+          <div className="relative flex items-center justify-between gap-4">
+            <div className="space-y-1">
+              <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[var(--brand)]">
+                <Flame className="h-3.5 w-3.5" />
+                <span>Constância nos últimos 30 dias</span>
+              </div>
+              <p className="font-heading text-3xl text-[var(--ink)] tabular-nums">
+                {uniqueActiveDays}{" "}
+                <span className="font-body text-sm font-normal text-[var(--muted)]">/ 30 dias ativos</span>
+              </p>
+              <p className="text-xs text-[var(--muted)]">
+                {uniqueActiveDays >= 20
+                  ? "Ritmo excelente! Sua constância acelera os resultados."
+                  : uniqueActiveDays > 0
+                    ? "Cada dia registrado ajuda a nutricionista a ajustar seu plano com precisão."
+                    : "Registre suas refeições no Diário para acender seu mapa de constância."}
+              </p>
+            </div>
+
+            <ProgressRing
+              valuePct={consistencyPct}
+              size={74}
+              strokeWidth={7}
+              color="var(--brand)"
+              ariaLabel={`Constância de ${consistencyPct}% nos últimos 30 dias`}
+            >
+              <span className="text-xs font-bold tabular-nums text-[var(--ink)]">{consistencyPct}%</span>
+            </ProgressRing>
+          </div>
+
+          <div className="space-y-1.5">
+            <div className="grid grid-cols-10 gap-1.5 sm:grid-cols-15">
+              {heatmapDays.map((day) => {
+                const level =
+                  day.count === 0
+                    ? "bg-[var(--paper)] border-[color-mix(in_oklab,var(--ink)_7%,transparent)]"
+                    : day.count >= 3
+                      ? "bg-[var(--brand)] border-[var(--brand)]"
+                      : "bg-[color-mix(in_oklab,var(--brand)_48%,var(--surface))] border-[color-mix(in_oklab,var(--brand)_55%,transparent)]";
+                return (
+                  <div
+                    key={day.iso}
+                    title={`${day.label}: ${day.count} registro(s)${day.hasPhoto ? " (com foto)" : ""}`}
+                    className={`relative h-5 rounded-md border transition ${level}`}
+                  >
+                    {day.hasPhoto && (
+                      <span
+                        aria-hidden="true"
+                        className="absolute right-0.5 top-0.5 h-1.5 w-1.5 rounded-full bg-amber-300"
+                      />
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+            <div className="flex items-center justify-between text-[10px] text-[var(--muted)]">
+              <span className="inline-flex items-center gap-1">
+                <CalendarCheck2 className="h-3 w-3" /> 30 dias atrás
+              </span>
+              <span className="inline-flex items-center gap-2">
+                <span className="inline-flex items-center gap-1">
+                  <span className="h-2.5 w-2.5 rounded-xs bg-[var(--paper)] border border-[color-mix(in_oklab,var(--ink)_12%,transparent)]" />
+                  Sem registro
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="h-2.5 w-2.5 rounded-xs bg-[var(--brand)]" />
+                  Ativo
+                </span>
+              </span>
+            </div>
+          </div>
+        </section>
+
+        {/* Body KPIs */}
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
           <div className="card p-4">
             <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--muted)]">
-              <Flame className="h-3.5 w-3.5 text-[var(--accent)]" />
-              <span>Constância (30d)</span>
+              <Scale className="h-3.5 w-3.5 text-[var(--brand)]" />
+              <span>Último peso</span>
             </div>
-            <p className="font-heading mt-1.5 text-3xl text-[var(--ink)]">
-              {uniqueActiveDays} <span className="font-body text-xs font-normal text-[var(--muted)]">dias</span>
-            </p>
+            <div className="mt-1.5 flex items-baseline gap-2">
+              <p className="font-heading text-2xl sm:text-3xl text-[var(--ink)] tabular-nums">
+                {latest?.weightKg != null ? `${latest.weightKg}` : "—"}
+                {latest?.weightKg != null && (
+                  <span className="font-body text-xs font-normal text-[var(--muted)]"> kg</span>
+                )}
+              </p>
+              {weightDelta !== null && (
+                <span className="rounded-full bg-[var(--paper)] px-2 py-0.5 text-[10px] font-bold text-[var(--brand)] tabular-nums">
+                  {weightDelta > 0 ? "+" : ""}
+                  {weightDelta} kg
+                </span>
+              )}
+            </div>
           </div>
+
           <div className="card p-4">
             <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--muted)]">
               <Activity className="h-3.5 w-3.5 text-[var(--brand)]" />
               <span>Último IMC</span>
             </div>
-            <p className="font-heading mt-1.5 text-3xl text-[var(--ink)]">{latest?.bmi ?? "—"}</p>
+            <p className="font-heading mt-1.5 text-2xl sm:text-3xl text-[var(--ink)] tabular-nums">
+              {latest?.bmi ?? "—"}
+            </p>
           </div>
+
           <div className="card col-span-2 p-4 sm:col-span-1">
             <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--muted)]">
               <HeartPulse className="h-3.5 w-3.5 text-rose-500" />
               <span>Ângulo de fase · Visceral</span>
             </div>
-            <p className="font-heading mt-1.5 text-2xl text-[var(--ink)]">
+            <p className="font-heading mt-1.5 text-2xl text-[var(--ink)] tabular-nums">
               {latest?.phaseAngleDeg ? `${latest.phaseAngleDeg}°` : "—"} · {latest?.visceralFatLevel ?? "—"}
             </p>
           </div>
         </div>
 
+        {/* Smooth Evolution Charts */}
         <div className="grid gap-3.5 md:grid-cols-2">
           <SimpleLineChart title="Peso corporal" unit="kg" points={toPoints((m) => m.weightKg)} />
           <SimpleLineChart title="% Gordura corporal" unit="%" points={toPoints((m) => m.bodyFatPct)} color="var(--accent)" />
@@ -94,7 +223,7 @@ export default async function EvolucaoPage() {
               {goals.map((g) => (
                 <li key={g.id} className="flex items-center justify-between gap-3 py-3 first:pt-0 last:pb-0">
                   <span className="font-medium text-[var(--ink)]">{g.title}</span>
-                  <span className="shrink-0 rounded-full bg-[var(--paper)] px-2.5 py-0.5 text-xs font-semibold text-[var(--brand)]">
+                  <span className="shrink-0 rounded-full bg-[color-mix(in_oklab,var(--brand)_10%,var(--surface))] px-2.5 py-0.5 text-xs font-semibold text-[var(--brand)]">
                     {g.target || g.status}
                   </span>
                 </li>

@@ -1,8 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { Droplets, Plus } from "lucide-react";
+import { Check, Droplets, Plus } from "lucide-react";
 import { vibrateLight } from "@/lib/device";
+import { ProgressRing } from "@/components/visual-rings";
 
 export function QuickHydrationCard({
   initialWaterMl,
@@ -16,6 +17,9 @@ export function QuickHydrationCard({
 
   const safeGoal = Math.max(500, goalMl);
   const pct = Math.min(100, Math.round((waterMl / safeGoal) * 100));
+  const goalReached = waterMl >= safeGoal;
+  const glasses = Math.floor(waterMl / 250);
+  const goalGlasses = Math.max(1, Math.round(safeGoal / 250));
 
   async function addWater(amountMl: number) {
     if (busy) return;
@@ -37,38 +41,55 @@ export function QuickHydrationCard({
   }
 
   return (
-    <div className="card p-4 sm:p-5 flex flex-col justify-between gap-3">
-      <div className="flex items-start justify-between gap-2">
-        <div className="flex items-center gap-2.5">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-sky-50 text-sky-600">
-            <Droplets className="h-5 w-5" />
+    <div className="card relative overflow-hidden p-4 sm:p-5 flex flex-col justify-between gap-3.5">
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute -right-10 -top-10 h-28 w-28 rounded-full bg-sky-400/12 blur-2xl"
+      />
+
+      <div className="relative flex items-center justify-between gap-3">
+        <div className="min-w-0 space-y-1">
+          <div className="flex items-center gap-1.5">
+            <span className="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-sky-100/90 text-sky-700">
+              <Droplets className="h-3.5 w-3.5" />
+            </span>
+            <p className="text-xs font-semibold uppercase tracking-wider text-sky-800/80">Hidratação</p>
           </div>
-          <div>
-            <p className="text-xs font-medium text-[var(--muted)]">Água hoje</p>
-            <p className="font-heading text-xl leading-tight text-[var(--ink)]">
-              {(waterMl / 1000).toFixed(2)} L{" "}
-              <span className="font-body text-xs font-normal text-[var(--muted)]">
-                / {(safeGoal / 1000).toFixed(1)} L
+          <p className="font-heading text-2xl leading-tight text-[var(--ink)] tabular-nums">
+            {(waterMl / 1000).toFixed(2)} L{" "}
+            <span className="font-body text-xs font-normal text-[var(--muted)]">
+              / {(safeGoal / 1000).toFixed(1)} L
+            </span>
+          </p>
+          <p className="text-xs text-[var(--muted)]">
+            {goalReached ? (
+              <span className="inline-flex items-center gap-1 font-semibold text-emerald-700">
+                <Check className="h-3.5 w-3.5" /> Meta diária atingida!
               </span>
-            </p>
-          </div>
+            ) : (
+              `${glasses} de ${goalGlasses} copos (250 ml)`
+            )}
+          </p>
         </div>
-        <span className="rounded-full bg-sky-50 px-2.5 py-0.5 text-xs font-bold text-sky-700">{pct}%</span>
+
+        <ProgressRing
+          valuePct={pct}
+          size={68}
+          strokeWidth={6.5}
+          color={goalReached ? "#059669" : "#0284c7"}
+          trackColor="rgba(2, 132, 199, 0.14)"
+          ariaLabel={`Hidratação em ${pct}%`}
+        >
+          <span className="text-xs font-bold tabular-nums text-[var(--ink)]">{pct}%</span>
+        </ProgressRing>
       </div>
 
-      <div className="h-2.5 w-full overflow-hidden rounded-full bg-[var(--paper)]">
-        <div
-          className="h-full rounded-full bg-gradient-to-r from-sky-500 to-cyan-400 transition-all duration-300"
-          style={{ width: `${pct}%` }}
-        />
-      </div>
-
-      <div className="grid grid-cols-2 gap-2">
+      <div className="relative grid grid-cols-2 gap-2">
         <button
           type="button"
           disabled={busy}
           onClick={() => addWater(250)}
-          className="btn btn-sm border border-sky-200/80 bg-sky-50/70 text-sky-800 hover:bg-sky-100/80"
+          className="btn btn-sm border border-sky-200/90 bg-sky-50/85 text-sky-900 hover:bg-sky-100/90"
         >
           <Plus className="h-3.5 w-3.5" />
           250 ml
@@ -77,7 +98,7 @@ export function QuickHydrationCard({
           type="button"
           disabled={busy}
           onClick={() => addWater(500)}
-          className="btn btn-sm border border-sky-200/80 bg-sky-50/70 text-sky-800 hover:bg-sky-100/80"
+          className="btn btn-sm border border-sky-200/90 bg-sky-50/85 text-sky-900 hover:bg-sky-100/90"
         >
           <Plus className="h-3.5 w-3.5" />
           500 ml

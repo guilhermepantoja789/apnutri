@@ -2,6 +2,7 @@ import { mkdir, unlink, writeFile } from "fs/promises";
 import path from "path";
 import { randomBytes } from "crypto";
 import sharp from "sharp";
+import { deleteCachedImageVariants } from "./image-delivery";
 
 export const MAX_UPLOAD_BYTES = 12 * 1024 * 1024; // 12 MB
 
@@ -206,5 +207,8 @@ export async function deleteUploadFile(apiPath: string | null | undefined, expec
   const root = path.resolve(uploadRoot());
   const target = path.resolve(root, folder, filename);
   if (!target.startsWith(`${root}${path.sep}`)) return;
-  await unlink(target).catch(() => null);
+  await Promise.all([
+    unlink(target).catch(() => null),
+    deleteCachedImageVariants(root, folder, filename),
+  ]);
 }
