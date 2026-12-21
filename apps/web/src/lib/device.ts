@@ -376,11 +376,10 @@ export function isBleWatchAdvertisementsSupported(): boolean {
   return Boolean(proto && typeof proto.watchAdvertisements === "function");
 }
 
-function formatScaleDeviceName(rawName?: string): string {
+export function formatScaleDeviceName(rawName?: string): string {
   const trimmed = rawName?.trim();
-  if (!trimmed) return "B-Max BM-A15 (BLE)";
-  if (/b-?max|bm-?a15/i.test(trimmed)) return trimmed;
-  return `B-Max BM-A15 (${trimmed})`;
+  if (!trimmed) return "Balança Bluetooth (BLE)";
+  return trimmed;
 }
 
 /**
@@ -393,14 +392,14 @@ export async function readBleBodyScale(opts: BleReadOptions = {}): Promise<BleSc
   const nav = typeof navigator !== "undefined" ? (navigator as BleNavigator) : undefined;
   if (!nav?.bluetooth) {
     throw new Error(
-      "Web Bluetooth não suportado neste navegador. Use Chrome ou Edge no Android/Desktop — ou utilize Importar CSV / Print do app OKOK.",
+      "Web Bluetooth não suportado neste navegador. Use Chrome ou Edge no Android/Desktop — ou importe via CSV ou Print/Laudo.",
     );
   }
 
   const timeoutMs = opts.timeoutMs ?? 40_000;
   opts.onProgress?.({
     stage: "selecting",
-    message: "Selecione a balança B-Max BM-A15 na janela do Bluetooth…",
+    message: "Selecione a balança na janela do Bluetooth…",
   });
 
   const requestOpts = opts.acceptAllDevices
@@ -500,7 +499,7 @@ export async function readBleBodyScale(opts: BleReadOptions = {}): Promise<BleSc
       } else {
         fail(
           new Error(
-            "Tempo esgotado aguardando a B-Max BM-A15. Suba descalço na balança para despertar o visor e tente novamente (ou use o Modo Diagnóstico BLE).",
+            "Tempo esgotado aguardando a balança. Suba descalço na balança para despertar o visor e tente novamente (ou use o Diagnóstico BLE).",
           ),
         );
       }
@@ -701,8 +700,8 @@ export async function readBleBodyScale(opts: BleReadOptions = {}): Promise<BleSc
           new Error(
             `Conectado a ${deviceLabel}, mas nenhum serviço BLE de balança (0xFFB0, 0xFFF0, 0xFFE0, 0x181D, 0x181B) respondeu.${
               !canWatchAds
-                ? ` Se esta balança usa BLE Broadcast (como Yoda1/OKOK), ative ${CHROME_BLE_ADV_FLAG_URL} no Chrome.`
-                : ' Use o "Diagnóstico BLE" abaixo para inspecionar os pacotes deste lote.'
+                ? ` Se esta balança transmite via BLE Broadcast, ative ${CHROME_BLE_ADV_FLAG_URL} no navegador.`
+                : ' Use o "Diagnóstico BLE" abaixo para inspecionar os pacotes desta balança.'
             }`,
           ),
         );
@@ -714,7 +713,7 @@ export async function readBleBodyScale(opts: BleReadOptions = {}): Promise<BleSc
         deviceName: deviceLabel,
         message: broadcastFirst
           ? `Escutando ${deviceLabel} via BLE Broadcast! Suba na balança agora até o peso estabilizar…`
-          : "Pronto! Peça para o paciente subir descalço na B-Max BM-A15 até estabilizar…",
+          : "Pronto! Peça para o paciente subir descalço na balança até estabilizar…",
       });
     })().catch(fail);
   });
@@ -815,7 +814,7 @@ export async function inspectBleScaleDevice(opts: {
       }
     } else {
       report.notes.push(
-        `watchAdvertisements não suportado neste Chrome. Para balanças broadcast (como Yoda1), ative ${CHROME_BLE_ADV_FLAG_URL} e reinicie o navegador.`,
+        `watchAdvertisements não suportado neste navegador. Para balanças que transmitem via BLE Broadcast, ative ${CHROME_BLE_ADV_FLAG_URL} e reinicie o navegador.`,
       );
     }
 

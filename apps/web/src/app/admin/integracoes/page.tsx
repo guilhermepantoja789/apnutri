@@ -66,19 +66,19 @@ export default async function AdminIntegracoesPage() {
 
           <div className="card p-5 space-y-2.5">
             <div className="flex items-start justify-between gap-2">
-              <h2 className="font-heading text-xl">Balança B-Max BM-A15 (BLE & OKOK)</h2>
+              <h2 className="font-heading text-xl">Balanças Bluetooth (BLE & Bioimpedância)</h2>
               <StatusBadge tone="success" dot>
                 Disponível no consultório
               </StatusBadge>
             </div>
             <p className="text-sm">
-              Protocolos: <strong>OKOK/Chipsea (0xFFB0 & Broadcast)</strong> · <strong>QN/Fitdays (0xFFF0/0xFFE0)</strong>{" "}
-              · <strong>GATT SIG (0x181D/0x181B)</strong>
+              Protocolos: <strong>BLE GATT padrão (0x181D/0x181B)</strong> ·{" "}
+              <strong>GATT multi-protocolo (0xFFB0/0xFFF0/0xFFE0)</strong> · <strong>BLE Broadcast</strong>
             </p>
             <p className="text-xs text-[var(--muted)]">
               Acesse em <strong>Prontuário do Paciente → Nova avaliação / BIA</strong>. Calcula composição corporal
-              clínica via impedância 50 kHz (Sun et al. / Janssen), inclui <strong>Diagnóstico BLE</strong> e fallback
-              por CSV/Print do app OKOK para Safari/iOS.
+              clínica via impedância 50 kHz (Sun et al. / Janssen), inclui <strong>Diagnóstico BLE</strong> e importação
+              por CSV ou Print/Laudo (IA) para navegadores sem Web Bluetooth.
             </p>
           </div>
 

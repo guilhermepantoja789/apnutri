@@ -134,7 +134,7 @@ export function BioimpedanceTools({
 
     const extracted: ExtractedBiaData = {
       source: "WEB_BLUETOOTH",
-      deviceModel: reading.deviceName || "B-Max BM-A15 (BLE)",
+      deviceModel: reading.deviceName || "Balança Bluetooth (BLE)",
       weightKg: comp.weightKg,
       heightCm: comp.heightCm ?? undefined,
       resistanceOhm: comp.resistanceOhm ?? undefined,
@@ -158,7 +158,7 @@ export function BioimpedanceTools({
     } else {
       setMsgTone("ok");
       setMsg(
-        `B-Max BM-A15 sincronizada: ${comp.weightKg} kg` +
+        `Balança sincronizada: ${comp.weightKg} kg` +
           (comp.bodyFatPct != null ? ` · ${comp.bodyFatPct}% gordura` : "") +
           (comp.skeletalMuscleKg != null ? ` · MME ${comp.skeletalMuscleKg} kg` : "") +
           ". Confira abaixo e clique em Registrar avaliação.",
@@ -173,10 +173,10 @@ export function BioimpedanceTools({
 
     setBusy(true);
     setMsgTone("info");
-    setMsg("Conectando à balança B-Max BM-A15…");
+    setMsg("Conectando à balança Bluetooth…");
     setBleProgress({
       stage: "selecting",
-      message: "Selecione a balança B-Max BM-A15 na janela do Bluetooth…",
+      message: "Selecione a balança na janela do Bluetooth…",
     });
 
     try {
@@ -249,7 +249,7 @@ export function BioimpedanceTools({
     if (!file) return;
     setBusy(true);
     setMsgTone("info");
-    setMsg("Importando CSV de bioimpedância (OKOK / Fitdays / InBody)…");
+    setMsg("Importando CSV de bioimpedância…");
     try {
       const fd = new FormData();
       fd.append("file", file);
@@ -276,7 +276,7 @@ export function BioimpedanceTools({
     if (!file) return;
     setBusy(true);
     setMsgTone("info");
-    setMsg("Extraindo dados do print OKOK / laudo PDF com IA…");
+    setMsg("Extraindo dados do print / laudo PDF com IA…");
     try {
       const fd = new FormData();
       fd.append("file", file);
@@ -290,7 +290,7 @@ export function BioimpedanceTools({
       const r = data.record || {};
       const extracted: ExtractedBiaData = {
         source: "BIA_REPORT_AI",
-        deviceModel: r.deviceModel || "B-Max BM-A15 / OKOK (IA)",
+        deviceModel: r.deviceModel || "Bioimpedância (IA)",
         weightKg: r.weightKg ?? null,
         heightCm: r.heightCm ?? null,
         bodyFatPct: r.bodyFatPct ?? null,
@@ -330,10 +330,10 @@ export function BioimpedanceTools({
         <div className="space-y-0.5">
           <p className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[var(--brand)]">
             <Bluetooth className="h-3.5 w-3.5" />
-            Balança B-Max BM-A15 & Importação de Bioimpedância
+            Balança Bluetooth & Importação de Bioimpedância
           </p>
           <p className="text-xs text-[var(--muted)]">
-            Conexão direta Web Bluetooth (OKOK/Chipsea, QN/Fitdays e GATT padrão) ou fallback por CSV/print do app OKOK.
+            Conexão direta via Web Bluetooth com balanças compatíveis ou importação por CSV e print/laudo com IA.
           </p>
         </div>
         {bleSupported !== null && (
@@ -344,7 +344,7 @@ export function BioimpedanceTools({
                 : "bg-amber-50 text-amber-800 border border-amber-200"
             }`}
           >
-            {bleSupported ? "Web Bluetooth ativo" : "Use CSV / Print OKOK (navegador sem BLE)"}
+            {bleSupported ? "Web Bluetooth ativo" : "Use CSV ou Print/Laudo (navegador sem BLE)"}
           </span>
         )}
       </div>
@@ -358,17 +358,17 @@ export function BioimpedanceTools({
               className="btn btn-primary btn-sm"
               disabled={bleSupported === false}
               onClick={() => handleBleRead(false)}
-              title="Conectar diretamente à B-Max BM-A15 via Bluetooth"
+              title="Conectar diretamente à balança via Bluetooth"
             >
               <Bluetooth className="h-3.5 w-3.5" />
-              Conectar B-Max BM-A15 (BLE)
+              Conectar balança (BLE)
             </button>
             {bleSupported !== false && (
               <button
                 type="button"
                 className="btn btn-outline btn-sm"
                 onClick={() => handleBleRead(true)}
-                title="Exibe todos os dispositivos BLE próximos (útil para lotes sem nome anunciado)"
+                title="Exibe todos os dispositivos Bluetooth próximos (útil para balanças sem nome anunciado)"
               >
                 Todos os BLE
               </button>
@@ -383,13 +383,13 @@ export function BioimpedanceTools({
 
         <label className="btn btn-outline btn-sm cursor-pointer">
           <FileSpreadsheet className="h-3.5 w-3.5" />
-          CSV (OKOK / InBody)
+          Importar CSV
           <input type="file" accept=".csv,text/csv" className="hidden" disabled={busy} onChange={handleCsvUpload} />
         </label>
 
         <label className="btn btn-outline btn-sm cursor-pointer">
           <ScanLine className="h-3.5 w-3.5" />
-          Print OKOK / Laudo (IA)
+          Print / Laudo (IA)
           <input
             type="file"
             accept="application/pdf,image/*"
@@ -404,8 +404,8 @@ export function BioimpedanceTools({
         <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50/70 p-2.5 text-xs text-amber-900">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
           <span>
-            Este navegador (ex.: Safari/iOS ou Firefox) não suporta Web Bluetooth. Para leitura direta da B-Max BM-A15
-            use <strong>Chrome ou Edge</strong> no computador/Android, ou importe o <strong>CSV / Print do app OKOK</strong> acima.
+            Este navegador (ex.: Safari/iOS ou Firefox) não suporta Web Bluetooth. Para leitura direta da balança,
+            use <strong>Chrome ou Edge</strong> no computador/Android, ou importe um <strong>CSV ou Print/Laudo</strong> acima.
           </span>
         </div>
       )}
@@ -415,9 +415,9 @@ export function BioimpedanceTools({
           <div className="flex items-start gap-2 flex-1 min-w-[220px]">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
             <span>
-              <strong>Balanças broadcast (ex.: Yoda1 / OKOK):</strong> este Chrome está sem suporte a{" "}
-              <code>watchAdvertisements</code>. Para ler a B-Max BM-A15 <code>Yoda1</code> diretamente no navegador,
-              ative <code className="break-all">{CHROME_BLE_ADV_FLAG_URL}</code> e reinicie o Chrome.
+              <strong>Balanças via BLE Broadcast:</strong> este navegador está sem suporte a{" "}
+              <code>watchAdvertisements</code>. Para ler balanças que transmitem por anúncio passivo diretamente no navegador,
+              ative <code className="break-all">{CHROME_BLE_ADV_FLAG_URL}</code> e reinicie o navegador.
             </span>
           </div>
           <button
@@ -458,7 +458,7 @@ export function BioimpedanceTools({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-800">
               <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-              <span>{lastBleReading.deviceName || "B-Max BM-A15"}</span>
+              <span>{lastBleReading.deviceName || "Balança Bluetooth"}</span>
             </div>
             <div className="flex flex-wrap gap-1.5">
               {lastBleReading.protocolLabel && (
@@ -548,7 +548,7 @@ export function BioimpedanceTools({
         >
           <span className="inline-flex items-center gap-1.5">
             <Wrench className="h-3.5 w-3.5" />
-            Diagnóstico BLE (validação de hardware real / lotes B-Max BM-A15)
+            Diagnóstico BLE (inspeção de serviços e pacotes Bluetooth)
           </span>
           {diagOpen ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
         </button>

@@ -14,10 +14,10 @@ export type BleScaleProtocolId =
   | "SIG_WEIGHT_SCALE";
 
 export const BLE_SCALE_PROTOCOL_LABELS: Record<BleScaleProtocolId, string> = {
-  OKOK_CHIPSEA_CA: "OKOK / Chipsea (Frame 0xCA)",
-  OKOK_CHIPSEA_ADV: "OKOK / Chipsea (Broadcast BLE)",
-  CHIPSEA_AC_GATT: "Chipsea / OKOK (GATT 0xAC)",
-  QN_FITDAYS: "Qingniu / Fitdays (0xFFF0/0xFFE0)",
+  OKOK_CHIPSEA_CA: "BLE GATT (Frame 0xCA)",
+  OKOK_CHIPSEA_ADV: "BLE Broadcast",
+  CHIPSEA_AC_GATT: "BLE GATT (Frame 0xAC)",
+  QN_FITDAYS: "BLE GATT (0xFFF0/0xFFE0)",
   SIG_BODY_COMPOSITION: "Bluetooth SIG Bioimpedância (0x181B)",
   SIG_WEIGHT_SCALE: "Bluetooth SIG Balança (0x181D)",
 };
