@@ -1,0 +1,74 @@
+# Override oficial de Produção (Ap Nutri)
+# Uso: docker compose -p apnutri -f docker-compose.yml -f docker-compose.prod.yml --profile prod up -d
+#
+# Mantém o nome de projeto "apnutri" para preservar os volumes produtivos existentes
+# (apnutri_postgres_data, apnutri_redis_data, apnutri_uploads_data) sem interrupção.
+# Nenhuma porta é publicada no host: todo tráfego público entra via Cloudflare -> cloudflared -> caddy -> app.
+
+name: apnutri
+
+services:
+  postgres:
+    networks: !override
+      - prod_internal_net
+
+  redis:
+    networks: !override
+      - prod_internal_net
+
+  migrate:
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    environment:
+      APP_ENV: production
+      NODE_ENV: production
+      SEED_SYNTHETIC: "false"
+    networks: !override
+      - prod_internal_net
+
+  app:
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+      - /app/apps/web/.next/cache:rw,noexec,nosuid,mode=1777,size=128m
+    environment:
+      APP_ENV: production
+      NODE_ENV: production
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      REQUIRE_STAFF_2FA: ${REQUIRE_STAFF_2FA:-true}
+    networks: !override
+      - prod_internal_net
+      - prod_app_net
+
+  worker:
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m
+    environment:
+      APP_ENV: production
+      NODE_ENV: production
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    networks: !override
+      - prod_internal_net
+      - prod_app_net
+      - automation_net
+
+  caddy:
+    ports: !reset []
+    networks: !override
+      - prod_app_net
+      - prod_edge_net
+
+  cloudflared:
+    networks: !override
+      - prod_edge_net
+
+networks:
+  prod_internal_net:
+    driver: bridge
+    internal: true
+  prod_app_net:
+    driver: bridge
+  prod_edge_net:
+    driver: bridge

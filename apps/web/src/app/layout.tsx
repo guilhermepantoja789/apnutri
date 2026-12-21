@@ -4,6 +4,7 @@ import { Figtree, Fraunces } from "next/font/google";
 import "./globals.css";
 import { getSettings } from "@/lib/settings";
 import { getBrandIconVersion } from "@/lib/brand-icon";
+import { isStagingEnvironment } from "@/lib/env";
 import { MarketingTags } from "@/components/marketing-tags";
 import { ConsentBanner } from "@/components/consent-banner";
 import { InstallPrompt } from "@/components/install-prompt";
@@ -28,8 +29,14 @@ const body = Figtree({
 export async function generateMetadata(): Promise<Metadata> {
   const { branding, content } = await getSettings();
   const v = getBrandIconVersion(branding);
+  const staging = isStagingEnvironment();
+  const titlePrefix = staging ? "[STAGING] " : "";
   return {
-    title: { default: branding.clinicName, template: `%s · ${branding.clinicName}` },
+    title: {
+      default: `${titlePrefix}${branding.clinicName}`,
+      template: `${titlePrefix}%s · ${branding.clinicName}`,
+    },
+    ...(staging ? { robots: { index: false, follow: false } } : {}),
     description: content.heroSubtitle || branding.tagline,
     applicationName: branding.clinicName,
     appleWebApp: {
@@ -81,6 +88,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   const settings = await getSettings();
   const b = settings.branding;
   const surfaceColor = b.surfaceColor || b.bgColor || "#fffcf7";
+  const staging = isStagingEnvironment();
   return (
     <html
       lang="pt-BR"
@@ -100,8 +108,17 @@ export default async function RootLayout({ children }: { children: React.ReactNo
       }
     >
       <body className="min-h-dvh antialiased leaf-grid">
+        {staging && (
+          <div
+            role="status"
+            aria-label="Ambiente de Homologação"
+            className="sticky top-0 z-50 border-b border-amber-500/40 bg-amber-400 px-3 py-1.5 text-center text-xs font-semibold tracking-wide text-amber-950"
+          >
+            AMBIENTE DE HOMOLOGAÇÃO (STAGING) — DADOS SINTÉTICOS · NÃO É PRODUÇÃO
+          </div>
+        )}
         <PwaRuntime />
-        <MarketingTags marketing={settings.marketing} />
+        {!staging && <MarketingTags marketing={settings.marketing} />}
         {children}
         <ConsentBanner
           text={settings.lgpd.consentText}

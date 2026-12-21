@@ -1,0 +1,12 @@
+title = "Ap Nutri Gitleaks Configuration"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Template .env examples (placeholders sem segredos reais), seed sintético de dev e fixtures de testes unitários"
+paths = [
+  '''^\.env(\.[a-zA-Z0-9_-]+)?\.example$''',
+  '''^packages/db/src/seed-dev\.ts$''',
+  '''(^|/)__tests__/.*\.test\.ts$''',
+]

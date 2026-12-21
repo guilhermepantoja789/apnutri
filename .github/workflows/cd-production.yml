@@ -1,0 +1,96 @@
+name: CD Production
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types:
+      - completed
+    branches:
+      - production
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: "Tag imutável no GHCR para deploy/rollback em produção (ex.: sha-abc1234)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  packages: read
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy-production:
+    name: Deploy Produção (Aprovação Manual + Backup + Rollback)
+    runs-on: ubuntu-latest
+    environment: production
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    steps:
+      - name: Resolver tag imutável da imagem
+        id: tag
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            IMAGE_TAG="${{ inputs.image_tag }}"
+          else
+            HEAD_SHA="${{ github.event.workflow_run.head_sha }}"
+            IMAGE_TAG="sha-${HEAD_SHA:0:7}"
+          fi
+          echo "image_tag=${IMAGE_TAG}" >> "$GITHUB_OUTPUT"
+          echo "Deploying production image tag: ${IMAGE_TAG}"
+
+      - name: Conectar à rede privada Tailscale (ephemeral node)
+        uses: tailscale/github-action@v3
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          tags: tag:ci-deploy
+
+      - name: Executar backup pré-deploy, promoção controlada e validação pós-deploy
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_PATH: ${{ vars.DEPLOY_PATH || '/home/guilhermepantoja/Projects/apnutri' }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_SSH_KNOWN_HOSTS: ${{ secrets.DEPLOY_SSH_KNOWN_HOSTS }}
+          PROD_ENV_CONTENT: ${{ secrets.PROD_ENV_CONTENT }}
+          PUBLIC_HEALTH_URL: ${{ vars.PUBLIC_HEALTH_URL || '' }}
+          GHCR_TOKEN: ${{ secrets.GHCR_TOKEN || secrets.GITHUB_TOKEN }}
+          GHCR_USER: ${{ github.actor }}
+          IMAGE_TAG: ${{ steps.tag.outputs.image_tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "${DEPLOY_SSH_KEY}" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+
+          if [ -n "${DEPLOY_SSH_KNOWN_HOSTS:-}" ]; then
+            printf '%s\n' "${DEPLOY_SSH_KNOWN_HOSTS}" > ~/.ssh/known_hosts
+            SSH_HOST_CHECK="yes"
+          else
+            ssh-keyscan -H "${DEPLOY_HOST}" >> ~/.ssh/known_hosts
+            SSH_HOST_CHECK="accept-new"
+          fi
+          chmod 600 ~/.ssh/known_hosts
+
+          if [ -n "${PROD_ENV_CONTENT:-}" ]; then
+            printf '%s\n' "${PROD_ENV_CONTENT}" | ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking="${SSH_HOST_CHECK}" \
+              "${DEPLOY_USER}@${DEPLOY_HOST}" "umask 077 && cat > '${DEPLOY_PATH}/.env' && chmod 600 '${DEPLOY_PATH}/.env'"
+          fi
+
+          printf '%s' "${GHCR_TOKEN}" | ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking="${SSH_HOST_CHECK}" \
+            "${DEPLOY_USER}@${DEPLOY_HOST}" "docker login ghcr.io -u '${GHCR_USER}' --password-stdin"
+
+          EXTRA_ARGS=""
+          if [ -n "${PUBLIC_HEALTH_URL}" ]; then
+            EXTRA_ARGS="--public-health-url '${PUBLIC_HEALTH_URL}'"
+          fi
+
+          ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking="${SSH_HOST_CHECK}" \
+            "${DEPLOY_USER}@${DEPLOY_HOST}" \
+            "cd '${DEPLOY_PATH}' && git fetch origin production && git checkout -B production origin/production && ./scripts/deploy.sh --env production --tag '${IMAGE_TAG}' ${EXTRA_ARGS}"

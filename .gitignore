@@ -6,6 +6,8 @@ dist
 .env
 .env.*
 !.env.example
+!.env.staging.example
+.deploy-state
 .DS_Store
 uploads
 /data
