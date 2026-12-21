@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  SCALE_OPTIONAL_MANUFACTURER_IDS,
   buildQnHandshakePackets,
+  isBroadcastFirstScaleName,
   parseChipseaAcFrame,
   parseOkokCaFrame,
   parseOkokManufacturerData,
@@ -95,6 +97,53 @@ describe("BLE Scale Multi-Protocol Decoders (B-Max BM-A15 / OKOK / QN / SIG)", (
     expect(frame2?.protocol).toBe("OKOK_CHIPSEA_ADV");
     expect(frame2?.weightKg).toBe(70);
     expect(frame2?.impedanceOhm).toBe(500);
+  });
+
+  it("decodes real captured B-Max BM-A15 (Yoda1) 0xXXC0 13-byte broadcast frames and ignores 0x1388 placeholder", () => {
+    // Empty idle broadcasts captured from real Yoda1 (companyId 0x04C0, flags 0x24 / 0x30 / 0x38)
+    for (const idleFlag of [0x24, 0x30, 0x38]) {
+      const idleBytes = new Uint8Array([0x00, 0x00, 0x00, 0x00, 0x00, 0x00, idleFlag, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
+      expect(parseOkokManufacturerData(0x04c0, idleBytes)).toBeNull();
+    }
+
+    // Real stabilized capture from Yoda1: 13.70 kg (0x055A = 1370 / 100), placeholder impedance 0x1388 (5000), flags 0x25
+    const realCapture = new Uint8Array([0x05, 0x5a, 0x13, 0x88, 0x00, 0x00, 0x25, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
+    const realFrame = parseOkokManufacturerData(0x04c0, realCapture);
+    expect(realFrame).not.toBeNull();
+    expect(realFrame?.protocol).toBe("OKOK_CHIPSEA_ADV");
+    expect(realFrame?.weightKg).toBe(13.7);
+    expect(realFrame?.isStabilized).toBe(true);
+    expect(realFrame?.unit).toBe("kg");
+    // Must NOT fabricate 500 Ohm BIA from Yoda1's constant 0x1388 placeholder
+    expect(realFrame?.impedanceOhm).toBeUndefined();
+
+    // Real barefoot capture from Yoda1 (next sequence 0x06C0): 100.50 kg (0x2742 = 10050 / 100), constant 0x1388
+    const realBarefoot = new Uint8Array([0x27, 0x42, 0x13, 0x88, 0x00, 0x00, 0x25, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
+    const barefootFrame = parseOkokManufacturerData(0x06c0, realBarefoot);
+    expect(barefootFrame?.weightKg).toBe(100.5);
+    expect(barefootFrame?.isStabilized).toBe(true);
+    expect(barefootFrame?.impedanceOhm).toBeUndefined();
+
+    // Unstable weighing frame (flags 0x24 => bit 0 = 0): 74.20 kg (0x1CFC)
+    const unstable = new Uint8Array([0x1c, 0xfc, 0x00, 0x00, 0x00, 0x00, 0x24, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
+    const unstableFrame = parseOkokManufacturerData(0x05c0, unstable);
+    expect(unstableFrame?.weightKg).toBe(74.2);
+    expect(unstableFrame?.isStabilized).toBe(false);
+
+    // Stabilized Yoda1 frame with genuine non-placeholder impedance (0x1450 = 5200 -> 520.0 Ohm)
+    const withRealImp = new Uint8Array([0x1c, 0xfc, 0x14, 0x50, 0x00, 0x00, 0x25, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
+    const impFrame = parseOkokManufacturerData(0x0ac0, withRealImp);
+    expect(impFrame?.weightKg).toBe(74.2);
+    expect(impFrame?.impedanceOhm).toBe(520);
+    expect(impFrame?.isStabilized).toBe(true);
+
+    // Broadcast-first detection & manufacturer ID allowlist coverage
+    expect(isBroadcastFirstScaleName("Yoda1")).toBe(true);
+    expect(isBroadcastFirstScaleName("Yoda0")).toBe(true);
+    expect(isBroadcastFirstScaleName("QN-Scale")).toBe(false);
+    expect(SCALE_OPTIONAL_MANUFACTURER_IDS).toContain(0x00c0);
+    expect(SCALE_OPTIONAL_MANUFACTURER_IDS).toContain(0x04c0);
+    expect(SCALE_OPTIONAL_MANUFACTURER_IDS).toContain(0xffc0);
   });
 
   it("decodes Chipsea 0xAC 20-byte GATT weight (0xD5) and impedance (0xD6) frames", () => {

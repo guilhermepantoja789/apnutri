@@ -222,9 +222,11 @@ import {
   BLE_SCALE_PROTOCOL_LABELS,
   BLE_SERVICE_UUIDS,
   BMAX_NAME_PREFIXES,
+  SCALE_OPTIONAL_MANUFACTURER_IDS,
   buildQnHandshakePackets,
   bytesToHex,
   dataViewToBytes,
+  isBroadcastFirstScaleName,
   parseOkokManufacturerData,
   parseScaleGattNotification,
   type BleScaleProtocolId,
@@ -353,6 +355,7 @@ const SCALE_OPTIONAL_SERVICES: number[] = [
   BLE_SERVICE_UUIDS.OKOK_CHIPSEA,
   BLE_SERVICE_UUIDS.QN_SCALE_PRIMARY,
   BLE_SERVICE_UUIDS.QN_SCALE_ALT,
+  BLE_SERVICE_UUIDS.OEM_SCALE_ALT,
   BLE_SERVICE_UUIDS.BODY_COMPOSITION,
   BLE_SERVICE_UUIDS.WEIGHT_SCALE,
   BLE_SERVICE_UUIDS.BATTERY,
@@ -360,8 +363,17 @@ const SCALE_OPTIONAL_SERVICES: number[] = [
   BLE_SERVICE_UUIDS.USER_DATA,
 ];
 
+export const CHROME_BLE_ADV_FLAG_URL = "chrome://flags/#enable-experimental-web-platform-features";
+
 export function isWebBluetoothSupported(): boolean {
   return typeof navigator !== "undefined" && Boolean((navigator as BleNavigator).bluetooth);
+}
+
+export function isBleWatchAdvertisementsSupported(): boolean {
+  if (typeof window === "undefined") return false;
+  const proto = (window as unknown as { BluetoothDevice?: { prototype?: Record<string, unknown> } }).BluetoothDevice
+    ?.prototype;
+  return Boolean(proto && typeof proto.watchAdvertisements === "function");
 }
 
 function formatScaleDeviceName(rawName?: string): string {
@@ -395,6 +407,7 @@ export async function readBleBodyScale(opts: BleReadOptions = {}): Promise<BleSc
     ? {
         acceptAllDevices: true,
         optionalServices: SCALE_OPTIONAL_SERVICES,
+        optionalManufacturerData: SCALE_OPTIONAL_MANUFACTURER_IDS,
       }
     : {
         filters: [
@@ -406,6 +419,7 @@ export async function readBleBodyScale(opts: BleReadOptions = {}): Promise<BleSc
           ...BMAX_NAME_PREFIXES.map((namePrefix) => ({ namePrefix })),
         ],
         optionalServices: SCALE_OPTIONAL_SERVICES,
+        optionalManufacturerData: SCALE_OPTIONAL_MANUFACTURER_IDS,
       };
 
   const device = await nav.bluetooth.requestDevice(requestOpts);
@@ -446,7 +460,7 @@ export async function readBleBodyScale(opts: BleReadOptions = {}): Promise<BleSc
       settled = true;
       cleanup();
       const reading: BleScaleReading = {
-        weightKg: Math.round(latestWeightKg * 10) / 10,
+        weightKg: Math.round(latestWeightKg * 100) / 100,
         impedanceOhm: latestImpedanceOhm,
         deviceName: deviceLabel,
         protocol: latestProtocol,
@@ -536,128 +550,160 @@ export async function readBleBodyScale(opts: BleReadOptions = {}): Promise<BleSc
           return;
         }
 
-        // Otherwise, once weight is stabilized, wait briefly (3.5s) for a follow-up impedance/BIA packet
+        // Otherwise, once weight is stabilized, wait briefly for a follow-up impedance/BIA packet
         if (frame.isStabilized && !stabilizeGraceTimer) {
+          const graceMs = frame.protocol === "OKOK_CHIPSEA_ADV" ? 2000 : 3500;
           stabilizeGraceTimer = setTimeout(() => {
             finishSuccess();
-          }, 3500);
+          }, graceMs);
         }
       }
     };
 
     (async () => {
       let subscribedAny = false;
+      let advSubscribed = false;
+      let advErrorMsg: string | null = null;
+      const broadcastFirst = isBroadcastFirstScaleName(device.name);
+      const canWatchAds =
+        typeof device.watchAdvertisements === "function" && typeof device.addEventListener === "function";
 
-      // 1. Try active GATT connection across all supported scale services
-      try {
-        if (device.gatt) {
-          gattServer = await device.gatt.connect();
-          const candidateServices = [
-            BLE_SERVICE_UUIDS.OKOK_CHIPSEA,
-            BLE_SERVICE_UUIDS.QN_SCALE_PRIMARY,
-            BLE_SERVICE_UUIDS.QN_SCALE_ALT,
-            BLE_SERVICE_UUIDS.BODY_COMPOSITION,
-            BLE_SERVICE_UUIDS.WEIGHT_SCALE,
-          ];
-
-          for (const svcUuid of candidateServices) {
-            let service: WebBleService | null = null;
-            try {
-              service = await gattServer.getPrimaryService(svcUuid);
-            } catch {
-              continue;
-            }
-            if (!service) continue;
-
-            let chars: WebBleCharacteristic[] = [];
-            try {
-              chars = await service.getCharacteristics();
-            } catch {
-              // Fallback to known characteristic UUIDs
-              const known = [
-                BLE_CHAR_UUIDS.OKOK_NOTIFY,
-                BLE_CHAR_UUIDS.OKOK_INDICATE,
-                BLE_CHAR_UUIDS.QN_NOTIFY,
-                BLE_CHAR_UUIDS.QN_ALT_NOTIFY,
-                BLE_CHAR_UUIDS.BODY_COMPOSITION_MEASUREMENT,
-                BLE_CHAR_UUIDS.WEIGHT_MEASUREMENT,
-              ];
-              for (const cUuid of known) {
-                try {
-                  chars.push(await service.getCharacteristic(cUuid));
-                } catch {
-                  /* ignore */
-                }
-              }
-            }
-
-            // Send QN-Scale handshake if 0xFFF0 / 0xFFE0 write characteristic is available
-            if (svcUuid === BLE_SERVICE_UUIDS.QN_SCALE_PRIMARY || svcUuid === BLE_SERVICE_UUIDS.QN_SCALE_ALT) {
-              const writeChar = chars.find(
-                (c) =>
-                  c.uuid.toLowerCase().includes("fff2") ||
-                  c.uuid.toLowerCase().includes("ffe3") ||
-                  c.properties.write ||
-                  c.properties.writeWithoutResponse,
-              );
-              if (writeChar) {
-                for (const pkt of buildQnHandshakePackets()) {
-                  try {
-                    if (writeChar.writeValueWithoutResponse && writeChar.properties.writeWithoutResponse) {
-                      await writeChar.writeValueWithoutResponse(pkt as unknown as BufferSource);
-                    } else if (writeChar.writeValue) {
-                      await writeChar.writeValue(pkt as unknown as BufferSource);
-                    }
-                  } catch {
-                    /* non-fatal handshake write */
-                  }
-                }
-              }
-            }
-
-            for (const ch of chars) {
-              if (!ch.properties.notify && !ch.properties.indicate) continue;
-              try {
-                ch.addEventListener("characteristicvaluechanged", (ev) => {
-                  const dv = ev.target?.value;
-                  if (!dv) return;
-                  const bytes = dataViewToBytes(dv);
-                  const parsed = parseScaleGattNotification(ch.uuid, bytes, { qnWeightDivisor: qnDivisor });
-                  if (parsed) handleFrame(parsed);
-                });
-                await ch.startNotifications();
-                subscribedAny = true;
-              } catch {
-                /* skip non-subscribable characteristic */
-              }
-            }
-          }
-        }
-      } catch {
-        // Some OKOK/Chipsea BM-A15 scales are passive broadcast-only and refuse GATT connections.
-      }
-
-      // 2. Also listen to BLE Advertisements if supported (covers broadcast-only OKOK/Chipsea units!)
-      if (typeof device.watchAdvertisements === "function" && typeof device.addEventListener === "function") {
+      // 1. Start listening to BLE Advertisements FIRST when supported.
+      // Broadcast-only scales like Yoda1 / OKOK are non-connectable (connectable=false),
+      // and calling device.gatt.connect() first hangs or interferes with CoreBluetooth scanning.
+      if (canWatchAds) {
         try {
-          device.addEventListener("advertisementreceived", (ev) => {
+          device.addEventListener!("advertisementreceived", (ev) => {
             if (!ev.manufacturerData) return;
             ev.manufacturerData.forEach((dv, companyId) => {
               const parsed = parseOkokManufacturerData(companyId, dataViewToBytes(dv));
               if (parsed) handleFrame(parsed);
             });
           });
-          await device.watchAdvertisements({ signal: advAbort.signal });
+          await device.watchAdvertisements!({ signal: advAbort.signal });
+          advSubscribed = true;
           subscribedAny = true;
+        } catch (err) {
+          advErrorMsg = err instanceof Error ? err.message : String(err);
+        }
+      }
+
+      // 2. Try active GATT connection when device is not known broadcast-only (or if advertisements failed)
+      if (!broadcastFirst || !advSubscribed) {
+        try {
+          if (device.gatt) {
+            gattServer = await device.gatt.connect();
+            const candidateServices = [
+              BLE_SERVICE_UUIDS.OKOK_CHIPSEA,
+              BLE_SERVICE_UUIDS.QN_SCALE_PRIMARY,
+              BLE_SERVICE_UUIDS.QN_SCALE_ALT,
+              BLE_SERVICE_UUIDS.OEM_SCALE_ALT,
+              BLE_SERVICE_UUIDS.BODY_COMPOSITION,
+              BLE_SERVICE_UUIDS.WEIGHT_SCALE,
+            ];
+
+            for (const svcUuid of candidateServices) {
+              let service: WebBleService | null = null;
+              try {
+                service = await gattServer.getPrimaryService(svcUuid);
+              } catch {
+                continue;
+              }
+              if (!service) continue;
+
+              let chars: WebBleCharacteristic[] = [];
+              try {
+                chars = await service.getCharacteristics();
+              } catch {
+                // Fallback to known characteristic UUIDs
+                const known = [
+                  BLE_CHAR_UUIDS.OKOK_NOTIFY,
+                  BLE_CHAR_UUIDS.OKOK_INDICATE,
+                  BLE_CHAR_UUIDS.QN_NOTIFY,
+                  BLE_CHAR_UUIDS.QN_ALT_NOTIFY,
+                  BLE_CHAR_UUIDS.BODY_COMPOSITION_MEASUREMENT,
+                  BLE_CHAR_UUIDS.WEIGHT_MEASUREMENT,
+                ];
+                for (const cUuid of known) {
+                  try {
+                    chars.push(await service.getCharacteristic(cUuid));
+                  } catch {
+                    /* ignore */
+                  }
+                }
+              }
+
+              // Send QN-Scale handshake if 0xFFF0 / 0xFFE0 write characteristic is available
+              if (svcUuid === BLE_SERVICE_UUIDS.QN_SCALE_PRIMARY || svcUuid === BLE_SERVICE_UUIDS.QN_SCALE_ALT) {
+                const writeChar = chars.find(
+                  (c) =>
+                    c.uuid.toLowerCase().includes("fff2") ||
+                    c.uuid.toLowerCase().includes("ffe3") ||
+                    c.properties.write ||
+                    c.properties.writeWithoutResponse,
+                );
+                if (writeChar) {
+                  for (const pkt of buildQnHandshakePackets()) {
+                    try {
+                      if (writeChar.writeValueWithoutResponse && writeChar.properties.writeWithoutResponse) {
+                        await writeChar.writeValueWithoutResponse(pkt as unknown as BufferSource);
+                      } else if (writeChar.writeValue) {
+                        await writeChar.writeValue(pkt as unknown as BufferSource);
+                      }
+                    } catch {
+                      /* non-fatal handshake write */
+                    }
+                  }
+                }
+              }
+
+              for (const ch of chars) {
+                if (!ch.properties.notify && !ch.properties.indicate) continue;
+                try {
+                  ch.addEventListener("characteristicvaluechanged", (ev) => {
+                    const dv = ev.target?.value;
+                    if (!dv) return;
+                    const bytes = dataViewToBytes(dv);
+                    const parsed = parseScaleGattNotification(ch.uuid, bytes, { qnWeightDivisor: qnDivisor });
+                    if (parsed) handleFrame(parsed);
+                  });
+                  await ch.startNotifications();
+                  subscribedAny = true;
+                } catch {
+                  /* skip non-subscribable characteristic */
+                }
+              }
+            }
+          }
         } catch {
-          /* watchAdvertisements may require chrome flag or be unsupported */
+          // Some OKOK/Chipsea BM-A15 scales (e.g. Yoda1) are passive broadcast-only and refuse GATT connections.
         }
       }
 
       if (!subscribedAny) {
+        if (broadcastFirst && !canWatchAds) {
+          fail(
+            new Error(
+              `A balança ${deviceLabel} transmite apenas via BLE Broadcast (sem GATT), mas o recurso watchAdvertisements está desativado neste Chrome. Abra ${CHROME_BLE_ADV_FLAG_URL}, ative a flag, reinicie o Chrome e tente novamente.`,
+            ),
+          );
+          return;
+        }
+        if (broadcastFirst && advErrorMsg) {
+          fail(
+            new Error(
+              `Não foi possível escutar os broadcasts BLE de ${deviceLabel} (${advErrorMsg}). Verifique se ${CHROME_BLE_ADV_FLAG_URL} está ativado e se o Chrome tem permissão de Bluetooth no sistema.`,
+            ),
+          );
+          return;
+        }
         fail(
           new Error(
-            `Conectado a ${deviceLabel}, mas nenhum serviço BLE de balança (0xFFB0, 0xFFF0, 0xFFE0, 0x181D, 0x181B) respondeu. Use o "Diagnóstico BLE" abaixo para inspecionar os UUIDs deste lote.`,
+            `Conectado a ${deviceLabel}, mas nenhum serviço BLE de balança (0xFFB0, 0xFFF0, 0xFFE0, 0x181D, 0x181B) respondeu.${
+              !canWatchAds
+                ? ` Se esta balança usa BLE Broadcast (como Yoda1/OKOK), ative ${CHROME_BLE_ADV_FLAG_URL} no Chrome.`
+                : ' Use o "Diagnóstico BLE" abaixo para inspecionar os pacotes deste lote.'
+            }`,
           ),
         );
         return;
@@ -666,7 +712,9 @@ export async function readBleBodyScale(opts: BleReadOptions = {}): Promise<BleSc
       opts.onProgress?.({
         stage: "waiting",
         deviceName: deviceLabel,
-        message: "Pronto! Peça para o paciente subir descalço na B-Max BM-A15 até estabilizar…",
+        message: broadcastFirst
+          ? `Escutando ${deviceLabel} via BLE Broadcast! Suba na balança agora até o peso estabilizar…`
+          : "Pronto! Peça para o paciente subir descalço na B-Max BM-A15 até estabilizar…",
       });
     })().catch(fail);
   });
@@ -691,8 +739,10 @@ export async function inspectBleScaleDevice(opts: {
   const device = await nav.bluetooth.requestDevice({
     acceptAllDevices: true,
     optionalServices: SCALE_OPTIONAL_SERVICES,
+    optionalManufacturerData: SCALE_OPTIONAL_MANUFACTURER_IDS,
   });
 
+  const broadcastFirst = isBroadcastFirstScaleName(device.name);
   const report: BleDiagnosticReport = {
     deviceName: device.name || "(sem nome anunciado)",
     deviceId: device.id || "n/d",
@@ -706,6 +756,7 @@ export async function inspectBleScaleDevice(opts: {
 
   const advAbort = new AbortController();
   let server: WebBleServer | undefined;
+  let notedEmptyMfg = false;
 
   const pushPacket = (pkt: BleDiagnosticPacket) => {
     report.packets = [...report.packets.slice(-49), pkt];
@@ -713,7 +764,63 @@ export async function inspectBleScaleDevice(opts: {
   };
 
   try {
-    if (device.gatt) {
+    // 1. Start watching BLE advertisements FIRST so broadcast-only devices (e.g. Yoda1) stream immediately
+    if (typeof device.watchAdvertisements === "function" && typeof device.addEventListener === "function") {
+      try {
+        device.addEventListener("advertisementreceived", (ev) => {
+          const mfgSize = ev.manufacturerData?.size ?? 0;
+          const svcSize = ev.serviceData?.size ?? 0;
+          if (mfgSize === 0 && svcSize === 0 && !notedEmptyMfg) {
+            notedEmptyMfg = true;
+            report.notes.push(
+              "Advertisement recebido, mas manufacturerData veio vazio (companyId não listado em optionalManufacturerData).",
+            );
+            opts.onUpdate?.({ ...report });
+          }
+
+          ev.manufacturerData?.forEach((dv, companyId) => {
+            const bytes = dataViewToBytes(dv);
+            const parsed = parseOkokManufacturerData(companyId, bytes);
+            pushPacket({
+              at: new Date().toISOString().slice(11, 23),
+              source: "advertisement",
+              uuidOrCompany: `0x${companyId.toString(16).padStart(4, "0").toUpperCase()}`,
+              hex: bytesToHex(bytes),
+              parsed: parsed
+                ? {
+                    protocol: parsed.protocol,
+                    weightKg: parsed.weightKg,
+                    impedanceOhm: parsed.impedanceOhm,
+                    isStabilized: parsed.isStabilized,
+                  }
+                : undefined,
+            });
+          });
+
+          ev.serviceData?.forEach((dv, uuid) => {
+            const bytes = dataViewToBytes(dv);
+            pushPacket({
+              at: new Date().toISOString().slice(11, 23),
+              source: "advertisement",
+              uuidOrCompany: `svc:${uuid}`,
+              hex: bytesToHex(bytes),
+            });
+          });
+        });
+        await device.watchAdvertisements({ signal: advAbort.signal });
+      } catch (err) {
+        report.notes.push(
+          `watchAdvertisements indisponível/bloqueado (${err instanceof Error ? err.message : "flag desativada"}). Ative ${CHROME_BLE_ADV_FLAG_URL}.`,
+        );
+      }
+    } else {
+      report.notes.push(
+        `watchAdvertisements não suportado neste Chrome. Para balanças broadcast (como Yoda1), ative ${CHROME_BLE_ADV_FLAG_URL} e reinicie o navegador.`,
+      );
+    }
+
+    // 2. Probe GATT only for non-broadcast-first devices (Yoda1 is non-connectable and stalls GATT connect)
+    if (device.gatt && !broadcastFirst) {
       try {
         server = await device.gatt.connect();
         report.connected = true;
@@ -784,34 +891,10 @@ export async function inspectBleScaleDevice(opts: {
           `Conexão GATT não estabelecida (${err instanceof Error ? err.message : "dispositivo broadcast-only"}).`,
         );
       }
-    }
-
-    if (typeof device.watchAdvertisements === "function" && typeof device.addEventListener === "function") {
-      try {
-        device.addEventListener("advertisementreceived", (ev) => {
-          ev.manufacturerData?.forEach((dv, companyId) => {
-            const bytes = dataViewToBytes(dv);
-            const parsed = parseOkokManufacturerData(companyId, bytes);
-            pushPacket({
-              at: new Date().toISOString().slice(11, 23),
-              source: "advertisement",
-              uuidOrCompany: `0x${companyId.toString(16).padStart(4, "0").toUpperCase()}`,
-              hex: bytesToHex(bytes),
-              parsed: parsed
-                ? {
-                    protocol: parsed.protocol,
-                    weightKg: parsed.weightKg,
-                    impedanceOhm: parsed.impedanceOhm,
-                    isStabilized: parsed.isStabilized,
-                  }
-                : undefined,
-            });
-          });
-        });
-        await device.watchAdvertisements({ signal: advAbort.signal });
-      } catch {
-        report.notes.push("watchAdvertisements indisponível/bloqueado pelo navegador.");
-      }
+    } else if (broadcastFirst) {
+      report.notes.push(
+        `Dispositivo identificado como broadcast-only (${report.deviceName}) — conexão GATT ignorada para não interromper os advertisements.`,
+      );
     }
 
     opts.onUpdate?.({ ...report });

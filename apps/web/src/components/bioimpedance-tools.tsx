@@ -17,7 +17,9 @@ import {
 } from "lucide-react";
 import { calculateBiaComposition, type BiologicalSex, type BiaScaleCompositionResult } from "@apnutri/nutrition";
 import {
+  CHROME_BLE_ADV_FLAG_URL,
   inspectBleScaleDevice,
+  isBleWatchAdvertisementsSupported,
   isWebBluetoothSupported,
   readBleBodyScale,
   type BleDiagnosticReport,
@@ -72,6 +74,8 @@ export function BioimpedanceTools({
   const [msgTone, setMsgTone] = useState<"info" | "ok" | "warn" | "err">("info");
   const [busy, setBusy] = useState(false);
   const [bleSupported, setBleSupported] = useState<boolean | null>(null);
+  const [watchAdvSupported, setWatchAdvSupported] = useState<boolean | null>(null);
+  const [flagCopied, setFlagCopied] = useState(false);
   const [bleProgress, setBleProgress] = useState<BleReadProgress | null>(null);
   const [lastBleReading, setLastBleReading] = useState<BleScaleReading | null>(null);
   const [lastComposition, setLastComposition] = useState<BiaScaleCompositionResult | null>(null);
@@ -87,11 +91,23 @@ export function BioimpedanceTools({
 
   useEffect(() => {
     setBleSupported(isWebBluetoothSupported());
+    setWatchAdvSupported(isBleWatchAdvertisementsSupported());
     return () => {
       bleAbortRef.current?.abort();
       diagAbortRef.current?.abort();
     };
   }, []);
+
+  async function handleCopyChromeFlag() {
+    if (typeof navigator === "undefined" || !navigator.clipboard) return;
+    try {
+      await navigator.clipboard.writeText(CHROME_BLE_ADV_FLAG_URL);
+      setFlagCopied(true);
+      setTimeout(() => setFlagCopied(false), 2500);
+    } catch {
+      /* ignore clipboard denial */
+    }
+  }
 
   function resolveSex(): BiologicalSex {
     return patientContext?.biologicalSex === "MALE" ? "MALE" : "FEMALE";
@@ -391,6 +407,27 @@ export function BioimpedanceTools({
             Este navegador (ex.: Safari/iOS ou Firefox) não suporta Web Bluetooth. Para leitura direta da B-Max BM-A15
             use <strong>Chrome ou Edge</strong> no computador/Android, ou importe o <strong>CSV / Print do app OKOK</strong> acima.
           </span>
+        </div>
+      )}
+
+      {bleSupported === true && watchAdvSupported === false && (
+        <div className="flex flex-wrap items-start justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50/70 p-2.5 text-xs text-amber-900">
+          <div className="flex items-start gap-2 flex-1 min-w-[220px]">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+            <span>
+              <strong>Balanças broadcast (ex.: Yoda1 / OKOK):</strong> este Chrome está sem suporte a{" "}
+              <code>watchAdvertisements</code>. Para ler a B-Max BM-A15 <code>Yoda1</code> diretamente no navegador,
+              ative <code className="break-all">{CHROME_BLE_ADV_FLAG_URL}</code> e reinicie o Chrome.
+            </span>
+          </div>
+          <button
+            type="button"
+            className="btn btn-outline btn-sm !h-7 !text-[11px] shrink-0"
+            onClick={handleCopyChromeFlag}
+          >
+            <Copy className="h-3 w-3" />
+            {flagCopied ? "Flag copiada!" : "Copiar flag"}
+          </button>
         </div>
       )}
 

@@ -82,8 +82,8 @@ export function isValidImpedanceOhm(impedanceOhm: number | null | undefined): im
 export function calculateBiaComposition(input: BiaScaleCalculationInput): BiaScaleCompositionResult {
   const warnings: string[] = [];
 
-  if (!Number.isFinite(input.weightKg) || input.weightKg < 15 || input.weightKg > 350) {
-    throw new Error("Peso inválido para cálculo de bioimpedância (esperado entre 15 e 350 kg).");
+  if (!Number.isFinite(input.weightKg) || input.weightKg < 5 || input.weightKg > 350) {
+    throw new Error("Peso inválido para cálculo de bioimpedância (esperado entre 5 e 350 kg).");
   }
 
   const weightKg = round1(input.weightKg);

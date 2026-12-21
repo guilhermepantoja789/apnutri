@@ -28,10 +28,37 @@ export const BLE_SERVICE_UUIDS = {
   OKOK_CHIPSEA: 0xffb0,
   QN_SCALE_PRIMARY: 0xfff0,
   QN_SCALE_ALT: 0xffe0,
+  OEM_SCALE_ALT: 0xffe5,
   BATTERY: 0x180f,
   DEVICE_INFO: 0x180a,
   USER_DATA: 0x181c,
 } as const;
+
+/**
+ * 16-bit BLE Manufacturer Company IDs to declare in Web Bluetooth `optionalManufacturerData`.
+ * Chrome strips `event.manufacturerData` unless the company ID is explicitly allowlisted here.
+ * Yoda1 / OKOK / Chipsea broadcast scales pack `[0xC0, seq]` (LE uint16 `0x00C0..0xFFC0`,
+ * where `seq` is a 1-byte measurement counter) or `[0xCA, ver]` (`0x10CA`, `0x20CA`, etc.).
+ */
+export const SCALE_OPTIONAL_MANUFACTURER_IDS: number[] = [
+  ...Array.from({ length: 256 }, (_, seq) => (seq << 8) | 0xc0),
+  0x10ca,
+  0x11ca,
+  0x20ca,
+  0x24ca,
+  0x25ca,
+  0xc000,
+  0xffff,
+];
+
+/**
+ * Returns true for known passive broadcast-only (non-connectable) BLE scale names
+ * such as Chipsea/OKOK `Yoda1` / `Yoda0`, where attempting GATT connect first stalls or fails.
+ */
+export function isBroadcastFirstScaleName(name?: string | null): boolean {
+  if (!name) return false;
+  return /^(yoda\d*|okok|adv|chipsea-ble)/i.test(name.trim());
+}
 
 export const BLE_CHAR_UUIDS = {
   WEIGHT_MEASUREMENT: 0x2a9d,
@@ -384,6 +411,44 @@ export function parseOkokManufacturerData(companyId: number, bytes: Uint8Array):
   }
 
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+
+  // Yoda1 / OKOK v20 0xC0 Broadcast (raw 15B: [0xC0, seq, wHi, wLo, impHi, impLo, rsv0, rsv1, flags, mac(6B)])
+  // Web Bluetooth strips the first 2 bytes into LE companyId = (seq << 8) | 0xC0, leaving payload `bytes` (>= 7B, typically 13B):
+  //   bytes[0..1] = weight (uint16 BE)
+  //   bytes[2..3] = impedance (uint16 BE; 0x1388 / 5000 is Yoda1's constant placeholder when BIA is absent)
+  //   bytes[4..5] = reserved / product bytes (typically 0x00, 0x00)
+  //   bytes[6]    = flags (bit 5 = 0x20 always set; bit 0 = stabilized; bits 1..2 = decimal precision; bits 3..4 = unit)
+  if ((companyId & 0xff) === 0xc0 && bytes.length >= 7 && (bytes[6] & 0xe0) === 0x20) {
+    const flags = bytes[6];
+    const isStabilized = (flags & 0x01) !== 0;
+    const decBits = (flags >> 1) & 0x03;
+    const unitBits = (flags >> 3) & 0x03;
+    const unit: "kg" | "lb" | "jin" = unitBits === 2 || unitBits === 3 ? "lb" : unitBits === 1 ? "jin" : "kg";
+    const divisor = decBits === 2 ? 100 : decBits === 1 ? 1 : 10;
+
+    const rawWeight = dv.getUint16(0, false);
+    if (rawWeight === 0) return null;
+
+    const weightKg = convertToKg(rawWeight / divisor, unit);
+    if (!isSaneWeightKg(weightKg)) return null;
+
+    let impedanceOhm: number | undefined;
+    const rawImp = dv.getUint16(2, false);
+    // 0x1388 (5000) is Yoda1's fixed placeholder when no real electrical impedance is measured
+    if (rawImp > 0 && rawImp !== 0xffff && rawImp !== 0x1388) {
+      const candidate = rawImp > 1500 ? round1(rawImp / 10) : rawImp;
+      if (isSaneImpedance(candidate)) impedanceOhm = candidate;
+    }
+
+    return {
+      protocol: "OKOK_CHIPSEA_ADV",
+      weightKg,
+      impedanceOhm,
+      isStabilized,
+      unit,
+      rawHex: bytesToHex(bytes),
+    };
+  }
 
   // Classic OKOK v11/v20 Chipsea broadcast (company ID low/high byte 0xC0, e.g. 0x00C0, 0x02C0, 0xC000, 0x06C0)
   const isChipseaCompany =
