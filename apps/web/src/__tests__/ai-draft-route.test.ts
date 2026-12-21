@@ -219,4 +219,38 @@ describe("ai-draft context & generation routes", () => {
     expect(JSON.stringify(auditData.meta)).not.toContain("Ferritina");
     expect(JSON.stringify(auditData.meta)).not.toContain("Nota clínica privada");
   });
+
+  it("rejects malformed JSON and invalid body schema with 400 on POST /ai-draft", async () => {
+    mockGetAuthenticatedApiUser.mockResolvedValue({ user: { id: "nutri_1", role: "NUTRITIONIST" } });
+    mockMealPlanFindUnique.mockResolvedValue(basePlan);
+
+    const badJsonReq = new NextRequest("http://localhost/api/meal-plans/plan_1/ai-draft", {
+      method: "POST",
+      body: "{invalid-json",
+      headers: { "Content-Type": "application/json" },
+    });
+    const badJsonRes = await aiDraftPost(badJsonReq, { params: Promise.resolve({ id: "plan_1" }) });
+    expect(badJsonRes.status).toBe(400);
+
+    const badSchemaReq = new NextRequest("http://localhost/api/meal-plans/plan_1/ai-draft", {
+      method: "POST",
+      body: JSON.stringify({ mealsCount: 99 }),
+      headers: { "Content-Type": "application/json" },
+    });
+    const badSchemaRes = await aiDraftPost(badSchemaReq, { params: Promise.resolve({ id: "plan_1" }) });
+    expect(badSchemaRes.status).toBe(400);
+
+    expect(mockGenerateGroundedMealPlanDraft).not.toHaveBeenCalled();
+  });
+
+  it("accepts an empty POST /ai-draft body using default parameters", async () => {
+    mockGetAuthenticatedApiUser.mockResolvedValue({ user: { id: "nutri_1", role: "NUTRITIONIST" } });
+    mockMealPlanFindUnique.mockResolvedValue(basePlan);
+
+    const req = new NextRequest("http://localhost/api/meal-plans/plan_1/ai-draft", { method: "POST" });
+    const res = await aiDraftPost(req, { params: Promise.resolve({ id: "plan_1" }) });
+    expect(res.status).toBe(200);
+    expect(mockGenerateGroundedMealPlanDraft).toHaveBeenCalledTimes(1);
+    expect(mockGenerateGroundedMealPlanDraft.mock.calls[0][1].mealsCount).toBe(5);
+  });
 });

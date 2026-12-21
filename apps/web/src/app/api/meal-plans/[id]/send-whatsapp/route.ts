@@ -87,12 +87,15 @@ export async function POST(_req: NextRequest, context: { params: Promise<{ id: s
         await sendDocumentByLink(wa, plan.patient.phone, `${appUrl}${filePath}?token=${encodeURIComponent(token)}`, filename, caption);
       }
       whatsappSent = true;
-    } catch {
+    } catch (err) {
+      console.error("[send-whatsapp] falha ao enviar PDF do plano, tentando texto:", err);
       await sendText(
         wa,
         plan.patient.phone,
         `Seu plano alimentar "${plan.title}" foi publicado! Acesse no app: ${appUrl}/conta/plano`,
-      ).catch(() => null);
+      ).catch((textErr) => {
+        console.error("[send-whatsapp] falha ao enviar texto de fallback:", textErr);
+      });
     }
   }
 

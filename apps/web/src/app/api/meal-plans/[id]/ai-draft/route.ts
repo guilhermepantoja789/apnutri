@@ -66,9 +66,23 @@ export async function POST(req: NextRequest, context: { params: Promise<{ id: st
   ]);
   if (!plan) return NextResponse.json({ error: "Plano não encontrado" }, { status: 404 });
 
-  const rawBody = await req.json().catch(() => ({}));
+  let rawBody: unknown = {};
+  const bodyText = await req.text();
+  if (bodyText.trim().length > 0) {
+    try {
+      rawBody = JSON.parse(bodyText);
+    } catch {
+      return NextResponse.json({ error: "JSON inválido." }, { status: 400 });
+    }
+  }
   const parsedBody = AiDraftBodySchema.safeParse(rawBody);
-  const body = parsedBody.success ? parsedBody.data : {};
+  if (!parsedBody.success) {
+    return NextResponse.json(
+      { error: "Dados inválidos", details: parsedBody.error.flatten() },
+      { status: 400 },
+    );
+  }
+  const body = parsedBody.data;
 
   const snapshot = buildAvailableAiContext(plan.isTemplate ? null : plan.patient, new Date(), {
     clinicCity: settings.content.city,
@@ -153,8 +167,9 @@ export async function POST(req: NextRequest, context: { params: Promise<{ id: st
         },
       },
     })
-    .catch(() => {
-      // Non-blocking audit fallback
+    .catch((err) => {
+      // Non-blocking audit fallback, logged for observability
+      console.error("[ai-draft] falha ao registrar AuditLog:", err);
     });
 
   // Map back measures for convenience

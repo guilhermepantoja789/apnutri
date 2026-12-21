@@ -163,7 +163,9 @@ export async function GET(
             entityId: `${folder}/${filename}`,
           },
         })
-        .catch(() => null);
+        .catch((err) => {
+          console.error("[files] falha ao registrar AuditLog de download:", err);
+        });
     }
   }
 

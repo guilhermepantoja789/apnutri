@@ -5,13 +5,28 @@ import { getSettings } from "@/lib/settings";
 import { prisma } from "@apnutri/db";
 import { resolveEffectiveFoodRegion, suggestSubstitutions, type SubstitutionMode } from "@apnutri/nutrition";
 
+const VALID_SUBSTITUTION_MODES = new Set<SubstitutionMode>(["kcal", "protein", "carbs", "fat"]);
+
 export async function GET(req: NextRequest) {
   const auth = await getAuthenticatedApiUser();
   if (!auth) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
 
-  const foodId = req.nextUrl.searchParams.get("foodId") || "";
-  const grams = Number(req.nextUrl.searchParams.get("grams") || 100);
-  const modeParam = req.nextUrl.searchParams.get("mode") as SubstitutionMode | null;
+  const foodId = (req.nextUrl.searchParams.get("foodId") || "").trim();
+  if (!foodId) {
+    return NextResponse.json({ error: "Parâmetro foodId é obrigatório." }, { status: 400 });
+  }
+
+  const gramsParam = req.nextUrl.searchParams.get("grams");
+  const grams = gramsParam === null || gramsParam === "" ? 100 : Number(gramsParam);
+  if (!Number.isFinite(grams) || grams <= 0 || grams > 10000) {
+    return NextResponse.json({ error: "Parâmetro grams inválido." }, { status: 400 });
+  }
+
+  const rawMode = req.nextUrl.searchParams.get("mode");
+  if (rawMode && !VALID_SUBSTITUTION_MODES.has(rawMode as SubstitutionMode)) {
+    return NextResponse.json({ error: "Parâmetro mode inválido." }, { status: 400 });
+  }
+  const modeParam = (rawMode || null) as SubstitutionMode | null;
   const regionParam = req.nextUrl.searchParams.get("region");
   const requestedPatientId = req.nextUrl.searchParams.get("patientId");
 
@@ -23,12 +38,10 @@ export async function GET(req: NextRequest) {
       where: { id: foodId },
       include: { measures: true, substitutionGroup: true },
     }),
-    prisma.patientProfile
-      .findUnique({
-        where: { userId: targetProfileUserId },
-        select: { region: true },
-      })
-      .catch(() => null),
+    prisma.patientProfile.findUnique({
+      where: { userId: targetProfileUserId },
+      select: { region: true },
+    }),
     getSettings(),
   ]);
   if (!sourceFood) return NextResponse.json({ error: "Alimento não encontrado" }, { status: 404 });

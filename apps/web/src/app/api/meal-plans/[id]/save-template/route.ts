@@ -13,7 +13,19 @@ export async function POST(req: NextRequest, context: { params: Promise<{ id: st
   }
 
   const { id } = await context.params;
-  const body = BodySchema.safeParse(await req.json().catch(() => ({})));
+  let rawBody: unknown = {};
+  const bodyText = await req.text();
+  if (bodyText.trim().length > 0) {
+    try {
+      rawBody = JSON.parse(bodyText);
+    } catch {
+      return NextResponse.json({ error: "JSON inválido." }, { status: 400 });
+    }
+  }
+  const body = BodySchema.safeParse(rawBody);
+  if (!body.success) {
+    return NextResponse.json({ error: "Dados inválidos", details: body.error.flatten() }, { status: 400 });
+  }
   const src = await prisma.mealPlan.findUnique({
     where: { id },
     include: {
@@ -29,7 +41,7 @@ export async function POST(req: NextRequest, context: { params: Promise<{ id: st
     data: {
       patientId: null,
       isTemplate: true,
-      title: (body.success && body.data.title) || `Template — ${src.title}`,
+      title: body.data.title || `Template — ${src.title}`,
       notes: src.notes,
       targetKcal: src.targetKcal,
       targetProteinG: src.targetProteinG,

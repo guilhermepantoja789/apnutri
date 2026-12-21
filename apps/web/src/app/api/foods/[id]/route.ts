@@ -92,8 +92,8 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ id: s
       const currentMeasures = await tx.householdMeasure.findMany({ where: { foodId: id } });
       const keepIds = new Set(d.measures.map((m) => m.id).filter((x): x is string => Boolean(x)));
       const toRemove = currentMeasures.filter((m) => !keepIds.has(m.id));
-      for (const rm of toRemove) {
-        await tx.householdMeasure.delete({ where: { id: rm.id } }).catch(() => null);
+      if (toRemove.length > 0) {
+        await tx.householdMeasure.deleteMany({ where: { id: { in: toRemove.map((m) => m.id) } } });
       }
       for (let i = 0; i < d.measures.length; i++) {
         const m = d.measures[i];
