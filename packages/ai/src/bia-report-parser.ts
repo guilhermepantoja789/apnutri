@@ -15,10 +15,12 @@ export const BiaReportSchema = z.object({
   leanMassKg: z.number().min(10).max(200).optional().nullable(),
   skeletalMuscleKg: z.number().min(5).max(120).optional().nullable(),
   totalBodyWaterL: z.number().min(10).max(120).optional().nullable(),
+  bodyWaterPct: z.number().min(20).max(85).optional().nullable(),
   visceralFatLevel: z.number().min(0).max(60).optional().nullable(),
   boneMassKg: z.number().min(0.5).max(15).optional().nullable(),
   bmrDeviceKcal: z.number().min(500).max(6000).optional().nullable(),
   phaseAngleDeg: z.number().min(1).max(15).optional().nullable(),
+  resistanceOhm: z.number().min(100).max(1500).optional().nullable(),
   bmi: z.number().min(10).max(90).optional().nullable(),
   whr: z.number().min(0.4).max(2.0).optional().nullable(),
   segmentalData: z
@@ -61,11 +63,12 @@ export async function parseBiaReport(
     );
   }
 
-  const systemPrompt = `Você é um extrator clínico de laudos de bioimpedância (InBody, TeraScience/b.IA, Biodynamics, Omron, Tanita, Withings).
-Extraia APENAS os valores numéricos realmente presentes no laudo (omita ou retorne null nos campos ausentes).
+  const systemPrompt = `Você é um extrator clínico de laudos e prints de bioimpedância (InBody, TeraScience/b.IA, Biodynamics, Omron, Tanita, Withings, B-Max BM-A15, app OKOK International e Fitdays).
+Extraia APENAS os valores numéricos realmente presentes no laudo ou captura de tela (omita ou retorne null nos campos ausentes).
+Se o app mostrar água corporal em % (ex.: "Umidade 54,2%" no OKOK), preencha bodyWaterPct em vez de totalBodyWaterL.
 NÃO inclua nome, CPF, telefone ou qualquer dado pessoal do paciente.
 Retorne JSON válido com as chaves:
-recordedAt (YYYY-MM-DD), deviceModel, weightKg, heightCm, bodyFatPct, fatMassKg, leanMassKg, skeletalMuscleKg, totalBodyWaterL, visceralFatLevel, boneMassKg, bmrDeviceKcal, phaseAngleDeg, bmi, whr, segmentalData ({ rightArmKg, leftArmKg, trunkKg, rightLegKg, leftLegKg }).`;
+recordedAt (YYYY-MM-DD), deviceModel, weightKg, heightCm, bodyFatPct, fatMassKg, leanMassKg, skeletalMuscleKg, totalBodyWaterL, bodyWaterPct, visceralFatLevel, boneMassKg, bmrDeviceKcal, phaseAngleDeg, resistanceOhm, bmi, whr, segmentalData ({ rightArmKg, leftArmKg, trunkKg, rightLegKg, leftLegKg }).`;
 
   const parsed = await generateStructuredJson({
     config,
@@ -86,11 +89,16 @@ recordedAt (YYYY-MM-DD), deviceModel, weightKg, heightCm, bodyFatPct, fatMassKg,
   if (parsed.fatMassKg != null) clean.fatMassKg = parsed.fatMassKg;
   if (parsed.leanMassKg != null) clean.leanMassKg = parsed.leanMassKg;
   if (parsed.skeletalMuscleKg != null) clean.skeletalMuscleKg = parsed.skeletalMuscleKg;
-  if (parsed.totalBodyWaterL != null) clean.totalBodyWaterL = parsed.totalBodyWaterL;
+  if (parsed.totalBodyWaterL != null) {
+    clean.totalBodyWaterL = parsed.totalBodyWaterL;
+  } else if (parsed.bodyWaterPct != null && parsed.weightKg != null) {
+    clean.totalBodyWaterL = Math.round(parsed.weightKg * (parsed.bodyWaterPct / 100) * 10) / 10;
+  }
   if (parsed.visceralFatLevel != null) clean.visceralFatLevel = parsed.visceralFatLevel;
   if (parsed.boneMassKg != null) clean.boneMassKg = parsed.boneMassKg;
   if (parsed.bmrDeviceKcal != null) clean.bmrDeviceKcal = parsed.bmrDeviceKcal;
   if (parsed.phaseAngleDeg != null) clean.phaseAngleDeg = parsed.phaseAngleDeg;
+  if (parsed.resistanceOhm != null) clean.resistanceOhm = parsed.resistanceOhm;
   if (parsed.bmi != null) clean.bmi = parsed.bmi;
   if (parsed.whr != null) clean.whr = parsed.whr;
   if (parsed.segmentalData) {

@@ -779,6 +779,8 @@ export async function saveMeasurement(formData: FormData) {
       boneMassKg: numOrNull(formData.get("boneMassKg")),
       bmrDeviceKcal: numOrNull(formData.get("bmrDeviceKcal")),
       phaseAngleDeg: numOrNull(formData.get("phaseAngleDeg")),
+      resistanceOhm: numOrNull(formData.get("resistanceOhm")),
+      reactanceOhm: numOrNull(formData.get("reactanceOhm")),
       bmi,
       whr,
       whtr,

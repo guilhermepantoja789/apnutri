@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildShoppingList,
+  calculateBiaComposition,
   calculateBmi,
   calculateBmr,
   calculateBodyFat,
@@ -241,6 +242,111 @@ describe("Bioimpedance CSV Parser (InBody & Generic)", () => {
     expect(parsed).toHaveLength(1);
     expect(parsed[0].bmrDeviceKcal).toBe(1720.5);
     expect(parsed[0].deviceModel?.startsWith("=")).toBe(false);
+  });
+
+  it("parses OKOK International (PT-BR) CSV converting water/muscle % to L/kg and reading impedance", () => {
+    const csv = [
+      "Data da medição;Peso(kg);IMC;Gordura(%);Músculo(%);Umidade(%);Osso(kg);Gordura visceral;Metabolismo;Impedância",
+      "2026-12-20;70,0;23,4;22,0;44,0;56,0;2,8;6;1580;515",
+    ].join("\n");
+    const parsed = parseBiaCsv(csv);
+    expect(parsed).toHaveLength(1);
+    expect(parsed[0].deviceModel).toBe("B-Max BM-A15 / OKOK (CSV)");
+    expect(parsed[0].weightKg).toBe(70);
+    expect(parsed[0].bodyFatPct).toBe(22);
+    expect(parsed[0].fatMassKg).toBe(15.4);
+    expect(parsed[0].leanMassKg).toBe(54.6);
+    expect(parsed[0].skeletalMuscleKg).toBe(30.8);
+    expect(parsed[0].totalBodyWaterL).toBe(39.2);
+    expect(parsed[0].boneMassKg).toBe(2.8);
+    expect(parsed[0].visceralFatLevel).toBe(6);
+    expect(parsed[0].bmrDeviceKcal).toBe(1580);
+    expect(parsed[0].resistanceOhm).toBe(515);
+  });
+});
+
+describe("B-Max BM-A15 Clinical BIA Composition Engine (Sun et al. / Janssen)", () => {
+  it("computes full clinically consistent BIA metrics from weight + 50 kHz impedance (male & female)", () => {
+    const male = calculateBiaComposition({
+      weightKg: 75,
+      heightCm: 178,
+      ageYears: 30,
+      sex: "MALE",
+      impedanceOhm: 500,
+    });
+    expect(male.estimationMethod).toBe("BIA_IMPEDANCE");
+    expect(male.warnings).toHaveLength(0);
+    expect(male.bmi).toBe(23.7);
+    expect(male.leanMassKg).toBeCloseTo(57.8, 0);
+    expect(male.bodyFatPct).toBeCloseTo(22.9, 0);
+    expect(male.skeletalMuscleKg).toBeGreaterThan(28);
+    expect(male.totalBodyWaterL).toBeGreaterThan(38);
+    expect(male.boneMassKg).toBeGreaterThan(2);
+    expect(male.bmrDeviceKcal).toBeGreaterThan(1500);
+
+    const female = calculateBiaComposition({
+      weightKg: 62,
+      heightCm: 165,
+      ageYears: 28,
+      sex: "FEMALE",
+      impedanceOhm: 580,
+    });
+    expect(female.estimationMethod).toBe("BIA_IMPEDANCE");
+    expect(female.leanMassKg).toBeCloseTo(42.8, 0);
+    expect(female.bodyFatPct).toBeCloseTo(30.9, 0);
+    expect(female.skeletalMuscleKg).toBeGreaterThan(19);
+    expect(female.totalBodyWaterL).toBeGreaterThan(28);
+  });
+
+  it("does not fabricate BIA metrics when impedance is missing unless BMI fallback is opted in", () => {
+    const weightOnly = calculateBiaComposition({
+      weightKg: 70,
+      heightCm: 170,
+      ageYears: 32,
+      sex: "FEMALE",
+    });
+    expect(weightOnly.estimationMethod).toBe("WEIGHT_ONLY");
+    expect(weightOnly.weightKg).toBe(70);
+    expect(weightOnly.bmi).toBe(24.2);
+    expect(weightOnly.bodyFatPct).toBeUndefined();
+    expect(weightOnly.warnings.length).toBeGreaterThan(0);
+
+    const fallback = calculateBiaComposition({
+      weightKg: 70,
+      heightCm: 170,
+      ageYears: 32,
+      sex: "FEMALE",
+      allowBmiFallback: true,
+    });
+    expect(fallback.estimationMethod).toBe("BMI_FALLBACK");
+    expect(fallback.bodyFatPct).toBeGreaterThan(20);
+  });
+
+  it("preserves direct scale metrics from GATT 0x2A9C and warns on out-of-range impedance", () => {
+    const direct = calculateBiaComposition({
+      weightKg: 74,
+      heightCm: 178,
+      ageYears: 34,
+      sex: "MALE",
+      impedanceOhm: 512,
+      deviceMetrics: { bodyFatPct: 19.5, skeletalMuscleKg: 34.1, totalBodyWaterL: 43.2, bmrDeviceKcal: 1680 },
+    });
+    expect(direct.estimationMethod).toBe("DEVICE_DIRECT");
+    expect(direct.bodyFatPct).toBe(19.5);
+    expect(direct.skeletalMuscleKg).toBe(34.1);
+    expect(direct.totalBodyWaterL).toBe(43.2);
+    expect(direct.bmrDeviceKcal).toBe(1680);
+
+    const badImp = calculateBiaComposition({
+      weightKg: 74,
+      heightCm: 178,
+      ageYears: 34,
+      sex: "MALE",
+      impedanceOhm: 50, // wearing socks / electrode error
+    });
+    expect(badImp.estimationMethod).toBe("WEIGHT_ONLY");
+    expect(badImp.resistanceOhm).toBeUndefined();
+    expect(badImp.warnings[0]).toContain("faixa fisiológica");
   });
 });
 

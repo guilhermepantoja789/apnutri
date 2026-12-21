@@ -23,9 +23,11 @@ import {
 } from "lucide-react";
 import {
   ACTIVITY_FACTORS,
+  calculateBiaComposition,
   ENERGY_FORMULA_LABELS,
   PATIENT_REGION_OPTIONS,
   SKINFOLD_PROTOCOL_LABELS,
+  type BiologicalSex,
 } from "@apnutri/nutrition";
 import {
   createStructuredMealPlan,
@@ -111,7 +113,12 @@ export interface PatientChartData {
     bodyFatPct: number | null;
     leanMassKg: number | null;
     skeletalMuscleKg: number | null;
+    totalBodyWaterL: number | null;
+    visceralFatLevel: number | null;
+    boneMassKg: number | null;
+    bmrDeviceKcal: number | null;
     phaseAngleDeg: number | null;
+    resistanceOhm: number | null;
     reportFilePath: string | null;
   }>;
   charts: {
@@ -340,6 +347,8 @@ export function PatientChartClient({ data }: { data: PatientChartData }) {
     boneMassKg: null,
     bmrDeviceKcal: null,
     phaseAngleDeg: null,
+    resistanceOhm: null,
+    reactanceOhm: null,
     reportFilePath: null,
     segmentalData: null,
   });
@@ -349,6 +358,31 @@ export function PatientChartClient({ data }: { data: PatientChartData }) {
       ...prev,
       ...Object.fromEntries(Object.entries(extracted).filter(([, v]) => v !== undefined && v !== null)),
     }));
+  }
+
+  function recalculateFromImpedance() {
+    if (!biaValues.weightKg || !biaValues.heightCm || !biaValues.resistanceOhm) return;
+    try {
+      const comp = calculateBiaComposition({
+        weightKg: biaValues.weightKg,
+        heightCm: biaValues.heightCm,
+        ageYears: patient.ageYears,
+        sex: (patient.profile?.biologicalSex === "MALE" ? "MALE" : "FEMALE") as BiologicalSex,
+        impedanceOhm: biaValues.resistanceOhm,
+      });
+      mergeExtractedBia({
+        bodyFatPct: comp.bodyFatPct ?? null,
+        fatMassKg: comp.fatMassKg ?? null,
+        leanMassKg: comp.leanMassKg ?? null,
+        skeletalMuscleKg: comp.skeletalMuscleKg ?? null,
+        totalBodyWaterL: comp.totalBodyWaterL ?? null,
+        visceralFatLevel: comp.visceralFatLevel ?? null,
+        boneMassKg: comp.boneMassKg ?? null,
+        bmrDeviceKcal: comp.bmrDeviceKcal ?? null,
+      });
+    } catch {
+      /* ignore out-of-range manual entry */
+    }
   }
 
   function numInputVal(v: number | null | undefined): string {
@@ -994,13 +1028,28 @@ export function PatientChartClient({ data }: { data: PatientChartData }) {
                   >
                     <div>
                       <p className="font-semibold text-[var(--ink)]">
-                        {m.recordedAtLabel} · [{m.source}] {m.protocol || m.deviceModel || ""}
+                        {m.recordedAtLabel} · [
+                        {m.source === "WEB_BLUETOOTH"
+                          ? "Balança BLE"
+                          : m.source === "INBODY_CSV"
+                            ? "CSV BIA"
+                            : m.source === "BIA_REPORT_AI"
+                              ? "Laudo IA"
+                              : m.source === "WITHINGS"
+                                ? "Withings"
+                                : "Manual"}
+                        ] {m.protocol || m.deviceModel || ""}
                       </p>
                       <p className="mt-0.5 text-[var(--muted)]">
                         {m.weightKg ?? "-"} kg · IMC {m.bmi ?? "-"} · %G {m.bodyFatPct ?? "-"}% · MLG{" "}
                         {m.leanMassKg ?? "-"} kg
-                        {m.skeletalMuscleKg ? ` · MME ${m.skeletalMuscleKg} kg` : ""}
-                        {m.phaseAngleDeg ? ` · AF ${m.phaseAngleDeg}°` : ""}
+                        {m.skeletalMuscleKg != null ? ` · MME ${m.skeletalMuscleKg} kg` : ""}
+                        {m.totalBodyWaterL != null ? ` · Água ${m.totalBodyWaterL} L` : ""}
+                        {m.visceralFatLevel != null ? ` · Visceral ${m.visceralFatLevel}` : ""}
+                        {m.boneMassKg != null ? ` · Óssea ${m.boneMassKg} kg` : ""}
+                        {m.bmrDeviceKcal != null ? ` · TMB ${Math.round(m.bmrDeviceKcal)} kcal` : ""}
+                        {m.resistanceOhm != null ? ` · ${m.resistanceOhm} Ω` : ""}
+                        {m.phaseAngleDeg != null ? ` · AF ${m.phaseAngleDeg}°` : ""}
                       </p>
                     </div>
                     {m.reportFilePath && (
@@ -1338,13 +1387,22 @@ export function PatientChartClient({ data }: { data: PatientChartData }) {
         description="Importe CSV/laudo por IA ou preencha manualmente medidas, dobras e bioimpedância."
       >
         <div className="space-y-4">
-          <BioimpedanceTools patientId={patient.id} onExtracted={mergeExtractedBia} />
+          <BioimpedanceTools
+            patientId={patient.id}
+            patientContext={{
+              heightCm: biaValues.heightCm,
+              ageYears: patient.ageYears,
+              biologicalSex: patient.profile?.biologicalSex,
+            }}
+            onExtracted={mergeExtractedBia}
+          />
 
           <form action={saveMeasurement} onSubmit={() => setMeasureOpen(false)} className="space-y-4">
             <input type="hidden" name="patientId" value={patient.id} />
             <input type="hidden" name="source" value={biaValues.source || "MANUAL"} />
             <input type="hidden" name="deviceModel" value={biaValues.deviceModel || ""} />
             <input type="hidden" name="reportFilePath" value={biaValues.reportFilePath || ""} />
+            <input type="hidden" name="reactanceOhm" value={numInputVal(biaValues.reactanceOhm)} />
             <input
               type="hidden"
               name="segmentalData"
@@ -1408,9 +1466,20 @@ export function PatientChartClient({ data }: { data: PatientChartData }) {
             </div>
 
             <div className="space-y-2">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--muted)]">
-                Bioimpedância
-              </p>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--muted)]">
+                  Bioimpedância
+                </p>
+                {biaValues.weightKg && biaValues.heightCm && biaValues.resistanceOhm ? (
+                  <button
+                    type="button"
+                    onClick={recalculateFromImpedance}
+                    className="btn btn-outline btn-sm !h-7 !text-[11px]"
+                  >
+                    Recalcular BIA ({biaValues.resistanceOhm} Ω)
+                  </button>
+                ) : null}
+              </div>
               <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
                 <input
                   className="input"
@@ -1491,6 +1560,15 @@ export function PatientChartClient({ data }: { data: PatientChartData }) {
                   value={numInputVal(biaValues.bmrDeviceKcal)}
                   onChange={(e) =>
                     setBiaValues((p) => ({ ...p, bmrDeviceKcal: e.target.value ? Number(e.target.value) : null }))
+                  }
+                />
+                <input
+                  className="input"
+                  name="resistanceOhm"
+                  placeholder="Impedância (Ω)"
+                  value={numInputVal(biaValues.resistanceOhm)}
+                  onChange={(e) =>
+                    setBiaValues((p) => ({ ...p, resistanceOhm: e.target.value ? Number(e.target.value) : null }))
                   }
                 />
               </div>

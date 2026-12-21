@@ -54,6 +54,7 @@ export async function POST(req: NextRequest) {
           boneMassKg: r.boneMassKg ?? null,
           bmrDeviceKcal: r.bmrDeviceKcal ?? null,
           phaseAngleDeg: r.phaseAngleDeg ?? null,
+          resistanceOhm: r.resistanceOhm ?? null,
           waistCm: r.waistCm ?? null,
           hipCm: r.hipCm ?? null,
           bmi: r.bmi ?? null,
