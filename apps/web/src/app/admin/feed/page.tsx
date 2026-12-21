@@ -1,90 +1,127 @@
-import { Newspaper, Trash2 } from "lucide-react";
 import { AdminShell } from "@/components/admin-shell";
-import { EmptyState, PageHeader, StatusBadge } from "@/components/admin/ui";
 import { prisma } from "@apnutri/db";
 import { requireStaff } from "@/lib/session";
-import { deleteFeedPost, toggleFeedCommentHidden } from "@/app/admin/actions";
-import { FEED_KIND_LABELS } from "@/lib/admin-labels";
-import { NewFeedPostButton } from "./ui";
+import { getLocalDateKey, type MealSlotKey } from "@/lib/dish-feed";
+import { AdminFeedStudio, type AdminSerializedFeedPost } from "./ui";
 
 export const dynamic = "force-dynamic";
 
 export default async function AdminFeedPage() {
   await requireStaff();
+
   const posts = await prisma.feedPost.findMany({
     include: {
-      reactions: true,
-      bookmarks: true,
-      comments: { include: { user: { select: { name: true } } }, orderBy: { createdAt: "desc" } },
+      author: { select: { name: true } },
+      ingredients: {
+        orderBy: { sortOrder: "asc" },
+        include: {
+          food: {
+            select: {
+              id: true,
+              name: true,
+              imagePath: true,
+              category: true,
+              energyKcal: true,
+              proteinG: true,
+              carbsG: true,
+              fatG: true,
+              fiberG: true,
+              sodiumMg: true,
+              sugarG: true,
+              saturatedFatG: true,
+              measures: {
+                orderBy: [{ isDefault: "desc" }, { grams: "asc" }],
+                select: { id: true, label: true, grams: true, isDefault: true },
+              },
+            },
+          },
+          measure: { select: { id: true, label: true, grams: true } },
+        },
+      },
+      reactions: { select: { id: true } },
+      bookmarks: { select: { id: true } },
+      comments: {
+        include: { user: { select: { name: true } } },
+        orderBy: { createdAt: "desc" },
+      },
     },
-    orderBy: [{ pinned: "desc" }, { createdAt: "desc" }],
+    orderBy: [{ archived: "asc" }, { pinned: "desc" }, { createdAt: "desc" }],
   });
+
+  const serialized: AdminSerializedFeedPost[] = posts.map((p) => ({
+    id: p.id,
+    title: p.title,
+    bodyMd: p.bodyMd,
+    kind: p.kind,
+    mealSlot: (p.mealSlot as MealSlotKey | null) ?? null,
+    coverPath: p.coverPath ?? null,
+    videoUrl: p.videoUrl ?? null,
+    pinned: p.pinned,
+    published: p.published,
+    archived: p.archived,
+    portionLabel: p.portionLabel ?? null,
+    servings: p.servings ?? 1,
+    prepTimeMin: p.prepTimeMin ?? null,
+    totalGrams: p.totalGrams ?? null,
+    energyKcal: p.energyKcal ?? null,
+    proteinG: p.proteinG ?? null,
+    carbsG: p.carbsG ?? null,
+    fatG: p.fatG ?? null,
+    fiberG: p.fiberG ?? null,
+    sodiumMg: p.sodiumMg ?? null,
+    sugarG: p.sugarG ?? null,
+    saturatedFatG: p.saturatedFatG ?? null,
+    tags: p.tags ?? [],
+    authorName: p.author?.name ?? null,
+    createdAt: p.createdAt.toISOString(),
+    createdAtLabel: p.createdAt.toLocaleDateString("pt-BR"),
+    reactionsCount: p.reactions.length,
+    bookmarksCount: p.bookmarks.length,
+    ingredients: p.ingredients.map((ing) => ({
+      id: ing.id,
+      foodId: ing.foodId ?? null,
+      measureId: ing.measureId ?? null,
+      label: ing.label,
+      measureLabel: ing.measureLabel ?? ing.measure?.label ?? null,
+      quantity: ing.quantity,
+      grams: ing.grams,
+      energyKcal: ing.energyKcal,
+      proteinG: ing.proteinG,
+      carbsG: ing.carbsG,
+      fatG: ing.fatG,
+      fiberG: ing.fiberG,
+      sodiumMg: ing.sodiumMg ?? null,
+      sugarG: ing.sugarG ?? null,
+      saturatedFatG: ing.saturatedFatG ?? null,
+      foodImagePath: ing.food?.imagePath ?? null,
+      foodCategory: ing.food?.category ?? null,
+      per100g: ing.food
+        ? {
+            energyKcal: ing.food.energyKcal,
+            proteinG: ing.food.proteinG,
+            carbsG: ing.food.carbsG,
+            fatG: ing.food.fatG,
+            fiberG: ing.food.fiberG,
+            sodiumMg: ing.food.sodiumMg ?? null,
+            sugarG: ing.food.sugarG ?? null,
+            saturatedFatG: ing.food.saturatedFatG ?? null,
+          }
+        : null,
+      measures: ing.food?.measures ?? [],
+    })),
+    comments: p.comments.map((c) => ({
+      id: c.id,
+      authorName: c.user.name,
+      body: c.body,
+      hidden: c.hidden,
+    })),
+  }));
+
+  const todayDateKey = getLocalDateKey();
 
   return (
     <AdminShell>
-      <PageHeader
-        title="Feed da Clínica"
-        description="Publique dicas nutricionais, receitas práticas, vídeos curtos e avisos para todos os pacientes."
-        breadcrumbs={[{ label: "Painel", href: "/admin" }, { label: "Feed" }]}
-        actions={<NewFeedPostButton />}
-      />
-
-      {posts.length === 0 ? (
-        <EmptyState
-          icon={<Newspaper className="h-6 w-6" />}
-          title="Nenhuma publicação no feed ainda"
-          description="Clique em Nova publicação no topo para manter os pacientes engajados entre as consultas."
-        />
-      ) : (
-        <div className="space-y-4">
-          {posts.map((p) => (
-            <div key={p.id} className="card space-y-3 p-5">
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <div className="space-y-1">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <StatusBadge tone="info">{FEED_KIND_LABELS[p.kind] || p.kind}</StatusBadge>
-                    {p.pinned && <StatusBadge tone="warning">Fixado</StatusBadge>}
-                  </div>
-                  <h3 className="font-heading text-2xl">{p.title}</h3>
-                  <p className="text-xs text-[var(--muted)]">
-                    {p.createdAt.toLocaleDateString("pt-BR")} · {p.reactions.length} curtida(s) · {p.bookmarks.length}{" "}
-                    salvo(s) · {p.comments.length} comentário(s)
-                  </p>
-                </div>
-                <form action={deleteFeedPost}>
-                  <input type="hidden" name="id" value={p.id} />
-                  <button type="submit" className="btn btn-ghost btn-sm !text-rose-700">
-                    <Trash2 className="h-3.5 w-3.5" />
-                    Excluir
-                  </button>
-                </form>
-              </div>
-
-              <p className="whitespace-pre-wrap text-sm">{p.bodyMd}</p>
-
-              {p.comments.length > 0 && (
-                <div className="space-y-2 border-t border-[color-mix(in_oklab,var(--ink)_7%,transparent)] pt-3">
-                  <p className="text-xs font-semibold text-[var(--muted)]">Moderação de comentários</p>
-                  {p.comments.map((c) => (
-                    <div key={c.id} className="flex items-center justify-between gap-2 text-xs">
-                      <span className={c.hidden ? "line-through opacity-50" : ""}>
-                        <strong>{c.user.name}:</strong> {c.body}
-                      </span>
-                      <form action={toggleFeedCommentHidden}>
-                        <input type="hidden" name="id" value={c.id} />
-                        <input type="hidden" name="hidden" value={c.hidden ? "false" : "true"} />
-                        <button type="submit" className="font-semibold text-[var(--brand)] hover:underline">
-                          {c.hidden ? "Restaurar" : "Ocultar"}
-                        </button>
-                      </form>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          ))}
-        </div>
-      )}
+      <AdminFeedStudio initialPosts={serialized} todayDateKey={todayDateKey} />
     </AdminShell>
   );
 }

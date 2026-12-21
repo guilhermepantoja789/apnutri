@@ -101,7 +101,7 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { href: "/admin/alimentos", label: "Alimentos", icon: Apple },
       { href: "/admin/templates", label: "Templates", icon: BookOpen },
-      { href: "/admin/feed", label: "Feed da Clínica", icon: Newspaper },
+      { href: "/admin/feed", label: "Feed & Cardápio", icon: Newspaper },
       { href: "/admin/comunidade", label: "Comunidade", icon: Trophy },
       { href: "/admin/fluxos", label: "Fluxos (Bot)", icon: Workflow, adminOnly: true },
     ],

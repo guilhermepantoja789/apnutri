@@ -49,6 +49,7 @@ export const MODALITY_META: Record<string, StatusMeta> = {
 };
 
 export const FEED_KIND_LABELS: Record<string, string> = {
+  DISH: "Prato recomendado",
   TIP: "Dica nutricional",
   RECIPE: "Receita prática",
   VIDEO: "Vídeo curto",

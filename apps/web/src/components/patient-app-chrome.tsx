@@ -58,7 +58,7 @@ const ROUTE_META: Array<{ match: string; exact?: boolean; title: string; isRootT
   { match: "/conta/anamnese", title: "Anamnese" },
   { match: "/conta/acompanhamento", title: "Acompanhamento" },
   { match: "/conta/pagamentos", title: "Pagamentos Pix" },
-  { match: "/conta/feed", title: "Feed da Clínica" },
+  { match: "/conta/feed", title: "Cardápio & Feed" },
   { match: "/conta/comunidade", title: "Comunidade" },
   { match: "/conta/dados", title: "Meus Dados & LGPD" },
 ];
@@ -103,7 +103,7 @@ const DESKTOP_GROUPS: Array<{ title: string; items: MenuEntry[] }> = [
   {
     title: "Clínica & Conta",
     items: [
-      { href: "/conta/feed", label: "Feed da Clínica", icon: Newspaper },
+      { href: "/conta/feed", label: "Cardápio & Feed", icon: Newspaper },
       { href: "/conta/comunidade", label: "Comunidade", icon: Users },
       { href: "/conta/dados", label: "Dados & Privacidade", icon: ShieldCheck },
     ],
@@ -118,7 +118,7 @@ const SHEET_QUICK_TILES: MenuEntry[] = [
 ];
 
 const SHEET_MORE_LIST: MenuEntry[] = [
-  { href: "/conta/feed", label: "Feed da Clínica", sub: "Dicas, receitas e avisos", icon: Newspaper },
+  { href: "/conta/feed", label: "Cardápio & Feed", sub: "Pratos recomendados, dicas e receitas", icon: Newspaper },
   { href: "/conta/comunidade", label: "Comunidade & Desafios", sub: "Check-ins e conquistas", icon: Users },
   { href: "/conta/anamnese", label: "Anamnese", sub: "Questionário de saúde", icon: ClipboardList },
   { href: "/conta/acompanhamento", label: "Acompanhamento", sub: "Formulários pós-consulta", icon: CheckCircle2, badge: "followup" },

@@ -4,6 +4,7 @@ import {
   AppointmentStatus,
   BiologicalSex,
   buildPixPayload,
+  FoodLogSource,
   getAvailableSlots,
   isSlotAvailable,
   isSlotBlockingStatus,
@@ -11,6 +12,7 @@ import {
   PaymentStatus,
   prisma,
 } from "@apnutri/db";
+import { MEAL_SLOT_MAP, type MealSlotKey } from "@/lib/dish-feed";
 import { normalizeBrazilRegion } from "@apnutri/nutrition";
 import { requirePatient } from "@/lib/session";
 import { getSettings } from "@/lib/settings";
@@ -351,6 +353,7 @@ export async function toggleFeedReaction(formData: FormData) {
   if (existing) await prisma.feedReaction.delete({ where: { id: existing.id } });
   else await prisma.feedReaction.create({ data: { postId, userId: session.user.id } });
   revalidatePath("/conta/feed");
+  revalidatePath("/conta");
 }
 
 export async function toggleFeedBookmark(formData: FormData) {
@@ -362,6 +365,7 @@ export async function toggleFeedBookmark(formData: FormData) {
   if (existing) await prisma.feedBookmark.delete({ where: { id: existing.id } });
   else await prisma.feedBookmark.create({ data: { postId, userId: session.user.id } });
   revalidatePath("/conta/feed");
+  revalidatePath("/conta");
 }
 
 export async function addFeedComment(formData: FormData) {
@@ -371,6 +375,67 @@ export async function addFeedComment(formData: FormData) {
   if (!body) return;
   await prisma.feedComment.create({ data: { postId, userId: session.user.id, body } });
   revalidatePath("/conta/feed");
+}
+
+export async function logRecommendedDishToDiary(
+  postId: string,
+): Promise<{ ok: boolean; message: string }> {
+  try {
+    const session = await requirePatient();
+    const post = await prisma.feedPost.findFirst({
+      where: { id: postId, published: true, archived: false },
+      select: {
+        id: true,
+        title: true,
+        mealSlot: true,
+        coverPath: true,
+        portionLabel: true,
+        totalGrams: true,
+        energyKcal: true,
+        proteinG: true,
+        carbsG: true,
+        fatG: true,
+        fiberG: true,
+      },
+    });
+    if (!post) {
+      return { ok: false, message: "Prato não encontrado ou indisponível no momento." };
+    }
+
+    const slotMeta =
+      post.mealSlot && post.mealSlot in MEAL_SLOT_MAP
+        ? MEAL_SLOT_MAP[post.mealSlot as MealSlotKey]
+        : null;
+    const mealName = slotMeta?.diaryMealName || "Refeição";
+
+    await prisma.foodLogEntry.create({
+      data: {
+        patientId: session.user.id,
+        loggedAt: new Date(),
+        mealName,
+        customLabel: post.portionLabel ? `${post.title} (${post.portionLabel})` : post.title,
+        quantity: 1,
+        grams: post.totalGrams && post.totalGrams > 0 ? post.totalGrams : 100,
+        energyKcal: post.energyKcal ?? 0,
+        proteinG: post.proteinG ?? 0,
+        carbsG: post.carbsG ?? 0,
+        fatG: post.fatG ?? 0,
+        fiberG: post.fiberG ?? 0,
+        photoPath: post.coverPath || null,
+        source: FoodLogSource.PLAN,
+        confirmed: true,
+        notes: "Registrado do Cardápio de Recomendações",
+      },
+    });
+
+    revalidatePath("/conta");
+    revalidatePath("/conta/diario");
+    revalidatePath("/conta/feed");
+    return { ok: true, message: `"${post.title}" registrado em ${mealName}!` };
+  } catch (err) {
+    console.error("[logRecommendedDishToDiary]", err);
+    return { ok: false, message: "Não foi possível registrar no diário agora." };
+  }
 }
 
 export async function joinChallenge(formData: FormData) {

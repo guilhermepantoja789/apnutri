@@ -98,11 +98,17 @@ async function patientOwnsFile(userId: string, folder: string, filename: string)
     return Boolean(post);
   }
   if (folder === "feed") {
-    const post = await prisma.feedPost.findFirst({
-      where: { coverPath: { in: candidates } },
-      select: { id: true },
-    });
-    return Boolean(post);
+    const [post, loggedDish] = await Promise.all([
+      prisma.feedPost.findFirst({
+        where: { coverPath: { in: candidates }, published: true, archived: false },
+        select: { id: true },
+      }),
+      prisma.foodLogEntry.findFirst({
+        where: { patientId: userId, photoPath: { in: candidates } },
+        select: { id: true },
+      }),
+    ]);
+    return Boolean(post || loggedDish);
   }
   return false;
 }

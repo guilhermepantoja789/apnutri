@@ -5,7 +5,6 @@ import {
   CalendarDays,
   CalendarPlus,
   TrendingUp,
-  Newspaper,
   QrCode,
   MessageCircle,
   ArrowRight,
@@ -25,9 +24,16 @@ import { FoodCollageStrip, MacroSplitBar, ProgressRing } from "@/components/visu
 import { OptimizedImage } from "@/components/optimized-image";
 import { requirePatient } from "@/lib/session";
 import { activeMealPlanWhere } from "@/lib/meal-plans";
+import {
+  buildDailyRecommendationMenu,
+  getCurrentMealSlot,
+  getLocalDateKey,
+  type MealSlotKey,
+} from "@/lib/dish-feed";
 import { prisma, formatWhen } from "@apnutri/db";
 
 const FEED_KIND_META: Record<string, { label: string; badgeClass: string; Icon: typeof Sparkles }> = {
+  DISH: { label: "Prato", badgeClass: "bg-emerald-50 text-emerald-800", Icon: UtensilsCrossed },
   RECIPE: { label: "Receita", badgeClass: "bg-emerald-50 text-emerald-800", Icon: ChefHat },
   TIP: { label: "Dica", badgeClass: "bg-amber-50 text-amber-800", Icon: Sparkles },
   VIDEO: { label: "Vídeo", badgeClass: "bg-sky-50 text-sky-800", Icon: PlayCircle },
@@ -47,8 +53,18 @@ export default async function ContaHome() {
   const startOfDay = new Date(now);
   startOfDay.setHours(0, 0, 0, 0);
 
-  const [currentUser, nextConfirmed, nextRequested, plan, todayLogs, todayWater, latestPost, thread, pendingPixCount] =
-    await Promise.all([
+  const [
+    currentUser,
+    nextConfirmed,
+    nextRequested,
+    plan,
+    todayLogs,
+    todayWater,
+    latestPost,
+    activeDishes,
+    thread,
+    pendingPixCount,
+  ] = await Promise.all([
       prisma.user.findUnique({
         where: { id: session.user.id },
         select: { lgpdConsentAt: true },
@@ -100,8 +116,30 @@ export default async function ContaHome() {
         _sum: { amountMl: true },
       }),
       prisma.feedPost.findFirst({
-        where: { published: true },
+        where: { published: true, archived: false, kind: { not: "DISH" } },
         orderBy: [{ pinned: "desc" }, { createdAt: "desc" }],
+      }),
+      prisma.feedPost.findMany({
+        where: { kind: "DISH", published: true, archived: false },
+        select: {
+          id: true,
+          kind: true,
+          title: true,
+          mealSlot: true,
+          coverPath: true,
+          pinned: true,
+          published: true,
+          archived: true,
+          energyKcal: true,
+          proteinG: true,
+          carbsG: true,
+          fatG: true,
+          prepTimeMin: true,
+          portionLabel: true,
+          createdAt: true,
+        },
+        orderBy: [{ pinned: "desc" }, { createdAt: "desc" }],
+        take: 60,
       }),
       prisma.directThread.findUnique({ where: { patientId: session.user.id } }),
       prisma.appointment.count({
@@ -186,6 +224,15 @@ export default async function ContaHome() {
     null;
 
   const latestKind = latestPost ? FEED_KIND_META[latestPost.kind] || FEED_KIND_META.TIP : null;
+
+  const todayDateKey = getLocalDateKey(now);
+  const currentMealSlot = getCurrentMealSlot(now);
+  const dailyDishHighlights = buildDailyRecommendationMenu(
+    activeDishes.map((d) => ({ ...d, mealSlot: d.mealSlot as MealSlotKey | null })),
+    todayDateKey,
+  )
+    .filter((entry) => entry.featured !== null)
+    .sort((a, b) => Number(b.slot === currentMealSlot) - Number(a.slot === currentMealSlot));
 
   return (
     <PatientShell>
@@ -342,12 +389,77 @@ export default async function ContaHome() {
           </section>
         )}
 
+        {/* Daily Dish Recommendations Visual Showcase */}
+        {dailyDishHighlights.length > 0 && (
+          <section className="space-y-2.5">
+            <div className="flex items-center justify-between px-0.5">
+              <div className="flex items-center gap-1.5">
+                <ChefHat className="h-4 w-4 text-[var(--brand)]" />
+                <h2 className="font-heading text-lg text-[var(--ink)]">Recomendações de pratos hoje</h2>
+              </div>
+              <Link href="/conta/feed" className="text-xs font-semibold text-[var(--brand)] hover:underline">
+                Ver cardápio
+              </Link>
+            </div>
+            <div className="no-scrollbar flex gap-3 overflow-x-auto pb-1">
+              {dailyDishHighlights.map(({ slot, meta, featured }, idx) => {
+                const dish = featured!;
+                const isNow = slot === currentMealSlot;
+                return (
+                  <Link
+                    key={slot}
+                    href={`/conta/feed?refeicao=${slot}&prato=${dish.id}`}
+                    className="card card-interactive w-52 shrink-0 overflow-hidden sm:w-56"
+                  >
+                    <div className="relative aspect-[4/3] w-full bg-[var(--paper)]">
+                      {dish.coverPath ? (
+                        <OptimizedImage
+                          src={dish.coverPath}
+                          alt={dish.title}
+                          width={400}
+                          fit="cover"
+                          priority={idx < 2}
+                          className="h-full w-full"
+                        />
+                      ) : (
+                        <div
+                          className={`flex h-full w-full items-center justify-center bg-gradient-to-br ${meta.gradientClass}`}
+                        >
+                          <ChefHat className="h-7 w-7 text-[var(--brand)]/70" />
+                        </div>
+                      )}
+                      <span className="glass-badge pointer-events-none absolute left-2 top-2 inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-semibold">
+                        {isNow && <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />}
+                        {isNow ? `Agora · ${meta.shortLabel}` : meta.shortLabel}
+                      </span>
+                      {dish.energyKcal != null && (
+                        <span className="glass-badge pointer-events-none absolute bottom-2 left-2 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold tabular-nums">
+                          <Flame className="h-3 w-3 text-amber-300" />
+                          {Math.round(dish.energyKcal)} kcal
+                        </span>
+                      )}
+                    </div>
+                    <div className="space-y-1 px-3 py-2.5">
+                      <p className="line-clamp-1 text-xs font-semibold text-[var(--ink)]">{dish.title}</p>
+                      <p className="text-[11px] tabular-nums text-[var(--muted)]">
+                        {dish.proteinG != null || dish.carbsG != null || dish.fatG != null
+                          ? `P ${dish.proteinG ?? 0}g · C ${dish.carbsG ?? 0}g · G ${dish.fatG ?? 0}g`
+                          : dish.portionLabel || "Toque para ver ficha"}
+                      </p>
+                    </div>
+                  </Link>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
         {/* Fast 4-tile Shortcuts */}
         <div className="grid grid-cols-4 gap-2 sm:gap-3">
           {[
             { href: "/conta/evolucao", label: "Evolução", icon: TrendingUp, tint: "bg-emerald-50 text-emerald-700" },
             { href: "/conta/agenda", label: "Agendar", icon: CalendarPlus, tint: "bg-amber-50 text-amber-700" },
-            { href: "/conta/feed", label: "Feed", icon: Newspaper, tint: "bg-sky-50 text-sky-700" },
+            { href: "/conta/feed", label: "Cardápio", icon: ChefHat, tint: "bg-sky-50 text-sky-700" },
             { href: "/conta/pagamentos", label: "Pix", icon: QrCode, tint: "bg-violet-50 text-violet-700" },
           ].map((tile) => {
             const Icon = tile.icon;

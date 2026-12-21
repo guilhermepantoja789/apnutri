@@ -1,4 +1,5 @@
-import { Trophy, Users, Check, HeartHandshake } from "lucide-react";
+import Link from "next/link";
+import { Trophy, Users, Check, HeartHandshake, ChefHat, ChevronRight } from "lucide-react";
 import { PatientShell } from "@/components/patient-shell";
 import { CHALLENGE_KIND_LABELS, getInitials } from "@/lib/admin-labels";
 import { requirePatient } from "@/lib/session";
@@ -44,6 +45,27 @@ export default async function ComunidadePage() {
             Participe de desafios coletivos e compartilhe conquistas com privacidade (seu apelido é configurável).
           </p>
         </div>
+
+        {/* Visual cross-link to Daily Dish Menu & Feed */}
+        <Link
+          href="/conta/feed"
+          className="card card-interactive flex items-center justify-between gap-3 bg-gradient-to-r from-[color-mix(in_oklab,var(--brand)_10%,var(--surface))] to-[var(--surface)] p-4"
+        >
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--brand)] text-white shadow-xs">
+              <ChefHat className="h-5 w-5" />
+            </div>
+            <div className="min-w-0">
+              <p className="font-heading text-lg leading-tight text-[var(--ink)]">
+                Cardápio & Feed de Pratos de Hoje
+              </p>
+              <p className="truncate text-xs text-[var(--muted)]">
+                Veja sugestões visuais para cada refeição com ficha nutricional completa
+              </p>
+            </div>
+          </div>
+          <ChevronRight className="h-5 w-5 shrink-0 text-[var(--brand)]" />
+        </Link>
 
         {/* Active challenges */}
         {challenges.length > 0 && (

@@ -102,10 +102,20 @@ enum DirectMessageType {
 }
 
 enum FeedPostKind {
+  DISH
   TIP
   RECIPE
   VIDEO
   NOTICE
+}
+
+enum MealSlot {
+  BREAKFAST
+  MORNING_SNACK
+  LUNCH
+  AFTERNOON_SNACK
+  DINNER
+  SUPPER
 }
 
 enum ChallengeKind {
@@ -518,6 +528,7 @@ model Food {
   mealItems           MealItem[]
   substitutions       MealItemSubstitution[]
   foodLogs            FoodLogEntry[]
+  feedIngredients     FeedPostIngredient[]
   createdAt           DateTime               @default(now())
   updatedAt           DateTime               @updatedAt
 
@@ -536,9 +547,10 @@ model HouseholdMeasure {
   grams         Float
   isDefault     Boolean                @default(false)
   source        String                 @default("IBGE")
-  mealItems     MealItem[]
-  substitutions MealItemSubstitution[]
-  foodLogs      FoodLogEntry[]
+  mealItems       MealItem[]
+  substitutions   MealItemSubstitution[]
+  foodLogs        FoodLogEntry[]
+  feedIngredients FeedPostIngredient[]
 
   @@index([foodId])
 }
@@ -698,23 +710,66 @@ model DirectMessage {
 }
 
 model FeedPost {
-  id        String         @id @default(cuid())
-  authorId  String
-  author    User           @relation(fields: [authorId], references: [id], onDelete: Cascade)
-  title     String
-  bodyMd    String
-  kind      FeedPostKind   @default(TIP)
-  coverPath String?
-  videoUrl  String?
-  pinned    Boolean        @default(false)
-  published Boolean        @default(true)
-  reactions FeedReaction[]
-  bookmarks FeedBookmark[]
-  comments  FeedComment[]
-  createdAt DateTime       @default(now())
-  updatedAt DateTime       @updatedAt
+  id            String               @id @default(cuid())
+  authorId      String
+  author        User                 @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  title         String
+  bodyMd        String
+  kind          FeedPostKind         @default(TIP)
+  mealSlot      MealSlot?
+  coverPath     String?
+  videoUrl      String?
+  pinned        Boolean              @default(false)
+  published     Boolean              @default(true)
+  archived      Boolean              @default(false)
+  portionLabel  String?
+  servings      Int?                 @default(1)
+  prepTimeMin   Int?
+  totalGrams    Float?
+  energyKcal    Float?
+  proteinG      Float?
+  carbsG        Float?
+  fatG          Float?
+  fiberG        Float?
+  sodiumMg      Float?
+  sugarG        Float?
+  saturatedFatG Float?
+  tags          String[]             @default([])
+  ingredients   FeedPostIngredient[]
+  reactions     FeedReaction[]
+  bookmarks     FeedBookmark[]
+  comments      FeedComment[]
+  createdAt     DateTime             @default(now())
+  updatedAt     DateTime             @updatedAt
 
   @@index([published, pinned, createdAt])
+  @@index([kind, published, archived, mealSlot])
+}
+
+model FeedPostIngredient {
+  id            String            @id @default(cuid())
+  postId        String
+  post          FeedPost          @relation(fields: [postId], references: [id], onDelete: Cascade)
+  foodId        String?
+  food          Food?             @relation(fields: [foodId], references: [id], onDelete: SetNull)
+  measureId     String?
+  measure       HouseholdMeasure? @relation(fields: [measureId], references: [id], onDelete: SetNull)
+  label         String
+  measureLabel  String?
+  quantity      Float             @default(1)
+  grams         Float             @default(100)
+  energyKcal    Float             @default(0)
+  proteinG      Float             @default(0)
+  carbsG        Float             @default(0)
+  fatG          Float             @default(0)
+  fiberG        Float             @default(0)
+  sodiumMg      Float?
+  sugarG        Float?
+  saturatedFatG Float?
+  sortOrder     Int               @default(0)
+
+  @@index([postId, sortOrder])
+  @@index([foodId])
 }
 
 model FeedReaction {

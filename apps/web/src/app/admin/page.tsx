@@ -74,13 +74,13 @@ export default async function AdminHome() {
         { href: "/admin/setup", label: "Verificar Setup & Saúde", sub: "Banco, Redis, IA, canais", icon: ShieldCheck },
         { href: "/admin/usuarios", label: "Gerenciar Usuários", sub: "Contas, papéis, sessões", icon: Users },
         { href: "/admin/pix", label: "Configurar Pix", sub: "Chave e QR Code EMV", icon: QrCode },
-        { href: "/admin/feed", label: "Publicar no Feed", sub: "Dicas e avisos aos pacientes", icon: Newspaper },
+        { href: "/admin/feed", label: "Feed & Cardápio", sub: "Acervo de pratos e dicas", icon: Newspaper },
       ]
     : [
         { href: "/admin/agenda", label: "Abrir Agenda", sub: "Consultas e confirmações", icon: CalendarDays },
         { href: "/admin/pacientes", label: "Prontuários", sub: "Medidas, metas e planos", icon: Stethoscope },
         { href: "/admin/mensagens", label: "Mensagens 1:1", sub: "Responder pacientes", icon: MessageSquare },
-        { href: "/admin/feed", label: "Publicar no Feed", sub: "Dicas e avisos aos pacientes", icon: Newspaper },
+        { href: "/admin/feed", label: "Feed & Cardápio", sub: "Acervo de pratos e dicas", icon: Newspaper },
       ];
 
   return (

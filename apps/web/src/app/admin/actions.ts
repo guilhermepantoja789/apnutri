@@ -33,6 +33,7 @@ import { randomBytes } from "crypto";
 import { sanitizePixEmvText, timeStringToMinutes } from "@/lib/admin-labels";
 import type { ActionState } from "@/components/admin/form-controls";
 import { getSettings } from "@/lib/settings";
+import { deleteUploadFile } from "@/lib/uploads";
 import {
   DEFAULT_PRIVACY_PATH,
   DEFAULT_TERMS_PATH,
@@ -1109,9 +1110,21 @@ export async function saveFeedPost(formData: FormData) {
 
 export async function deleteFeedPost(formData: FormData) {
   await staff();
-  await prisma.feedPost.delete({ where: { id: String(formData.get("id")) } });
+  const id = String(formData.get("id"));
+  const existing = await prisma.feedPost.findUnique({ where: { id }, select: { coverPath: true } });
+  await prisma.feedPost.delete({ where: { id } });
+  if (existing?.coverPath) {
+    const [otherPost, diaryRef] = await Promise.all([
+      prisma.feedPost.findFirst({ where: { coverPath: existing.coverPath }, select: { id: true } }),
+      prisma.foodLogEntry.findFirst({ where: { photoPath: existing.coverPath }, select: { id: true } }),
+    ]);
+    if (!otherPost && !diaryRef) {
+      await deleteUploadFile(existing.coverPath, "feed");
+    }
+  }
   revalidatePath("/admin/feed");
   revalidatePath("/conta/feed");
+  revalidatePath("/conta");
 }
 
 export async function toggleFeedCommentHidden(formData: FormData) {
