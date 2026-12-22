@@ -14,11 +14,13 @@ import {
   prisma,
 } from "@apnutri/db";
 import {
+  calculateBiaComposition,
   calculateBmi,
   calculateBodyFat,
   calculateEnergyTargets,
   calculateWhr,
   calculateWhtr,
+  isValidImpedanceOhm,
   normalizeBrazilRegion,
   type EnergyFormula,
   type SkinfoldProtocol,
@@ -699,6 +701,12 @@ export async function saveMeasurement(formData: FormData) {
   let bodyFatPct = numOrNull(formData.get("bodyFatPct"));
   let fatMassKg = numOrNull(formData.get("fatMassKg"));
   let leanMassKg = numOrNull(formData.get("leanMassKg"));
+  let skeletalMuscleKg = numOrNull(formData.get("skeletalMuscleKg"));
+  let totalBodyWaterL = numOrNull(formData.get("totalBodyWaterL"));
+  let visceralFatLevel = numOrNull(formData.get("visceralFatLevel"));
+  let boneMassKg = numOrNull(formData.get("boneMassKg"));
+  let bmrDeviceKcal = numOrNull(formData.get("bmrDeviceKcal"));
+  const resistanceOhm = numOrNull(formData.get("resistanceOhm"));
 
   if (protocolRaw && weightKg && ["POLLOCK_3", "POLLOCK_7", "FAULKNER", "GUEDES", "PETROSKI"].includes(protocolRaw)) {
     try {
@@ -723,6 +731,26 @@ export async function saveMeasurement(formData: FormData) {
       leanMassKg = comp.leanMassKg;
     } catch {
       /* fallback to manual fields if some fold was omitted */
+    }
+  } else if (weightKg && heightCm && bodyFatPct == null && isValidImpedanceOhm(resistanceOhm)) {
+    try {
+      const bia = calculateBiaComposition({
+        weightKg,
+        heightCm,
+        ageYears,
+        sex,
+        impedanceOhm: resistanceOhm,
+      });
+      bodyFatPct = bia.bodyFatPct ?? null;
+      fatMassKg = fatMassKg ?? bia.fatMassKg ?? null;
+      leanMassKg = leanMassKg ?? bia.leanMassKg ?? null;
+      skeletalMuscleKg = skeletalMuscleKg ?? bia.skeletalMuscleKg ?? null;
+      totalBodyWaterL = totalBodyWaterL ?? bia.totalBodyWaterL ?? null;
+      visceralFatLevel = visceralFatLevel ?? bia.visceralFatLevel ?? null;
+      boneMassKg = boneMassKg ?? bia.boneMassKg ?? null;
+      bmrDeviceKcal = bmrDeviceKcal ?? bia.bmrDeviceKcal ?? null;
+    } catch {
+      /* ignore out-of-range values */
     }
   } else if (weightKg && bodyFatPct && !fatMassKg) {
     fatMassKg = Math.round(weightKg * (bodyFatPct / 100) * 10) / 10;
@@ -777,13 +805,13 @@ export async function saveMeasurement(formData: FormData) {
       bodyFatPct,
       fatMassKg,
       leanMassKg,
-      skeletalMuscleKg: numOrNull(formData.get("skeletalMuscleKg")),
-      totalBodyWaterL: numOrNull(formData.get("totalBodyWaterL")),
-      visceralFatLevel: numOrNull(formData.get("visceralFatLevel")),
-      boneMassKg: numOrNull(formData.get("boneMassKg")),
-      bmrDeviceKcal: numOrNull(formData.get("bmrDeviceKcal")),
+      skeletalMuscleKg,
+      totalBodyWaterL,
+      visceralFatLevel,
+      boneMassKg,
+      bmrDeviceKcal,
       phaseAngleDeg: numOrNull(formData.get("phaseAngleDeg")),
-      resistanceOhm: numOrNull(formData.get("resistanceOhm")),
+      resistanceOhm,
       reactanceOhm: numOrNull(formData.get("reactanceOhm")),
       bmi,
       whr,

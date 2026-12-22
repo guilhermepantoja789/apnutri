@@ -2,8 +2,10 @@ import { Flame, Activity, HeartPulse, Target, Scale, CalendarCheck2 } from "luci
 import { PatientShell } from "@/components/patient-shell";
 import { SimpleLineChart } from "@/components/evolution-charts";
 import { ProgressRing } from "@/components/visual-rings";
+import { BiaCompositionPanel } from "@/components/bia-composition-panel";
 import { requirePatient } from "@/lib/session";
 import { prisma } from "@apnutri/db";
+import { deriveBiaCompositionSummary, type BiologicalSex } from "@apnutri/nutrition";
 
 export default async function EvolucaoPage() {
   const session = await requirePatient();
@@ -11,7 +13,7 @@ export default async function EvolucaoPage() {
   const thirtyDaysAgo = new Date(now.getTime() - 29 * 86400_000);
   thirtyDaysAgo.setHours(0, 0, 0, 0);
 
-  const [measurements, logs30d, goals] = await Promise.all([
+  const [measurements, logs30d, goals, patientUser] = await Promise.all([
     prisma.measurement.findMany({
       where: { patientId: session.user.id },
       orderBy: { recordedAt: "asc" },
@@ -24,6 +26,10 @@ export default async function EvolucaoPage() {
     prisma.goal.findMany({
       where: { patientId: session.user.id },
       orderBy: { createdAt: "desc" },
+    }),
+    prisma.user.findUnique({
+      where: { id: session.user.id },
+      select: { dateOfBirth: true, profile: { select: { biologicalSex: true } } },
     }),
   ]);
 
@@ -61,6 +67,28 @@ export default async function EvolucaoPage() {
   const uniqueActiveDays = dayCounts.size;
   const consistencyPct = Math.round((uniqueActiveDays / 30) * 100);
   const latest = measurements[measurements.length - 1];
+  const ageYears = patientUser?.dateOfBirth
+    ? Math.max(18, Math.floor((Date.now() - patientUser.dateOfBirth.getTime()) / (365.25 * 86400_000)))
+    : 30;
+  const biologicalSex: BiologicalSex = patientUser?.profile?.biologicalSex === "MALE" ? "MALE" : "FEMALE";
+  const latestBiaSummary =
+    latest?.weightKg && (latest.bodyFatPct != null || latest.resistanceOhm != null)
+      ? deriveBiaCompositionSummary({
+          weightKg: latest.weightKg,
+          heightCm: latest.heightCm,
+          ageYears,
+          sex: biologicalSex,
+          resistanceOhm: latest.resistanceOhm,
+          bodyFatPct: latest.bodyFatPct,
+          fatMassKg: latest.fatMassKg,
+          leanMassKg: latest.leanMassKg,
+          skeletalMuscleKg: latest.skeletalMuscleKg,
+          totalBodyWaterL: latest.totalBodyWaterL,
+          visceralFatLevel: latest.visceralFatLevel,
+          boneMassKg: latest.boneMassKg,
+          bmrDeviceKcal: latest.bmrDeviceKcal,
+        })
+      : null;
   const firstWeight = measurements.find((m) => m.weightKg != null)?.weightKg ?? null;
   const weightDelta =
     latest?.weightKg != null && firstWeight != null && measurements.length > 1
@@ -200,6 +228,14 @@ export default async function EvolucaoPage() {
             </p>
           </div>
         </div>
+
+        {/* Body Composition Breakdown (BIA) */}
+        {latestBiaSummary?.indicators && latestBiaSummary.indicators.length > 0 && (
+          <BiaCompositionPanel
+            composition={latestBiaSummary}
+            title="Análise de bioimpedância (última avaliação)"
+          />
+        )}
 
         {/* Smooth Evolution Charts */}
         <div className="grid gap-3.5 md:grid-cols-2">
