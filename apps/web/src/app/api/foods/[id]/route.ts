@@ -3,6 +3,7 @@ import { getAuthenticatedApiUser } from "@/lib/session";
 import { isStaffRole } from "@/lib/admin-labels";
 import { normalizeSearch, prisma } from "@apnutri/db";
 import { deleteUploadFile } from "@/lib/uploads";
+import { invalidateFoodSearchCaches } from "@/lib/cache";
 import { z } from "zod";
 
 const UpdateFoodSchema = z.object({
@@ -131,6 +132,7 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ id: s
     });
   });
 
+  await invalidateFoodSearchCaches();
   return NextResponse.json({ food: updated });
 }
 
@@ -152,10 +154,12 @@ export async function DELETE(_req: NextRequest, context: { params: Promise<{ id:
 
   if (itemCount > 0 || subCount > 0 || logCount > 0) {
     await prisma.food.update({ where: { id }, data: { active: false } });
+    await invalidateFoodSearchCaches();
     return NextResponse.json({ ok: true, softDeleted: true });
   }
 
   await prisma.food.delete({ where: { id } });
   await deleteUploadFile(existing.imagePath, "foods");
+  await invalidateFoodSearchCaches();
   return NextResponse.json({ ok: true, softDeleted: false });
 }

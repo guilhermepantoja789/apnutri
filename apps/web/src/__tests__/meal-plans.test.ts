@@ -62,6 +62,14 @@ vi.mock("@/lib/webhooks", () => ({
   emitWebhookEvent: mockEmitWebhookEvent,
 }));
 
+vi.mock("@/lib/cache", () => ({
+  invalidatePatientPlanSnapshotCache: vi.fn().mockResolvedValue(undefined),
+}));
+
+vi.mock("@/lib/pdf-cache", () => ({
+  invalidateMealPlanPdfCache: vi.fn().mockResolvedValue(undefined),
+}));
+
 vi.mock("@/lib/admin-labels", async () => vi.importActual("../lib/admin-labels"));
 vi.mock("@/lib/meal-plans", async () => vi.importActual("../lib/meal-plans"));
 

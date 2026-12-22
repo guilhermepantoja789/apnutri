@@ -2,11 +2,22 @@ export const IMAGE_WIDTH_PRESETS = [96, 200, 400, 800, 1200] as const;
 export type ImageWidthPreset = (typeof IMAGE_WIDTH_PRESETS)[number];
 export type ImageFitMode = "cover" | "inside";
 
+export const PREGENERATED_VARIANT_PROFILES: ReadonlyArray<{
+  width: ImageWidthPreset;
+  fit: ImageFitMode;
+}> = [
+  { width: 400, fit: "inside" },
+  { width: 400, fit: "cover" },
+  { width: 800, fit: "inside" },
+];
+
 export const OPTIMIZABLE_IMAGE_FOLDERS: ReadonlySet<string> = new Set([
   "foods",
   "feed",
   "meals",
   "brand",
+  "community",
+  "chat-media",
 ]);
 
 export const RASTER_IMAGE_EXTS: ReadonlySet<string> = new Set([
@@ -17,7 +28,7 @@ export const RASTER_IMAGE_EXTS: ReadonlySet<string> = new Set([
 ]);
 
 const OPTIMIZABLE_API_FILE_RE =
-  /^\/api\/files\/(foods|feed|meals|brand)\/([a-f0-9]{24}\.(?:png|jpe?g|webp))(?:\?.*)?$/i;
+  /^\/api\/files\/(foods|feed|meals|brand|community|chat-media)\/([a-f0-9]{24}\.(?:png|jpe?g|webp))(?:\?.*)?$/i;
 
 /**
  * Snaps a requested width to the nearest safe whitelist preset to avoid
@@ -91,6 +102,7 @@ export function getCacheControlForFolder(folder: string): string {
       return "public, max-age=86400, stale-while-revalidate=604800";
     case "foods":
     case "feed":
+    case "community":
       // Random 24-hex filenames are content-addressed/immutable once uploaded
       return "private, max-age=604800, immutable";
     case "meals":

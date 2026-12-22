@@ -33,6 +33,7 @@ import { randomBytes } from "crypto";
 import { sanitizePixEmvText, timeStringToMinutes } from "@/lib/admin-labels";
 import type { ActionState } from "@/components/admin/form-controls";
 import { getSettings } from "@/lib/settings";
+import { invalidateSettingsCache } from "@/lib/cache";
 import { deleteUploadFile } from "@/lib/uploads";
 import {
   DEFAULT_PRIVACY_PATH,
@@ -324,6 +325,7 @@ export async function saveSettingsSection(section: "branding" | "content" | "pix
     where: { id: "default" },
     data: { [section]: payload as object },
   });
+  await invalidateSettingsCache();
 }
 
 const ALLOWED_JSON_SECTIONS = new Set(["branding", "content", "pix", "marketing", "lgpd"]);
@@ -346,6 +348,7 @@ export async function saveJsonSettings(formData: FormData) {
     throw new Error("JSON de configuração inválido.");
   }
   await prisma.siteSettings.update({ where: { id: "default" }, data: { [section]: payload } });
+  await invalidateSettingsCache();
   revalidatePath("/admin/aparencia");
   revalidatePath("/admin/marketing");
   revalidatePath("/admin/pix");
@@ -537,6 +540,7 @@ export async function saveMarketingAndLgpdSettings(_prev: ActionState, formData:
     where: { id: "default" },
     data: { marketing, lgpd },
   });
+  await invalidateSettingsCache();
 
   revalidatePath("/admin/marketing");
   revalidatePath("/admin/calendario");

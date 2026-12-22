@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
-import { readFile, stat } from "fs/promises";
+import { createReadStream } from "fs";
+import { stat } from "fs/promises";
 import path from "path";
+import { Readable } from "stream";
 import { hashIp, prisma, verifyFileAccessToken } from "@apnutri/db";
 import { getAuthenticatedApiUser } from "@/lib/session";
 import { isStaffRole } from "@/lib/admin-labels";
@@ -8,8 +10,8 @@ import { uploadRoot } from "@/lib/uploads";
 import { getClientIp } from "@/lib/rate-limit";
 import {
   computeWeakEtag,
+  ensureImageVariantFile,
   getCacheControlForFolder,
-  getOrCreateImageVariant,
   matchesIfNoneMatch,
   normalizeImageFit,
   normalizeImageWidth,
@@ -34,9 +36,85 @@ const MIME_BY_EXT: Record<string, string> = {
   aac: "audio/aac",
 };
 
-const AUDIO_EXT = new Set(["webm", "ogg", "m4a", "mp3", "wav", "aac", "mp4"]);
-
 const ATTACHMENT_EXT = new Set(["pdf", "csv"]);
+const NON_CLINICAL_AUDIT_EXEMPT_FOLDERS = new Set(["foods", "feed", "community", "brand"]);
+
+function createFileWebStream(
+  filePath: string,
+  range?: { start: number; end: number },
+): ReadableStream<Uint8Array> {
+  const nodeStream = createReadStream(filePath, range ? { start: range.start, end: range.end } : undefined);
+  return Readable.toWeb(nodeStream) as unknown as ReadableStream<Uint8Array>;
+}
+
+function parseSingleByteRange(
+  rangeHeader: string,
+  total: number,
+): { start: number; end: number } | "invalid" {
+  const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader.trim());
+  if (!match || total <= 0) return "invalid";
+  const rawStart = match[1];
+  const rawEnd = match[2];
+  if (!rawStart && !rawEnd) return "invalid";
+
+  let start: number;
+  let end: number;
+  if (!rawStart && rawEnd) {
+    // Suffix byte range: bytes=-500
+    const suffix = Number.parseInt(rawEnd, 10);
+    if (!Number.isFinite(suffix) || suffix <= 0) return "invalid";
+    start = Math.max(0, total - suffix);
+    end = total - 1;
+  } else {
+    start = Number.parseInt(rawStart, 10);
+    end = rawEnd ? Math.min(Number.parseInt(rawEnd, 10), total - 1) : total - 1;
+  }
+
+  if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start > end || start >= total) {
+    return "invalid";
+  }
+  return { start, end };
+}
+
+function buildStreamResponse(
+  req: NextRequest,
+  filePath: string,
+  totalSize: number,
+  headers: Record<string, string>,
+): NextResponse {
+  const baseHeaders: Record<string, string> = {
+    ...headers,
+    "Accept-Ranges": "bytes",
+  };
+
+  const rangeHeader = req.headers.get("range");
+  if (rangeHeader) {
+    const parsed = parseSingleByteRange(rangeHeader, totalSize);
+    if (parsed === "invalid") {
+      return new NextResponse(null, {
+        status: 416,
+        headers: { ...baseHeaders, "Content-Range": `bytes */${totalSize}` },
+      });
+    }
+    const chunkSize = parsed.end - parsed.start + 1;
+    return new NextResponse(createFileWebStream(filePath, parsed), {
+      status: 206,
+      headers: {
+        ...baseHeaders,
+        "Content-Range": `bytes ${parsed.start}-${parsed.end}/${totalSize}`,
+        "Content-Length": String(chunkSize),
+      },
+    });
+  }
+
+  return new NextResponse(createFileWebStream(filePath), {
+    status: 200,
+    headers: {
+      ...baseHeaders,
+      "Content-Length": String(totalSize),
+    },
+  });
+}
 
 async function patientOwnsFile(userId: string, folder: string, filename: string): Promise<boolean> {
   const apiPath = `/api/files/${folder}/${filename}`;
@@ -139,7 +217,7 @@ export async function GET(
   const cacheControl = getCacheControlForFolder(folder);
   const ifNoneMatch = req.headers.get("if-none-match");
 
-  // Public branding assets
+  // Public branding assets (streamed from disk)
   if (folder === "brand") {
     try {
       const fileStat = await stat(target);
@@ -154,7 +232,7 @@ export async function GET(
         return new NextResponse(null, { status: 304, headers: baseHeaders });
       }
       if (canOptimizeVariant && requestedWidth) {
-        const variant = await getOrCreateImageVariant({
+        const variant = await ensureImageVariantFile({
           root,
           folder,
           filename,
@@ -166,23 +244,16 @@ export async function GET(
           fit: requestedFit,
         });
         if (variant) {
-          return new NextResponse(new Uint8Array(variant.buffer), {
-            status: 200,
-            headers: {
-              ...baseHeaders,
-              "Content-Type": variant.contentType,
-              ETag: variant.etag,
-            },
+          return buildStreamResponse(req, variant.filePath, variant.size, {
+            ...baseHeaders,
+            "Content-Type": variant.contentType,
+            ETag: variant.etag,
           });
         }
       }
-      const buf = await readFile(target);
-      return new NextResponse(new Uint8Array(buf), {
-        status: 200,
-        headers: {
-          ...baseHeaders,
-          "Content-Type": contentType,
-        },
+      return buildStreamResponse(req, target, fileStat.size, {
+        ...baseHeaders,
+        "Content-Type": contentType,
       });
     } catch {
       return NextResponse.json({ error: "Não encontrado" }, { status: 404 });
@@ -207,8 +278,9 @@ export async function GET(
       if (!owns) {
         return NextResponse.json({ error: "Sem permissão" }, { status: 403 });
       }
-    } else {
-      await prisma.auditLog
+    } else if (!NON_CLINICAL_AUDIT_EXEMPT_FOLDERS.has(folder)) {
+      // Non-blocking LGPD audit log for clinical document/media downloads by staff
+      void prisma.auditLog
         .create({
           data: {
             userId: auth.user.id,
@@ -249,7 +321,7 @@ export async function GET(
     }
 
     if (canOptimizeVariant && requestedWidth) {
-      const variant = await getOrCreateImageVariant({
+      const variant = await ensureImageVariantFile({
         root,
         folder,
         filename,
@@ -261,55 +333,19 @@ export async function GET(
         fit: requestedFit,
       });
       if (variant) {
-        return new NextResponse(new Uint8Array(variant.buffer), {
-          status: 200,
-          headers: {
-            ...headers,
-            "Content-Type": variant.contentType,
-            ETag: variant.etag,
-            "Content-Length": String(variant.buffer.length),
-          },
+        return buildStreamResponse(req, variant.filePath, variant.size, {
+          ...headers,
+          "Content-Type": variant.contentType,
+          ETag: variant.etag,
         });
       }
     }
 
-    const buf = await readFile(target);
     if (ATTACHMENT_EXT.has(ext)) {
       headers["Content-Disposition"] = `attachment; filename="${filename}"`;
     }
-    if (AUDIO_EXT.has(ext)) {
-      headers["Accept-Ranges"] = "bytes";
-      const rangeHeader = req.headers.get("range");
-      if (rangeHeader) {
-        const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader.trim());
-        const total = buf.length;
-        if (!match || total === 0) {
-          return new NextResponse(null, {
-            status: 416,
-            headers: { ...headers, "Content-Range": `bytes */${total}` },
-          });
-        }
-        const start = match[1] ? Number.parseInt(match[1], 10) : 0;
-        const end = match[2] ? Math.min(Number.parseInt(match[2], 10), total - 1) : total - 1;
-        if (!Number.isFinite(start) || !Number.isFinite(end) || start > end || start >= total) {
-          return new NextResponse(null, {
-            status: 416,
-            headers: { ...headers, "Content-Range": `bytes */${total}` },
-          });
-        }
-        const slice = buf.subarray(start, end + 1);
-        return new NextResponse(new Uint8Array(slice), {
-          status: 206,
-          headers: {
-            ...headers,
-            "Content-Range": `bytes ${start}-${end}/${total}`,
-            "Content-Length": String(slice.length),
-          },
-        });
-      }
-      headers["Content-Length"] = String(buf.length);
-    }
-    return new NextResponse(new Uint8Array(buf), { status: 200, headers });
+
+    return buildStreamResponse(req, target, fileStat.size, headers);
   } catch {
     return NextResponse.json({ error: "Não encontrado" }, { status: 404 });
   }

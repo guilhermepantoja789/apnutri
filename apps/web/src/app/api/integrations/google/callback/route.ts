@@ -3,6 +3,7 @@ import { encryptSecret, prisma } from "@apnutri/db";
 import { googleClient, pullBusyFromGoogle } from "@/lib/google-calendar";
 import { requireAdmin } from "@/lib/session";
 import { getRedis } from "@/lib/queue";
+import { invalidateSettingsCache } from "@/lib/cache";
 
 export async function GET(req: NextRequest) {
   const session = await requireAdmin();
@@ -59,6 +60,7 @@ export async function GET(req: NextRequest) {
     where: { id: "default" },
     data: { integrations: { googleCalendarConnected: true, whatsappConnected: Boolean(process.env.WHATSAPP_TOKEN) } },
   });
+  await invalidateSettingsCache();
   await pullBusyFromGoogle(session.user.id).catch(() => null);
   return NextResponse.redirect(new URL("/admin/calendario?conectado=1", baseUrl));
 }

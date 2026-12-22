@@ -38,14 +38,15 @@ export default async function AdminFeedPage() {
           measure: { select: { id: true, label: true, grams: true } },
         },
       },
-      reactions: { select: { id: true } },
-      bookmarks: { select: { id: true } },
+      _count: { select: { reactions: true, bookmarks: true } },
       comments: {
         include: { user: { select: { name: true } } },
         orderBy: { createdAt: "desc" },
+        take: 50,
       },
     },
     orderBy: [{ archived: "asc" }, { pinned: "desc" }, { createdAt: "desc" }],
+    take: 100,
   });
 
   const serialized: AdminSerializedFeedPost[] = posts.map((p) => ({
@@ -75,8 +76,8 @@ export default async function AdminFeedPage() {
     authorName: p.author?.name ?? null,
     createdAt: p.createdAt.toISOString(),
     createdAtLabel: p.createdAt.toLocaleDateString("pt-BR"),
-    reactionsCount: p.reactions.length,
-    bookmarksCount: p.bookmarks.length,
+    reactionsCount: p._count.reactions,
+    bookmarksCount: p._count.bookmarks,
     ingredients: p.ingredients.map((ing) => ({
       id: ing.id,
       foodId: ing.foodId ?? null,

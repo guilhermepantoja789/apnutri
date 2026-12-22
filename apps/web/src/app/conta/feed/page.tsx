@@ -11,6 +11,8 @@ import { PatientFeedHub, type SerializedFeedPost } from "./ui";
 
 export const dynamic = "force-dynamic";
 
+const INITIAL_FEED_LIMIT = 40;
+
 export default async function FeedPage({
   searchParams,
 }: {
@@ -19,22 +21,65 @@ export default async function FeedPage({
   const session = await requirePatient();
   const params = searchParams ? await searchParams : {};
 
-  const posts = await prisma.feedPost.findMany({
+  const rawPosts = await prisma.feedPost.findMany({
     where: { published: true, archived: false },
-    include: {
+    select: {
+      id: true,
+      title: true,
+      bodyMd: true,
+      kind: true,
+      mealSlot: true,
+      coverPath: true,
+      videoUrl: true,
+      pinned: true,
+      published: true,
+      archived: true,
+      portionLabel: true,
+      servings: true,
+      prepTimeMin: true,
+      totalGrams: true,
+      energyKcal: true,
+      proteinG: true,
+      carbsG: true,
+      fatG: true,
+      fiberG: true,
+      sodiumMg: true,
+      sugarG: true,
+      saturatedFatG: true,
+      tags: true,
+      createdAt: true,
       author: { select: { name: true } },
       ingredients: {
         orderBy: { sortOrder: "asc" },
-        include: {
-          food: { select: { id: true, name: true, imagePath: true, category: true } },
+        select: {
+          id: true,
+          label: true,
+          measureLabel: true,
+          quantity: true,
+          grams: true,
+          energyKcal: true,
+          proteinG: true,
+          carbsG: true,
+          fatG: true,
+          fiberG: true,
+          food: { select: { imagePath: true, category: true } },
           measure: { select: { label: true } },
         },
       },
-      reactions: true,
-      bookmarks: true,
+      _count: { select: { reactions: true } },
+      reactions: {
+        where: { userId: session.user.id },
+        select: { id: true },
+      },
+      bookmarks: {
+        where: { userId: session.user.id },
+        select: { id: true },
+      },
       comments: {
         where: { hidden: false },
-        include: {
+        select: {
+          id: true,
+          body: true,
           user: {
             select: {
               id: true,
@@ -43,11 +88,16 @@ export default async function FeedPage({
           },
         },
         orderBy: { createdAt: "asc" },
+        take: 30,
       },
     },
-    orderBy: [{ pinned: "desc" }, { createdAt: "desc" }],
-    take: 80,
+    orderBy: [{ pinned: "desc" }, { createdAt: "desc" }, { id: "desc" }],
+    take: INITIAL_FEED_LIMIT + 1,
   });
+
+  const hasMore = rawPosts.length > INITIAL_FEED_LIMIT;
+  const posts = hasMore ? rawPosts.slice(0, INITIAL_FEED_LIMIT) : rawPosts;
+  const initialNextCursor = hasMore ? posts[posts.length - 1]?.id ?? null : null;
 
   const serialized: SerializedFeedPost[] = posts.map((p) => ({
     id: p.id,
@@ -76,9 +126,9 @@ export default async function FeedPage({
     createdAt: p.createdAt.toISOString(),
     createdAtLabel: p.createdAt.toLocaleDateString("pt-BR"),
     authorName: p.author?.name || null,
-    liked: p.reactions.some((r) => r.userId === session.user.id),
-    saved: p.bookmarks.some((b) => b.userId === session.user.id),
-    reactionsCount: p.reactions.length,
+    liked: p.reactions.length > 0,
+    saved: p.bookmarks.length > 0,
+    reactionsCount: p._count.reactions,
     ingredients: p.ingredients.map((ing) => ({
       id: ing.id,
       label: ing.label,
@@ -125,6 +175,7 @@ export default async function FeedPage({
 
         <PatientFeedHub
           posts={serialized}
+          initialNextCursor={initialNextCursor}
           todayDateKey={todayDateKey}
           currentMealSlot={currentMealSlot}
           initialSlot={initialSlot}

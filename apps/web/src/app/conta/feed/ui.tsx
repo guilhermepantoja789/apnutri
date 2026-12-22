@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useState, useTransition } from "react";
 import {
   Bell,
   Bookmark,
@@ -323,19 +323,33 @@ function DishHeroVisual({
   );
 }
 
+const GENERAL_PAGE_STEP = 12;
+
 export function PatientFeedHub({
-  posts,
+  posts: initialPosts,
+  initialNextCursor = null,
   todayDateKey,
   currentMealSlot,
   initialSlot,
   initialDishId,
 }: {
   posts: SerializedFeedPost[];
+  initialNextCursor?: string | null;
   todayDateKey: string;
   currentMealSlot: MealSlotKey;
   initialSlot?: MealSlotKey;
   initialDishId?: string;
 }) {
+  const [posts, setPosts] = useState<SerializedFeedPost[]>(initialPosts);
+  const [nextCursor, setNextCursor] = useState<string | null>(initialNextCursor);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [visibleCount, setVisibleCount] = useState(GENERAL_PAGE_STEP);
+
+  useEffect(() => {
+    setPosts(initialPosts);
+    setNextCursor(initialNextCursor);
+  }, [initialPosts, initialNextCursor]);
+
   const dishPosts = useMemo(() => posts.filter((p) => p.kind === "DISH"), [posts]);
   const generalPosts = useMemo(() => posts.filter((p) => p.kind !== "DISH"), [posts]);
   const dailyMenu = useMemo(
@@ -397,6 +411,36 @@ export function PatientFeedHub({
     if (generalFilter === "ALL") return generalPosts;
     return generalPosts.filter((p) => p.kind === generalFilter);
   }, [generalPosts, posts, generalFilter]);
+
+  const renderedGeneralPosts = useMemo(
+    () => visibleGeneralPosts.slice(0, visibleCount),
+    [visibleGeneralPosts, visibleCount],
+  );
+  const hasMoreClientItems = visibleGeneralPosts.length > renderedGeneralPosts.length;
+  const canLoadMoreFeed = hasMoreClientItems || Boolean(nextCursor);
+
+  async function handleLoadMorePosts() {
+    if (hasMoreClientItems) {
+      setVisibleCount((prev) => prev + GENERAL_PAGE_STEP);
+      return;
+    }
+    if (!nextCursor || loadingMore) return;
+    setLoadingMore(true);
+    try {
+      const res = await fetch(`/api/feed?cursor=${encodeURIComponent(nextCursor)}&limit=20`);
+      if (!res.ok) return;
+      const data = await res.json();
+      const incoming: SerializedFeedPost[] = data.posts || [];
+      setPosts((prev) => {
+        const seen = new Set(prev.map((item) => item.id));
+        return [...prev, ...incoming.filter((item) => !seen.has(item.id))];
+      });
+      setNextCursor(data.nextCursor ?? null);
+      setVisibleCount((prev) => prev + GENERAL_PAGE_STEP);
+    } finally {
+      setLoadingMore(false);
+    }
+  }
 
   function handleLogDishToDiary(dish: SerializedFeedPost) {
     vibrateLight(10);
@@ -958,6 +1002,7 @@ export function PatientFeedHub({
                   onClick={() => {
                     vibrateLight(8);
                     setGeneralFilter(f.id);
+                    setVisibleCount(GENERAL_PAGE_STEP);
                   }}
                   className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-semibold transition active:scale-95 ${
                     active
@@ -995,7 +1040,7 @@ export function PatientFeedHub({
             </div>
           ) : (
             <div className="space-y-4">
-              {visibleGeneralPosts.map((p, idx) => {
+              {renderedGeneralPosts.map((p, idx) => {
                 const cfg = KIND_CONFIG[p.kind] || KIND_CONFIG.TIP;
                 const KindIcon = cfg.Icon;
                 const isDish = p.kind === "DISH";
@@ -1113,6 +1158,19 @@ export function PatientFeedHub({
                   </article>
                 );
               })}
+              {canLoadMoreFeed && (
+                <div className="flex justify-center pt-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleLoadMorePosts()}
+                    disabled={loadingMore}
+                    className="btn btn-ghost btn-sm"
+                  >
+                    {loadingMore && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                    <span>{loadingMore ? "Carregando…" : "Carregar mais publicações"}</span>
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </section>

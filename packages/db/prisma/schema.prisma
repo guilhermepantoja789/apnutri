@@ -537,6 +537,7 @@ model Food {
   @@index([category])
   @@index([priority])
   @@index([substitutionGroupId])
+  @@index([active, priority(sort: Desc), name], map: "Food_active_priority_name_idx")
 }
 
 model HouseholdMeasure {
@@ -707,6 +708,7 @@ model DirectMessage {
   createdAt        DateTime          @default(now())
 
   @@index([threadId, createdAt])
+  @@index([threadId, createdAt(sort: Desc)], map: "DirectMessage_threadId_createdAt_desc_idx")
 }
 
 model FeedPost {
@@ -743,6 +745,7 @@ model FeedPost {
   updatedAt     DateTime             @updatedAt
 
   @@index([published, pinned, createdAt])
+  @@index([published, archived, pinned(sort: Desc), createdAt(sort: Desc)], map: "FeedPost_published_archived_pinned_createdAt_desc_idx")
   @@index([kind, published, archived, mealSlot])
 }
 
@@ -850,6 +853,7 @@ model CommunityPost {
   createdAt   DateTime            @default(now())
 
   @@index([hidden, createdAt])
+  @@index([hidden, createdAt(sort: Desc)], map: "CommunityPost_hidden_createdAt_desc_idx")
 }
 
 model CommunityReaction {
@@ -1003,6 +1007,7 @@ model ConsentRecord {
   revokedAt DateTime?
 
   @@index([userId, purpose])
+  @@index([userId, grantedAt(sort: Desc)], map: "ConsentRecord_userId_grantedAt_desc_idx")
 }
 
 model AuditLog {
@@ -1019,6 +1024,8 @@ model AuditLog {
   createdAt DateTime @default(now())
 
   @@index([createdAt])
+  @@index([createdAt(sort: Desc)], map: "AuditLog_createdAt_desc_idx")
   @@index([userId, createdAt])
+  @@index([userId, createdAt(sort: Desc)], map: "AuditLog_userId_createdAt_desc_idx")
   @@index([entity, entityId])
 }

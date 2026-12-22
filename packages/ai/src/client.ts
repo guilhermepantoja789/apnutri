@@ -13,7 +13,10 @@ export const DEFAULT_GEMINI_MODEL = "gemini-2.5-flash";
 export const DEFAULT_OPENAI_MODEL = "gpt-4o-mini";
 export const DEFAULT_OLLAMA_MODEL = "qwen2.5:14b";
 
-const DEFAULT_TIMEOUT_MS = 30_000;
+const DEFAULT_TIMEOUT_MS = Math.min(
+  60_000,
+  Math.max(5_000, Number.parseInt(process.env.AI_TIMEOUT_MS || "25000", 10) || 25_000),
+);
 const DEFAULT_MAX_OUTPUT_TOKENS = 4096;
 
 export function getAiConfigFromEnv(): AiConfig | null {
@@ -238,6 +241,137 @@ export async function generateStructuredJson<T>(opts: {
 
   const parsedJson = JSON.parse(extractJsonString(rawText));
   return schema.parse(parsedJson);
+}
+
+/**
+ * Streams incremental text chunks from Gemini, OpenAI, or local Ollama as a Web ReadableStream
+ * with PII stripping and an explicit request timeout so HTTP routes stay responsive.
+ */
+export async function streamTextResponse(opts: {
+  config: AiConfig;
+  systemPrompt: string;
+  userPrompt: string;
+  temperature?: number;
+  timeoutMs?: number;
+  maxOutputTokens?: number;
+}): Promise<ReadableStream<string>> {
+  const {
+    config,
+    systemPrompt,
+    userPrompt,
+    temperature = 0.3,
+    timeoutMs = DEFAULT_TIMEOUT_MS,
+    maxOutputTokens = DEFAULT_MAX_OUTPUT_TOKENS,
+  } = opts;
+
+  const safeSystemPrompt = stripPii(systemPrompt);
+  const safeUserPrompt = stripPii(userPrompt);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  let res: Response;
+  try {
+    if (config.provider === "gemini") {
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(config.model)}:streamGenerateContent?alt=sse`;
+      res = await fetch(endpoint, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": config.apiKey,
+        },
+        body: JSON.stringify({
+          system_instruction: { parts: [{ text: safeSystemPrompt }] },
+          contents: [{ role: "user", parts: [{ text: safeUserPrompt }] }],
+          generationConfig: { temperature, maxOutputTokens },
+        }),
+        signal: controller.signal,
+        redirect: "error",
+      });
+    } else {
+      const baseUrl = validateAiBaseUrl(config.provider, config.baseUrl || "https://api.openai.com/v1");
+      res = await fetch(`${baseUrl}/chat/completions`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${config.apiKey}`,
+        },
+        body: JSON.stringify({
+          model: config.model,
+          temperature,
+          max_tokens: maxOutputTokens,
+          stream: true,
+          messages: [
+            { role: "system", content: safeSystemPrompt },
+            { role: "user", content: safeUserPrompt },
+          ],
+        }),
+        signal: controller.signal,
+        redirect: "error",
+      });
+    }
+  } catch (err) {
+    clearTimeout(timer);
+    throw err;
+  }
+
+  if (!res.ok || !res.body) {
+    clearTimeout(timer);
+    const errText = await res.text().catch(() => "");
+    throw sanitizeUpstreamError(config.provider === "gemini" ? "Gemini API" : "AI API", res.status, errText);
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+
+  return new ReadableStream<string>({
+    async pull(streamController) {
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) {
+            clearTimeout(timer);
+            streamController.close();
+            return;
+          }
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split("\n");
+          buffer = lines.pop() || "";
+
+          for (const rawLine of lines) {
+            const line = rawLine.trim();
+            if (!line.startsWith("data:")) continue;
+            const payload = line.slice(5).trim();
+            if (!payload || payload === "[DONE]") continue;
+            try {
+              const parsed = JSON.parse(payload) as {
+                candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+                choices?: Array<{ delta?: { content?: string } }>;
+              };
+              const chunk =
+                config.provider === "gemini"
+                  ? parsed.candidates?.[0]?.content?.parts?.map((p) => p.text || "").join("") || ""
+                  : parsed.choices?.[0]?.delta?.content || "";
+              if (chunk) {
+                streamController.enqueue(chunk);
+                return;
+              }
+            } catch {
+              // Ignore partial/malformed SSE frames
+            }
+          }
+        }
+      } catch (err) {
+        clearTimeout(timer);
+        streamController.error(err);
+      }
+    },
+    cancel() {
+      clearTimeout(timer);
+      controller.abort();
+      void reader.cancel().catch(() => null);
+    },
+  });
 }
 
 export async function testAiConnection(
