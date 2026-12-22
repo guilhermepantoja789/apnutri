@@ -30,7 +30,7 @@ services:
       ]
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-apnutri}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD forte no .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
       POSTGRES_DB: ${POSTGRES_DB:-apnutri}
     volumes:
       - postgres_data:/var/lib/postgresql/data
@@ -55,18 +55,12 @@ services:
     security_opt:
       - no-new-privileges:true
     environment:
-      REDISCLI_AUTH: ${REDIS_PASSWORD:?Defina REDIS_PASSWORD forte no .env}
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?}
     command:
       [
-        "redis-server",
-        "--requirepass",
-        "${REDIS_PASSWORD:?Defina REDIS_PASSWORD forte no .env}",
-        "--appendonly",
-        "yes",
-        "--maxmemory",
-        "224mb",
-        "--maxmemory-policy",
-        "noeviction",
+        "sh",
+        "-c",
+        "exec redis-server --requirepass \"$$REDISCLI_AUTH\" --appendonly yes --maxmemory 224mb --maxmemory-policy noeviction",
       ]
     volumes:
       - redis_data:/data
