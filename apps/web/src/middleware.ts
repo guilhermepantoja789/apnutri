@@ -1,6 +1,22 @@
 import { NextRequest, NextResponse } from "next/server";
+import {
+  buildContentSecurityPolicy,
+  isStagingEnvironment,
+  shouldEnforceHttpsHeaders,
+} from "@/lib/env";
 
 const publicPaths = ["/", "/entrar", "/cadastro", "/privacidade", "/politica-de-privacidade", "/termos", "/offline"];
+
+function applyEnvironmentHeaders(response: NextResponse): NextResponse {
+  if (isStagingEnvironment()) {
+    response.headers.set("X-Robots-Tag", "noindex, nofollow");
+    response.headers.set("X-App-Environment", "staging");
+  } else if (shouldEnforceHttpsHeaders()) {
+    response.headers.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+    response.headers.set("Content-Security-Policy", buildContentSecurityPolicy({ upgradeInsecureRequests: true }));
+  }
+  return response;
+}
 
 export function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
@@ -15,7 +31,7 @@ export function middleware(request: NextRequest) {
     pathname === "/manifest.webmanifest" ||
     pathname === "/sw.js";
 
-  if (isPublic) return NextResponse.next();
+  if (isPublic) return applyEnvironmentHeaders(NextResponse.next());
 
   const cookie =
     request.cookies.get("apnutri.session_token") ||
@@ -24,9 +40,9 @@ export function middleware(request: NextRequest) {
   if (!cookie && (pathname.startsWith("/conta") || pathname.startsWith("/admin"))) {
     const url = request.nextUrl.clone();
     url.pathname = "/entrar";
-    return NextResponse.redirect(url);
+    return applyEnvironmentHeaders(NextResponse.redirect(url));
   }
-  return NextResponse.next();
+  return applyEnvironmentHeaders(NextResponse.next());
 }
 
 export const config = {

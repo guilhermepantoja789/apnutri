@@ -1,0 +1,83 @@
+name: CD Staging
+
+on:
+  workflow_call:
+    inputs:
+      image_tag:
+        description: "Tag imutável da imagem no GHCR para deploy em staging (ex.: sha-abc1234)"
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: "Tag da imagem no GHCR para deploy/rollback (ex.: sha-abc1234 ou staging)"
+        required: true
+        default: "staging"
+        type: string
+
+permissions:
+  contents: read
+  packages: read
+
+concurrency:
+  group: deploy-staging
+  cancel-in-progress: false
+
+jobs:
+  deploy-staging:
+    name: Deploy Homologação (Rede Privada + Smoke Test + Rollback)
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - name: Resolver tag imutável da imagem
+        id: tag
+        run: |
+          IMAGE_TAG="${{ inputs.image_tag }}"
+          echo "image_tag=${IMAGE_TAG}" >> "$GITHUB_OUTPUT"
+          echo "Deploying staging image tag: ${IMAGE_TAG} (ref=${GITHUB_REF_NAME})"
+
+      - name: Conectar à rede privada Tailscale (ephemeral node)
+        uses: tailscale/github-action@v3
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          tags: tag:ci-deploy
+
+      - name: Executar deploy seguro em staging via SSH privado
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_PATH: ${{ vars.DEPLOY_PATH || '/home/guilhermepantoja/Projects/apnutri-staging' }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_SSH_KNOWN_HOSTS: ${{ secrets.DEPLOY_SSH_KNOWN_HOSTS }}
+          STAGING_ENV_CONTENT: ${{ secrets.STAGING_ENV_CONTENT }}
+          GHCR_TOKEN: ${{ secrets.GHCR_TOKEN || secrets.GITHUB_TOKEN }}
+          GHCR_USER: ${{ github.actor }}
+          IMAGE_TAG: ${{ steps.tag.outputs.image_tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "${DEPLOY_SSH_KEY}" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+
+          if [ -n "${DEPLOY_SSH_KNOWN_HOSTS:-}" ]; then
+            printf '%s\n' "${DEPLOY_SSH_KNOWN_HOSTS}" > ~/.ssh/known_hosts
+            SSH_HOST_CHECK="yes"
+          else
+            ssh-keyscan -H "${DEPLOY_HOST}" >> ~/.ssh/known_hosts
+            SSH_HOST_CHECK="accept-new"
+          fi
+          chmod 600 ~/.ssh/known_hosts
+
+          if [ -n "${STAGING_ENV_CONTENT:-}" ]; then
+            printf '%s\n' "${STAGING_ENV_CONTENT}" | ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking="${SSH_HOST_CHECK}" \
+              "${DEPLOY_USER}@${DEPLOY_HOST}" "umask 077 && cat > '${DEPLOY_PATH}/.env.staging' && chmod 600 '${DEPLOY_PATH}/.env.staging'"
+          fi
+
+          printf '%s' "${GHCR_TOKEN}" | ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking="${SSH_HOST_CHECK}" \
+            "${DEPLOY_USER}@${DEPLOY_HOST}" "docker login ghcr.io -u '${GHCR_USER}' --password-stdin"
+
+          ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking="${SSH_HOST_CHECK}" \
+            "${DEPLOY_USER}@${DEPLOY_HOST}" \
+            "cd '${DEPLOY_PATH}' && git fetch origin staging && git checkout -B staging origin/staging && ./scripts/deploy.sh --env staging --tag '${IMAGE_TAG}'"
