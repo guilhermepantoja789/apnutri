@@ -24,6 +24,7 @@ import {
 import {
   ACTIVITY_FACTORS,
   calculateBiaComposition,
+  deriveBiaCompositionSummary,
   ENERGY_FORMULA_LABELS,
   PATIENT_REGION_OPTIONS,
   SKINFOLD_PROTOCOL_LABELS,
@@ -43,6 +44,7 @@ import { FoodThumbnail } from "@/components/food-thumbnail";
 import { PdfActionButton } from "@/components/pdf-action-button";
 import { SimpleLineChart } from "@/components/evolution-charts";
 import { BioimpedanceTools, type ExtractedBiaData } from "@/components/bioimpedance-tools";
+import { BiaCompositionPanel } from "@/components/bia-composition-panel";
 import { FormField } from "@/components/admin/form-controls";
 import { getMealPlanStatus, sortPatientMealPlans } from "@/lib/meal-plan-utils";
 
@@ -111,6 +113,7 @@ export interface PatientChartData {
     heightCm: number | null;
     bmi: number | null;
     bodyFatPct: number | null;
+    fatMassKg: number | null;
     leanMassKg: number | null;
     skeletalMuscleKg: number | null;
     totalBodyWaterL: number | null;
@@ -360,15 +363,17 @@ export function PatientChartClient({ data }: { data: PatientChartData }) {
     }));
   }
 
-  function recalculateFromImpedance() {
-    if (!biaValues.weightKg || !biaValues.heightCm || !biaValues.resistanceOhm) return;
+  function estimateBiaFromForm() {
+    if (!biaValues.weightKg || !biaValues.heightCm) return;
     try {
+      const hasImp = biaValues.resistanceOhm != null && biaValues.resistanceOhm > 0;
       const comp = calculateBiaComposition({
         weightKg: biaValues.weightKg,
         heightCm: biaValues.heightCm,
         ageYears: patient.ageYears,
         sex: (patient.profile?.biologicalSex === "MALE" ? "MALE" : "FEMALE") as BiologicalSex,
-        impedanceOhm: biaValues.resistanceOhm,
+        impedanceOhm: hasImp ? biaValues.resistanceOhm : undefined,
+        allowBmiFallback: !hasImp,
       });
       mergeExtractedBia({
         bodyFatPct: comp.bodyFatPct ?? null,
@@ -384,6 +389,46 @@ export function PatientChartClient({ data }: { data: PatientChartData }) {
       /* ignore out-of-range manual entry */
     }
   }
+
+  const patientSex = (patient.profile?.biologicalSex === "MALE" ? "MALE" : "FEMALE") as BiologicalSex;
+
+  const liveBiaPreview =
+    biaValues.weightKg && (biaValues.bodyFatPct != null || biaValues.resistanceOhm != null)
+      ? deriveBiaCompositionSummary({
+          weightKg: biaValues.weightKg,
+          heightCm: biaValues.heightCm,
+          ageYears: patient.ageYears,
+          sex: patientSex,
+          resistanceOhm: biaValues.resistanceOhm,
+          bodyFatPct: biaValues.bodyFatPct,
+          fatMassKg: biaValues.fatMassKg,
+          leanMassKg: biaValues.leanMassKg,
+          skeletalMuscleKg: biaValues.skeletalMuscleKg,
+          totalBodyWaterL: biaValues.totalBodyWaterL,
+          visceralFatLevel: biaValues.visceralFatLevel,
+          boneMassKg: biaValues.boneMassKg,
+          bmrDeviceKcal: biaValues.bmrDeviceKcal,
+        })
+      : null;
+
+  const latestBiaSummary =
+    latestMeasure?.weightKg && (latestMeasure.bodyFatPct != null || latestMeasure.resistanceOhm != null)
+      ? deriveBiaCompositionSummary({
+          weightKg: latestMeasure.weightKg,
+          heightCm: latestMeasure.heightCm,
+          ageYears: patient.ageYears,
+          sex: patientSex,
+          resistanceOhm: latestMeasure.resistanceOhm,
+          bodyFatPct: latestMeasure.bodyFatPct,
+          fatMassKg: latestMeasure.fatMassKg,
+          leanMassKg: latestMeasure.leanMassKg,
+          skeletalMuscleKg: latestMeasure.skeletalMuscleKg,
+          totalBodyWaterL: latestMeasure.totalBodyWaterL,
+          visceralFatLevel: latestMeasure.visceralFatLevel,
+          boneMassKg: latestMeasure.boneMassKg,
+          bmrDeviceKcal: latestMeasure.bmrDeviceKcal,
+        })
+      : null;
 
   function numInputVal(v: number | null | undefined): string {
     return v != null ? String(v) : "";
@@ -1013,6 +1058,12 @@ export function PatientChartClient({ data }: { data: PatientChartData }) {
               <SimpleLineChart title="% Gordura" unit="%" points={data.charts.fatPts} color="var(--accent)" />
               <SimpleLineChart title="Massa Muscular / MLG" unit="kg" points={data.charts.musclePts} />
             </div>
+            {latestBiaSummary?.indicators && latestBiaSummary.indicators.length > 0 && (
+              <BiaCompositionPanel
+                composition={latestBiaSummary}
+                title={`Análise de bioimpedância (${latestMeasure?.recordedAtLabel || "última avaliação"})`}
+              />
+            )}
           </div>
 
           <div className="card space-y-2.5 p-5">
@@ -1470,13 +1521,15 @@ export function PatientChartClient({ data }: { data: PatientChartData }) {
                 <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--muted)]">
                   Bioimpedância
                 </p>
-                {biaValues.weightKg && biaValues.heightCm && biaValues.resistanceOhm ? (
+                {biaValues.weightKg && biaValues.heightCm ? (
                   <button
                     type="button"
-                    onClick={recalculateFromImpedance}
+                    onClick={estimateBiaFromForm}
                     className="btn btn-outline btn-sm !h-7 !text-[11px]"
                   >
-                    Recalcular BIA ({biaValues.resistanceOhm} Ω)
+                    {biaValues.resistanceOhm
+                      ? `Recalcular BIA (${biaValues.resistanceOhm} Ω)`
+                      : "Estimar bioimpedância"}
                   </button>
                 ) : null}
               </div>
@@ -1573,6 +1626,13 @@ export function PatientChartClient({ data }: { data: PatientChartData }) {
                 />
               </div>
               <input className="input" name="notes" placeholder="Observações clínicas da avaliação" />
+              {liveBiaPreview?.indicators && liveBiaPreview.indicators.length > 0 && (
+                <BiaCompositionPanel
+                  composition={liveBiaPreview}
+                  title="Prévia da composição corporal (estimativa)"
+                  compact
+                />
+              )}
             </div>
 
             <div className="flex justify-end gap-2 border-t pt-4">
