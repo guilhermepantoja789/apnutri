@@ -139,11 +139,15 @@ describe("Infrastructure security & environment separation contracts (APN-6)", (
     expect(ci).toContain("gitleaks");
     expect(ci).toContain("trivy");
     expect(ci).toContain("ghcr.io");
+    expect(ci).toContain("uses: ./.github/workflows/cd-staging.yml");
+    expect(ci).toContain("uses: ./.github/workflows/cd-production.yml");
 
+    expect(cdStaging).toContain("workflow_call:");
     expect(cdStaging).toContain("environment: staging");
     expect(cdStaging).toContain("tailscale/github-action");
     expect(cdStaging).toContain("./scripts/deploy.sh --env staging");
 
+    expect(cdProd).toContain("workflow_call:");
     expect(cdProd).toContain("environment: production");
     expect(cdProd).toContain("tailscale/github-action");
     expect(cdProd).toContain("./scripts/deploy.sh --env production");

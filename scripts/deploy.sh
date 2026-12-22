@@ -262,7 +262,12 @@ if [ "$ENV_NAME" = "production" ]; then
   fi
   if [ "$SKIP_BACKUP" != "1" ]; then
     echo "[deploy:production] 1/5 Executando backup pré-deploy..."
-    COMPOSE_PROJECT_NAME="$PROJECT_NAME" "$ROOT/scripts/backup-postgres.sh"
+    if [ -z "${BACKUP_AGE_RECIPIENT:-}" ]; then
+      echo "[deploy:production] AVISO: BACKUP_AGE_RECIPIENT não configurado no .env; gerando snapshot local pré-deploy (chmod 600). Configure age + BACKUP_AGE_RECIPIENT para backups cifrados (LGPD Art. 46)." >&2
+      COMPOSE_PROJECT_NAME="$PROJECT_NAME" BACKUP_ALLOW_UNENCRYPTED=1 "$ROOT/scripts/backup-postgres.sh"
+    else
+      COMPOSE_PROJECT_NAME="$PROJECT_NAME" "$ROOT/scripts/backup-postgres.sh"
+    fi
   fi
 else
   echo "[deploy:staging] 1/5 Backup pré-deploy dispensado em homologação (dados sintéticos)."
