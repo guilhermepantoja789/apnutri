@@ -1,38 +1,81 @@
 import Link from "next/link";
-import { Trophy, Users, Check, HeartHandshake, ChefHat, ChevronRight } from "lucide-react";
+import { Trophy, Users, Check, ChefHat, ChevronRight } from "lucide-react";
 import { PatientShell } from "@/components/patient-shell";
-import { CHALLENGE_KIND_LABELS, getInitials } from "@/lib/admin-labels";
+import { CHALLENGE_KIND_LABELS } from "@/lib/admin-labels";
 import { requirePatient } from "@/lib/session";
 import { prisma } from "@apnutri/db";
-import { checkInChallenge, joinChallenge, toggleCommunityReaction } from "@/app/conta/actions";
-import { CommunityOptInForm, ShareAchievementButton } from "./ui";
+import { checkInChallenge, joinChallenge } from "@/app/conta/actions";
+import {
+  CommunityOptInForm,
+  CommunityWall,
+  ShareAchievementButton,
+  type SerializedCommunityPost,
+} from "./ui";
+
+const INITIAL_POSTS_LIMIT = 20;
 
 export default async function ComunidadePage() {
   const session = await requirePatient();
-  const [profile, challenges, posts] = await Promise.all([
-    prisma.patientProfile.findUnique({ where: { userId: session.user.id } }),
+  const [profile, challenges, rawPosts] = await Promise.all([
+    prisma.patientProfile.findUnique({
+      where: { userId: session.user.id },
+      select: { communityOptIn: true, communityAlias: true },
+    }),
     prisma.challenge.findMany({
       where: { active: true },
-      include: { participations: true },
+      select: {
+        id: true,
+        title: true,
+        description: true,
+        kind: true,
+        targetValue: true,
+        unit: true,
+        _count: { select: { participations: true } },
+        participations: {
+          where: { patientId: session.user.id },
+          select: { id: true, progress: true, streakDays: true },
+          take: 1,
+        },
+      },
       orderBy: { createdAt: "desc" },
     }),
     prisma.communityPost.findMany({
       where: { hidden: false },
-      include: {
+      select: {
+        id: true,
+        body: true,
+        photoPath: true,
+        createdAt: true,
         patient: {
           select: {
-            id: true,
             name: true,
-            profile: { select: { communityAlias: true, communityOptIn: true } },
+            profile: { select: { communityAlias: true } },
           },
         },
-        challenge: true,
-        reactions: true,
+        _count: { select: { reactions: true } },
+        reactions: {
+          where: { userId: session.user.id },
+          select: { id: true },
+        },
       },
-      orderBy: { createdAt: "desc" },
-      take: 30,
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      take: INITIAL_POSTS_LIMIT + 1,
     }),
   ]);
+
+  const hasMore = rawPosts.length > INITIAL_POSTS_LIMIT;
+  const pagePosts = hasMore ? rawPosts.slice(0, INITIAL_POSTS_LIMIT) : rawPosts;
+  const initialNextCursor = hasMore ? pagePosts[pagePosts.length - 1]?.id ?? null : null;
+
+  const serializedPosts: SerializedCommunityPost[] = pagePosts.map((p) => ({
+    id: p.id,
+    body: p.body,
+    photoPath: p.photoPath || null,
+    createdAtLabel: p.createdAt.toLocaleDateString("pt-BR"),
+    alias: p.patient.profile?.communityAlias || p.patient.name.split(" ")[0],
+    reacted: p.reactions.length > 0,
+    reactionsCount: p._count.reactions,
+  }));
 
   const optIn = Boolean(profile?.communityOptIn);
 
@@ -73,7 +116,7 @@ export default async function ComunidadePage() {
             <p className="text-xs font-bold uppercase tracking-wider text-[var(--muted)]">Desafios ativos</p>
             <div className="grid gap-3.5 md:grid-cols-2">
               {challenges.map((c) => {
-                const mine = c.participations.find((p) => p.patientId === session.user.id);
+                const mine = c.participations[0];
                 const pct = mine ? Math.min(100, Math.round((mine.progress / Math.max(1, c.targetValue)) * 100)) : 0;
                 return (
                   <div key={c.id} className="card p-4 sm:p-5 space-y-3">
@@ -91,7 +134,7 @@ export default async function ComunidadePage() {
                       </div>
                       <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--paper)] px-2.5 py-1 text-[11px] font-medium text-[var(--muted)]">
                         <Users className="h-3 w-3" />
-                        {c.participations.length}
+                        {c._count.participations}
                       </span>
                     </div>
 
@@ -145,39 +188,10 @@ export default async function ComunidadePage() {
             <CommunityOptInForm defaultAlias={profile?.communityAlias || ""} />
           )}
 
-          <div className="space-y-3 pt-1">
-            {posts.map((p) => {
-              const reacted = p.reactions.some((r) => r.userId === session.user.id);
-              const alias = p.patient.profile?.communityAlias || p.patient.name.split(" ")[0];
-              return (
-                <div
-                  key={p.id}
-                  className="rounded-2xl border border-[color-mix(in_oklab,var(--ink)_8%,transparent)] bg-white p-4 space-y-2.5"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[color-mix(in_oklab,var(--brand)_12%,transparent)] text-[11px] font-bold text-[var(--brand)]">
-                        {getInitials(alias)}
-                      </span>
-                      <strong className="text-xs text-[var(--ink)]">{alias}</strong>
-                    </div>
-                    <span className="text-[11px] text-[var(--muted)]">{p.createdAt.toLocaleDateString("pt-BR")}</span>
-                  </div>
-                  <p className="text-sm leading-relaxed text-[var(--ink)]">{p.body}</p>
-                  <form action={toggleCommunityReaction}>
-                    <input type="hidden" name="postId" value={p.id} />
-                    <button type="submit" className={`btn btn-sm ${reacted ? "btn-primary" : "btn-ghost"}`}>
-                      <HeartHandshake className="h-3.5 w-3.5" />
-                      <span>Apoiar ({p.reactions.length})</span>
-                    </button>
-                  </form>
-                </div>
-              );
-            })}
-            {posts.length === 0 && (
-              <p className="py-4 text-center text-sm text-[var(--muted)]">Seja o primeiro a compartilhar uma conquista!</p>
-            )}
-          </div>
+          <CommunityWall
+            initialPosts={serializedPosts}
+            initialNextCursor={initialNextCursor}
+          />
         </section>
       </div>
     </PatientShell>
