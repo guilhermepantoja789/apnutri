@@ -177,22 +177,25 @@ export function FeedCommentsToggle({
       {open && (
         <div className="space-y-2 pt-1">
           {comments.map((c) => (
-            <div key={c.id} className="rounded-2xl bg-[var(--paper)]/75 px-3.5 py-2.5 text-xs leading-relaxed">
+            <div
+              key={c.id}
+              className="rounded-2xl bg-[var(--paper)]/75 px-3.5 py-2.5 text-xs leading-relaxed break-words [overflow-wrap:anywhere]"
+            >
               <strong className="text-[var(--ink)]">{c.authorLabel}</strong>{" "}
-              <span className="text-[var(--ink)]/85">{c.body}</span>
+              <span className="whitespace-pre-wrap text-[var(--ink)]/85">{c.body}</span>
             </div>
           ))}
           <form action={addFeedComment} className="flex items-center gap-2 pt-1">
             <input type="hidden" name="postId" value={postId} />
             <input
-              className="input !min-h-[42px] !rounded-full !bg-[var(--paper)]/70 !px-4"
+              className="input !min-h-[42px] min-w-0 flex-1 !rounded-full !bg-[var(--paper)]/70 !px-3.5 sm:!px-4"
               name="body"
               placeholder="Escreva um comentário ou dúvida…"
               required
             />
             <button
               type="submit"
-              className="btn-icon shrink-0 bg-[var(--brand)] text-white"
+              className="btn-icon !h-10 !w-10 shrink-0 bg-[var(--brand)] text-white sm:!h-11 sm:!w-11"
               aria-label="Enviar comentário"
             >
               <SendHorizontal className="h-4 w-4" />
@@ -472,18 +475,22 @@ export function PatientFeedHub({
       {diaryToast && (
         <div
           role="status"
-          className={`flex flex-wrap items-center justify-between gap-2 rounded-2xl border px-4 py-3 text-xs font-semibold ${
+          className={`flex flex-wrap items-center justify-between gap-2 rounded-2xl border px-3.5 py-3 text-xs font-semibold sm:px-4 ${
             diaryToast.ok
               ? "border-emerald-200 bg-emerald-50 text-emerald-900"
               : "border-rose-200 bg-rose-50 text-rose-900"
           }`}
         >
-          <span className="inline-flex items-center gap-1.5">
-            {diaryToast.ok ? <Check className="h-4 w-4 text-emerald-600" /> : <Info className="h-4 w-4" />}
-            {diaryToast.text}
+          <span className="inline-flex min-w-0 flex-1 items-start gap-1.5 break-words [overflow-wrap:anywhere] leading-relaxed">
+            {diaryToast.ok ? (
+              <Check className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+            ) : (
+              <Info className="mt-0.5 h-4 w-4 shrink-0" />
+            )}
+            <span>{diaryToast.text}</span>
           </span>
           {diaryToast.ok && (
-            <Link href="/conta/diario" className="underline hover:opacity-80">
+            <Link href="/conta/diario" className="shrink-0 underline hover:opacity-80">
               Abrir meu diário
             </Link>
           )}
@@ -626,7 +633,7 @@ export function PatientFeedHub({
                               </button>
                             )}
                           </div>
-                          <h3 className="font-heading text-xl leading-snug text-[var(--ink)]">
+                          <h3 className="font-heading break-words [overflow-wrap:anywhere] text-xl leading-snug text-[var(--ink)]">
                             {dish.title}
                           </h3>
                           {dish.proteinG != null || dish.carbsG != null || dish.fatG != null ? (
@@ -638,7 +645,7 @@ export function PatientFeedHub({
                           ) : null}
                         </div>
 
-                        <div className="flex items-center gap-2 pt-1">
+                        <div className="flex flex-wrap items-center gap-2 pt-1">
                           <button
                             type="button"
                             onClick={() => setSelectedDishId(dish.id)}
@@ -699,7 +706,7 @@ export function PatientFeedHub({
                               </span>
                             )}
                           </div>
-                          <h3 className="font-heading text-2xl sm:text-3xl leading-tight text-[var(--ink)]">
+                          <h3 className="font-heading break-words [overflow-wrap:anywhere] text-2xl sm:text-3xl leading-tight text-[var(--ink)]">
                             {dish.title}
                           </h3>
                           {dish.authorName && (
@@ -771,25 +778,27 @@ export function PatientFeedHub({
                       )}
 
                       {/* Clinical tip / description */}
-                      <p className="line-clamp-3 whitespace-pre-wrap text-sm leading-relaxed text-[var(--ink)]/90">
+                      <p className="line-clamp-3 whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-sm leading-relaxed text-[var(--ink)]/90">
                         {dish.bodyMd}
                       </p>
 
                       {/* Ingredient visual strip preview */}
                       {dish.ingredients.length > 0 && (
-                        <div className="flex items-center justify-between gap-3 rounded-2xl bg-[var(--paper)]/55 px-3.5 py-2.5">
-                          <div className="flex items-center gap-3 min-w-0">
-                            <FoodCollageStrip
-                              items={dish.ingredients.map((i) => ({
-                                id: i.id,
-                                name: i.label,
-                                imagePath: i.foodImagePath,
-                                category: i.foodCategory,
-                              }))}
-                              max={4}
-                              size="xs"
-                            />
-                            <p className="truncate text-xs font-medium text-[var(--ink)]">
+                        <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl bg-[var(--paper)]/55 px-3 py-2.5 sm:gap-3 sm:px-3.5">
+                          <div className="flex min-w-0 flex-1 items-center gap-2.5 sm:gap-3">
+                            <div className="shrink-0">
+                              <FoodCollageStrip
+                                items={dish.ingredients.map((i) => ({
+                                  id: i.id,
+                                  name: i.label,
+                                  imagePath: i.foodImagePath,
+                                  category: i.foodCategory,
+                                }))}
+                                max={4}
+                                size="xs"
+                              />
+                            </div>
+                            <p className="min-w-0 flex-1 truncate text-xs font-medium text-[var(--ink)]">
                               {dish.ingredients.length} ingrediente(s) com cálculo nutricional
                             </p>
                           </div>
@@ -893,7 +902,7 @@ export function PatientFeedHub({
                             compact
                           />
                           <div className="space-y-2 p-3.5">
-                            <h4 className="font-heading line-clamp-2 text-lg leading-snug text-[var(--ink)]">
+                            <h4 className="font-heading line-clamp-2 break-words [overflow-wrap:anywhere] text-lg leading-snug text-[var(--ink)]">
                               {alt.title}
                             </h4>
                             <div className="flex flex-wrap items-center gap-2 text-[11px] font-medium text-[var(--muted)] tabular-nums">
@@ -1060,39 +1069,41 @@ export function PatientFeedHub({
                           caption={p.title}
                           className="h-full w-full"
                         />
-                        <div className="pointer-events-none absolute inset-x-0 top-0 flex items-center justify-between gap-2 p-3.5">
-                          <span className="glass-badge inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-semibold uppercase tracking-wide">
-                            {p.pinned && <Pin className="h-3 w-3" />}
-                            <KindIcon className="h-3 w-3" />
-                            {slotMeta ? slotMeta.label : cfg.label}
+                        <div className="pointer-events-none absolute inset-x-0 top-0 flex flex-wrap items-center justify-between gap-2 p-3 sm:p-3.5">
+                          <span className="glass-badge inline-flex max-w-full items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-semibold uppercase tracking-wide">
+                            {p.pinned && <Pin className="h-3 w-3 shrink-0" />}
+                            <KindIcon className="h-3 w-3 shrink-0" />
+                            <span className="truncate">{slotMeta ? slotMeta.label : cfg.label}</span>
                           </span>
-                          <span className="glass-badge rounded-full px-2.5 py-1 text-[11px] font-medium">
+                          <span className="glass-badge shrink-0 rounded-full px-2.5 py-1 text-[11px] font-medium">
                             {p.createdAtLabel}
                           </span>
                         </div>
                       </div>
                     ) : (
                       <div
-                        className={`bg-gradient-to-r ${cfg.stripClass} border-b border-[color-mix(in_oklab,var(--ink)_6%,transparent)] px-4 py-3 sm:px-6`}
+                        className={`bg-gradient-to-r ${cfg.stripClass} border-b border-[color-mix(in_oklab,var(--ink)_6%,transparent)] px-3.5 py-3 sm:px-6`}
                       >
-                        <div className="flex items-center justify-between gap-2 text-xs">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                           <span
-                            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-semibold uppercase tracking-wide ${cfg.pillClass}`}
+                            className={`inline-flex max-w-full items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-semibold uppercase tracking-wide ${cfg.pillClass}`}
                           >
-                            {p.pinned && <Pin className="h-3 w-3" />}
-                            <KindIcon className="h-3 w-3" />
-                            {slotMeta ? slotMeta.label : cfg.label}
+                            {p.pinned && <Pin className="h-3 w-3 shrink-0" />}
+                            <KindIcon className="h-3 w-3 shrink-0" />
+                            <span className="truncate">{slotMeta ? slotMeta.label : cfg.label}</span>
                           </span>
-                          <span className="text-[var(--muted)]">{p.createdAtLabel}</span>
+                          <span className="shrink-0 text-[var(--muted)]">{p.createdAtLabel}</span>
                         </div>
                       </div>
                     )}
 
                     <div className="space-y-3.5 p-4 sm:p-6">
-                      <div>
-                        <h3 className="font-heading text-2xl leading-snug text-[var(--ink)]">{p.title}</h3>
+                      <div className="min-w-0">
+                        <h3 className="font-heading break-words [overflow-wrap:anywhere] text-2xl leading-snug text-[var(--ink)]">
+                          {p.title}
+                        </h3>
                         {p.authorName && (
-                          <p className="mt-0.5 text-xs text-[var(--muted)]">Por {p.authorName}</p>
+                          <p className="mt-0.5 break-words text-xs text-[var(--muted)]">Por {p.authorName}</p>
                         )}
                       </div>
 
@@ -1114,7 +1125,7 @@ export function PatientFeedHub({
                         </div>
                       )}
 
-                      <p className="whitespace-pre-wrap text-sm leading-relaxed text-[var(--ink)]/90">
+                      <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-sm leading-relaxed text-[var(--ink)]/90">
                         {p.bodyMd}
                       </p>
 
@@ -1130,7 +1141,7 @@ export function PatientFeedHub({
                         </a>
                       )}
 
-                      <div className="flex items-center gap-2 border-t border-[color-mix(in_oklab,var(--ink)_7%,transparent)] pt-3">
+                      <div className="flex flex-wrap items-center gap-2 border-t border-[color-mix(in_oklab,var(--ink)_7%,transparent)] pt-3">
                         <form action={toggleFeedReaction}>
                           <input type="hidden" name="postId" value={p.id} />
                           <button
@@ -1235,8 +1246,8 @@ export function PatientFeedHub({
             </div>
 
             {/* Complete Nutrition Facts Panel */}
-            <div className="space-y-3.5 rounded-2xl border border-[color-mix(in_oklab,var(--ink)_10%,transparent)] bg-[var(--paper)]/60 p-4">
-              <div className="flex items-baseline justify-between gap-2">
+            <div className="space-y-3.5 rounded-2xl border border-[color-mix(in_oklab,var(--ink)_10%,transparent)] bg-[var(--paper)]/60 p-3.5 sm:p-4">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
                 <h4 className="font-heading text-lg text-[var(--ink)]">Informação Nutricional</h4>
                 <span className="text-[11px] font-medium text-[var(--muted)]">
                   Por porção{selectedDish.totalGrams ? ` (${Math.round(selectedDish.totalGrams)}g)` : ""}
@@ -1322,7 +1333,7 @@ export function PatientFeedHub({
                 </h4>
                 <div className="divide-y divide-[color-mix(in_oklab,var(--ink)_7%,transparent)] rounded-2xl border border-[color-mix(in_oklab,var(--ink)_8%,transparent)] bg-[var(--surface)]">
                   {selectedDish.ingredients.map((ing) => (
-                    <div key={ing.id} className="flex items-center gap-3 px-3.5 py-2.5 text-xs">
+                    <div key={ing.id} className="flex items-start gap-2.5 px-3 py-2.5 text-xs sm:items-center sm:gap-3 sm:px-3.5">
                       <FoodThumbnail
                         src={ing.foodImagePath}
                         alt={ing.label}
@@ -1330,8 +1341,8 @@ export function PatientFeedHub({
                         size="xs"
                       />
                       <div className="min-w-0 flex-1">
-                        <p className="font-semibold text-[var(--ink)]">{ing.label}</p>
-                        <p className="text-[11px] text-[var(--muted)]">
+                        <p className="break-words font-semibold leading-snug text-[var(--ink)]">{ing.label}</p>
+                        <p className="mt-0.5 break-words text-[11px] leading-snug text-[var(--muted)]">
                           {ing.measureLabel
                             ? `${ing.quantity} × ${ing.measureLabel} (${Math.round(ing.grams)}g)`
                             : `${Math.round(ing.grams)}g`}
@@ -1352,7 +1363,7 @@ export function PatientFeedHub({
             {/* Preparation & Tip */}
             <div className="space-y-2">
               <h4 className="font-heading text-lg text-[var(--ink)]">Preparo & orientação da nutri</h4>
-              <p className="whitespace-pre-wrap text-sm leading-relaxed text-[var(--ink)]/90">
+              <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-sm leading-relaxed text-[var(--ink)]/90">
                 {selectedDish.bodyMd}
               </p>
             </div>

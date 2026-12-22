@@ -52,7 +52,7 @@ function ChatAudioPlayer({ src, durationSec }: { src: string; durationSec?: numb
       preload="metadata"
       src={src}
       onError={() => setFailed(true)}
-      className="mb-1.5 h-10 w-56 max-w-full"
+      className="mb-1.5 h-10 w-full min-w-[180px] max-w-[260px]"
     />
   );
 }
@@ -333,17 +333,17 @@ export function DirectChat({
 
   return (
     <div
-      className={`card flex flex-col overflow-hidden ${
+      className={`card flex min-w-0 flex-col overflow-hidden ${
         fillHeight ? "min-h-0 flex-1" : "h-[min(68dvh,620px)] min-h-[380px]"
       }`}
     >
       {/* Header */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[color-mix(in_oklab,var(--ink)_7%,transparent)] bg-[var(--paper)]/45 px-4 py-3">
-        <div className="min-w-0">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[color-mix(in_oklab,var(--ink)_7%,transparent)] bg-[var(--paper)]/45 px-3.5 py-2.5 sm:px-4 sm:py-3">
+        <div className="min-w-0 flex-1">
           <p className="font-heading truncate text-base leading-tight text-[var(--ink)] sm:text-lg">
             {viewerRole === "ADMIN" ? "Conversa direta 1:1" : "Chat com a nutricionista"}
           </p>
-          <p className="text-[11px] text-[var(--muted)]">Texto, fotos de refeições e áudios curtos</p>
+          <p className="text-[11px] leading-snug text-[var(--muted)]">Texto, fotos de refeições e áudios curtos</p>
         </div>
         {viewerRole === "ADMIN" && (
           <div className="flex gap-1">
@@ -368,7 +368,7 @@ export function DirectChat({
       {/* Messages scroller */}
       <div
         ref={scrollerRef}
-        className="pwa-scroll flex flex-col gap-2.5 bg-[color-mix(in_oklab,var(--paper)_55%,transparent)] px-3.5 py-4 sm:px-4"
+        className="pwa-scroll flex flex-col gap-2.5 bg-[color-mix(in_oklab,var(--paper)_55%,transparent)] px-3 py-3.5 sm:px-4 sm:py-4"
       >
         {hasMore && (
           <div className="flex justify-center pb-1">
@@ -397,8 +397,12 @@ export function DirectChat({
         {messages.map((m) => {
           const mine = m.senderRole === viewerRole;
           return (
-            <div key={m.id} className={`flex flex-col ${mine ? "items-end" : "items-start"}`}>
-              <div className={`max-w-[84%] px-3.5 py-2.5 text-sm leading-relaxed ${mine ? "chat-bubble-out" : "chat-bubble-in"}`}>
+            <div key={m.id} className={`flex min-w-0 flex-col ${mine ? "items-end" : "items-start"}`}>
+              <div
+                className={`min-w-0 max-w-[88%] px-3.5 py-2.5 text-sm leading-relaxed sm:max-w-[82%] ${
+                  mine ? "chat-bubble-out" : "chat-bubble-in"
+                }`}
+              >
                 {m.mediaPath && (m.type === "IMAGE" || m.type === "MEAL_PHOTO") && (
                   <OptimizedImage
                     src={m.mediaPath}
@@ -407,13 +411,13 @@ export function DirectChat({
                     fit="cover"
                     zoomable
                     caption={m.text || "Foto enviada no chat"}
-                    className="mb-2 aspect-[4/3] max-h-60 w-full min-w-[200px] rounded-xl bg-[var(--paper)]"
+                    className="mb-2 aspect-[4/3] max-h-60 w-full min-w-[min(200px,100%)] rounded-xl bg-[var(--paper)]"
                   />
                 )}
                 {m.mediaPath && m.type === "AUDIO" && (
                   <ChatAudioPlayer src={m.mediaPath} durationSec={m.mediaDurationSec} />
                 )}
-                {m.text && <p className="whitespace-pre-wrap break-words">{m.text}</p>}
+                {m.text && <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{m.text}</p>}
                 <div className="mt-1 flex items-center justify-end gap-1 text-[10px] text-[var(--muted)]">
                   <span>{new Date(m.createdAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</span>
                   {mine &&
@@ -438,10 +442,10 @@ export function DirectChat({
       {/* Docked Native Composer Bar */}
       <form
         onSubmit={sendText}
-        className="flex shrink-0 items-center gap-1.5 border-t border-[color-mix(in_oklab,var(--ink)_8%,transparent)] bg-[var(--surface)] px-2.5 py-2 sm:px-3"
+        className="flex shrink-0 items-center gap-1.5 border-t border-[color-mix(in_oklab,var(--ink)_8%,transparent)] bg-[var(--surface)] px-2 py-2 sm:px-3"
       >
         <label
-          className="btn-icon shrink-0 cursor-pointer text-[var(--muted)] hover:bg-[var(--paper)] hover:text-[var(--brand)]"
+          className="btn-icon !h-10 !w-10 shrink-0 cursor-pointer text-[var(--muted)] hover:bg-[var(--paper)] hover:text-[var(--brand)] sm:!h-11 sm:!w-11"
           title="Enviar foto"
           aria-label="Enviar foto"
         >
@@ -451,7 +455,7 @@ export function DirectChat({
 
         <button
           type="button"
-          className={`btn-icon shrink-0 ${
+          className={`btn-icon !h-10 !w-10 shrink-0 sm:!h-11 sm:!w-11 ${
             recording
               ? "animate-pulse bg-rose-600 text-white"
               : "text-[var(--muted)] hover:bg-[var(--paper)] hover:text-[var(--brand)]"
@@ -464,7 +468,7 @@ export function DirectChat({
         </button>
 
         <input
-          className="input !min-h-[42px] flex-1 !rounded-full !bg-[var(--paper)]/70 !px-4 !py-2"
+          className="input !min-h-[42px] min-w-0 flex-1 !rounded-full !bg-[var(--paper)]/70 !px-3.5 !py-2 sm:!px-4"
           value={text}
           onChange={(e) => setText(e.target.value)}
           placeholder={recording ? "Gravando áudio…" : "Escreva sua mensagem…"}
@@ -474,7 +478,7 @@ export function DirectChat({
         <button
           type="submit"
           disabled={sending || !text.trim()}
-          className="btn-icon shrink-0 bg-[var(--brand)] text-white shadow-sm disabled:opacity-40"
+          className="btn-icon !h-10 !w-10 shrink-0 bg-[var(--brand)] text-white shadow-sm disabled:opacity-40 sm:!h-11 sm:!w-11"
           aria-label="Enviar mensagem"
         >
           <SendHorizontal className="h-4 w-4" />

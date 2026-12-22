@@ -84,8 +84,8 @@ export default async function EvolucaoPage() {
             className="pointer-events-none absolute -right-12 -top-12 h-32 w-32 rounded-full bg-[var(--brand)]/10 blur-2xl"
           />
 
-          <div className="relative flex items-center justify-between gap-4">
-            <div className="space-y-1">
+          <div className="relative flex items-center justify-between gap-3 sm:gap-4">
+            <div className="min-w-0 flex-1 space-y-1">
               <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[var(--brand)]">
                 <Flame className="h-3.5 w-3.5" />
                 <span>Constância nos últimos 30 dias</span>
@@ -139,7 +139,7 @@ export default async function EvolucaoPage() {
                 );
               })}
             </div>
-            <div className="flex items-center justify-between text-[10px] text-[var(--muted)]">
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[10px] text-[var(--muted)]">
               <span className="inline-flex items-center gap-1">
                 <CalendarCheck2 className="h-3 w-3" /> 30 dias atrás
               </span>
@@ -221,9 +221,11 @@ export default async function EvolucaoPage() {
             </div>
             <ul className="divide-y divide-[color-mix(in_oklab,var(--ink)_6%,transparent)] text-sm">
               {goals.map((g) => (
-                <li key={g.id} className="flex items-center justify-between gap-3 py-3 first:pt-0 last:pb-0">
-                  <span className="font-medium text-[var(--ink)]">{g.title}</span>
-                  <span className="shrink-0 rounded-full bg-[color-mix(in_oklab,var(--brand)_10%,var(--surface))] px-2.5 py-0.5 text-xs font-semibold text-[var(--brand)]">
+                <li key={g.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 py-3 first:pt-0 last:pb-0">
+                  <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere] font-medium leading-snug text-[var(--ink)]">
+                    {g.title}
+                  </span>
+                  <span className="max-w-full break-words rounded-full bg-[color-mix(in_oklab,var(--brand)_10%,var(--surface))] px-2.5 py-0.5 text-xs font-semibold text-[var(--brand)]">
                     {g.target || g.status}
                   </span>
                 </li>

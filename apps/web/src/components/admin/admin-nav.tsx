@@ -333,8 +333,8 @@ export function AdminNav({
       </header>
 
       {/* Scrollable Main Content */}
-      <main className="pwa-scroll min-w-0">
-        <div className="mx-auto max-w-6xl px-4 py-5 pb-8 sm:px-6 lg:px-10 lg:py-8">{children}</div>
+      <main className="pwa-scroll px-safe min-w-0">
+        <div className="mx-auto w-full min-w-0 max-w-6xl px-3.5 py-4 pb-10 sm:px-6 lg:px-10 lg:py-8">{children}</div>
       </main>
 
       {/* Mobile Native Admin Bottom Tab Bar — stays in flow so iOS keyboard focus never shifts inputs */}

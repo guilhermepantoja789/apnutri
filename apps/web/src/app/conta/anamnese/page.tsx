@@ -35,7 +35,7 @@ export default async function AnamnesePage() {
             <input type="hidden" name="formId" value={form.id} />
             {questions.map((q, idx) => (
               <label key={q.id} className="block space-y-1.5">
-                <span className="block text-sm font-semibold text-[var(--ink)]">
+                <span className="block break-words text-sm font-semibold leading-snug text-[var(--ink)]">
                   <span className="mr-1.5 text-xs font-bold text-[var(--brand)]">{idx + 1}.</span>
                   {q.label}
                 </span>

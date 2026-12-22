@@ -67,13 +67,13 @@ export function CommunityWall({
           className="rounded-2xl border border-[color-mix(in_oklab,var(--ink)_8%,transparent)] bg-white p-4 space-y-2.5"
         >
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[color-mix(in_oklab,var(--brand)_12%,transparent)] text-[11px] font-bold text-[var(--brand)]">
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[color-mix(in_oklab,var(--brand)_12%,transparent)] text-[11px] font-bold text-[var(--brand)]">
                 {getInitials(p.alias)}
               </span>
-              <strong className="text-xs text-[var(--ink)]">{p.alias}</strong>
+              <strong className="truncate text-xs text-[var(--ink)]">{p.alias}</strong>
             </div>
-            <span className="text-[11px] text-[var(--muted)]">{p.createdAtLabel}</span>
+            <span className="shrink-0 text-[11px] text-[var(--muted)]">{p.createdAtLabel}</span>
           </div>
           {p.photoPath && (
             <OptimizedImage
@@ -85,7 +85,9 @@ export function CommunityWall({
               className="aspect-[16/10] max-h-72 w-full rounded-xl bg-[var(--paper)]"
             />
           )}
-          <p className="text-sm leading-relaxed text-[var(--ink)]">{p.body}</p>
+          <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-sm leading-relaxed text-[var(--ink)]">
+            {p.body}
+          </p>
           <form action={toggleCommunityReaction}>
             <input type="hidden" name="postId" value={p.id} />
             <button type="submit" className={`btn btn-sm ${p.reacted ? "btn-primary" : "btn-ghost"}`}>
@@ -131,7 +133,7 @@ export function CommunityOptInForm({ defaultAlias = "" }: { defaultAlias?: strin
     <div className="space-y-3 rounded-2xl bg-[var(--paper)]/75 p-4 text-sm">
       <div className="flex items-start gap-3">
         <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-[var(--brand)]" />
-        <div>
+        <div className="min-w-0 flex-1">
           <p className="font-semibold text-[var(--ink)]">Sua privacidade em primeiro lugar (LGPD)</p>
           <p className="mt-1 text-xs leading-relaxed text-[var(--muted)]">
             Escolha como deseja aparecer no mural da comunidade e confirme seu consentimento. Você pode alterar ou

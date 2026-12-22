@@ -466,14 +466,14 @@ export function PatientDiaryClient({
             vibrateLight(10);
             setAddSheetOpen(true);
           }}
-          className="btn btn-primary btn-sm"
+          className="btn btn-primary btn-sm min-w-0 !px-2 sm:!px-3.5"
         >
-          <Plus className="h-4 w-4" />
-          <span>Adicionar</span>
+          <Plus className="h-4 w-4 shrink-0" />
+          <span className="truncate">Adicionar</span>
         </button>
         {hasAssignedMealPlan ? (
-          <label className="btn btn-ghost btn-sm cursor-pointer">
-            <Camera className="h-4 w-4" />
+          <label className="btn btn-ghost btn-sm min-w-0 cursor-pointer !px-2 sm:!px-3.5">
+            <Camera className="h-4 w-4 shrink-0" />
             <span className="truncate">{busy ? "Lendo…" : "Foto IA"}</span>
             <input
               type="file"
@@ -487,7 +487,7 @@ export function PatientDiaryClient({
         ) : (
           <button
             type="button"
-            className="btn btn-ghost btn-sm opacity-65"
+            className="btn btn-ghost btn-sm min-w-0 !px-2 opacity-65 sm:!px-3.5"
             aria-disabled="true"
             title="Disponível para pacientes com plano alimentar atribuído"
             onClick={() => {
@@ -495,12 +495,12 @@ export function PatientDiaryClient({
               setMsg("A análise de fotos por IA está disponível apenas para pacientes com plano alimentar atribuído.");
             }}
           >
-            <Lock className="h-3.5 w-3.5" />
+            <Lock className="h-3.5 w-3.5 shrink-0" />
             <span className="truncate">Foto IA</span>
           </button>
         )}
-        <button type="button" className="btn btn-outline btn-sm" onClick={toggleScanner}>
-          <ScanBarcode className="h-4 w-4" />
+        <button type="button" className="btn btn-outline btn-sm min-w-0 !px-2 sm:!px-3.5" onClick={toggleScanner}>
+          <ScanBarcode className="h-4 w-4 shrink-0" />
           <span className="truncate">{scannerOpen ? "Fechar" : "Código"}</span>
         </button>
       </div>
@@ -510,10 +510,10 @@ export function PatientDiaryClient({
       {msg && (
         <div
           role="status"
-          className="animate-fade-in flex items-center justify-between gap-2 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-900"
+          className="animate-fade-in flex items-center justify-between gap-2 rounded-2xl border border-emerald-200 bg-emerald-50 px-3.5 py-3 text-xs font-semibold text-emerald-900 sm:px-4"
         >
-          <span>{msg}</span>
-          <button type="button" onClick={() => setMsg("")} aria-label="Fechar aviso">
+          <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere] leading-relaxed">{msg}</span>
+          <button type="button" onClick={() => setMsg("")} className="shrink-0" aria-label="Fechar aviso">
             <X className="h-4 w-4" />
           </button>
         </div>
@@ -599,14 +599,14 @@ export function PatientDiaryClient({
             const mealFat = Math.round(list.reduce((s, e) => s + e.fatG, 0));
             return (
               <div key={meal} className="card overflow-hidden">
-                <div className="flex items-center justify-between gap-2 border-b border-[color-mix(in_oklab,var(--ink)_6%,transparent)] bg-[var(--paper)]/55 px-4 py-2.5">
-                  <div className="min-w-0">
-                    <span className="text-xs font-bold uppercase tracking-wider text-[var(--ink)]">{meal}</span>
+                <div className="flex items-center justify-between gap-2 border-b border-[color-mix(in_oklab,var(--ink)_6%,transparent)] bg-[var(--paper)]/55 px-3.5 py-2.5 sm:px-4">
+                  <div className="min-w-0 flex-1">
+                    <span className="break-words text-xs font-bold uppercase tracking-wider text-[var(--ink)]">{meal}</span>
                     <p className="text-[10px] tabular-nums text-[var(--muted)]">
                       P {mealProt}g · C {mealCarb}g · G {mealFat}g
                     </p>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex shrink-0 items-center gap-2">
                     <span className="text-xs font-semibold tabular-nums text-[var(--brand)]">{mealKcal} kcal</span>
                     <button
                       type="button"
@@ -621,10 +621,10 @@ export function PatientDiaryClient({
                     </button>
                   </div>
                 </div>
-                <div className="divide-y divide-[color-mix(in_oklab,var(--ink)_6%,transparent)] px-4">
+                <div className="divide-y divide-[color-mix(in_oklab,var(--ink)_6%,transparent)] px-3.5 sm:px-4">
                   {list.map((e) => (
                     <div key={e.id} className="flex items-center justify-between gap-3 py-3">
-                      <div className="flex min-w-0 items-center gap-3">
+                      <div className="flex min-w-0 flex-1 items-center gap-3">
                         <FoodThumbnail
                           src={e.photoPath || e.food?.imagePath}
                           alt={e.food?.name || e.customLabel || "Alimento"}
@@ -633,11 +633,11 @@ export function PatientDiaryClient({
                           zoomable
                           caption={`${meal} · ${e.food?.name || e.customLabel || "Alimento"} (${Math.round(e.energyKcal)} kcal)`}
                         />
-                        <div className="min-w-0">
-                          <p className="truncate text-sm font-semibold text-[var(--ink)]">
+                        <div className="min-w-0 flex-1">
+                          <p className="line-clamp-2 break-words text-sm font-semibold leading-snug text-[var(--ink)]">
                             {e.food?.name || e.customLabel || "Alimento"}
                           </p>
-                          <p className="text-xs text-[var(--muted)]">
+                          <p className="mt-0.5 break-words text-xs text-[var(--muted)]">
                             {e.measure ? `${e.quantity}× ${e.measure.label}` : `${Math.round(e.grams)}g`} ·{" "}
                             <strong className="font-semibold text-[var(--ink)]">{Math.round(e.energyKcal)} kcal</strong>
                           </p>
@@ -730,11 +730,11 @@ export function PatientDiaryClient({
                   onClick={() => logFood(f)}
                   className="flex min-h-[60px] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left transition active:bg-[var(--paper)] hover:bg-[var(--paper)]/60"
                 >
-                  <div className="flex min-w-0 items-center gap-3">
+                  <div className="flex min-w-0 flex-1 items-center gap-3">
                     <FoodThumbnail src={f.imagePath} alt={f.name} category={f.category} size="md" />
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-semibold text-[var(--ink)]">{f.name}</p>
-                      <p className="text-xs text-[var(--muted)]">
+                    <div className="min-w-0 flex-1">
+                      <p className="line-clamp-2 break-words text-sm font-semibold leading-snug text-[var(--ink)]">{f.name}</p>
+                      <p className="mt-0.5 break-words text-xs text-[var(--muted)]">
                         {f.measures[0] ? `${f.measures[0].label} (${f.measures[0].grams}g)` : "100g"} ·{" "}
                         {Math.round(f.energyKcal)} kcal/100g
                       </p>
@@ -770,7 +770,7 @@ export function PatientDiaryClient({
                 className="mt-2.5 flex gap-2"
               >
                 <input
-                  className="input flex-1"
+                  className="input min-w-0 flex-1"
                   inputMode="numeric"
                   placeholder="Ex.: 7891000100103"
                   value={eanInput}

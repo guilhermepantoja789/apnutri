@@ -163,7 +163,7 @@ export function ImageLightbox({
           className="max-h-[80dvh] w-auto max-w-full rounded-2xl object-contain shadow-2xl"
         />
         {(caption || alt) && (
-          <p className="glass-badge rounded-full px-4 py-1.5 text-center text-xs font-medium">
+          <p className="glass-badge max-w-full rounded-2xl px-4 py-2 text-center text-xs font-medium leading-snug break-words [overflow-wrap:anywhere]">
             {caption || alt}
           </p>
         )}

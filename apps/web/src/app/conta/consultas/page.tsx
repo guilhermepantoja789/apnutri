@@ -63,9 +63,9 @@ export default async function ConsultasPage({
           <div className="card border-rose-200 bg-rose-50/85 p-4 text-rose-950 space-y-2.5">
             <div className="flex items-start gap-2.5">
               <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-rose-600" />
-              <div className="space-y-1 text-sm">
+              <div className="min-w-0 flex-1 space-y-1 text-sm">
                 <p className="font-semibold">Este horário acabou de ser reservado por outro paciente</p>
-                <p className="text-xs text-rose-900/85">
+                <p className="text-xs leading-relaxed text-rose-900/85">
                   Como a solicitação gratuita ainda não reservava a vaga exclusivamente, outra pessoa confirmou antes. Escolha um novo horário disponível.
                 </p>
               </div>
@@ -94,14 +94,16 @@ export default async function ConsultasPage({
         )}
 
         {requestedAppt && (
-          <div className="card border-[color-mix(in_oklab,var(--brand)_30%,transparent)] bg-[color-mix(in_oklab,var(--brand)_7%,var(--surface))] p-5 space-y-4">
+          <div className="card border-[color-mix(in_oklab,var(--brand)_30%,transparent)] bg-[color-mix(in_oklab,var(--brand)_7%,var(--surface))] p-4 sm:p-5 space-y-4">
             <div className="flex items-start gap-3">
               <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[color-mix(in_oklab,var(--brand)_14%,transparent)] text-[var(--brand)]">
                 <CheckCircle2 className="h-5 w-5" />
               </div>
-              <div className="space-y-1">
-                <h2 className="font-heading text-xl text-[var(--ink)]">Solicitação enviada gratuitamente!</h2>
-                <p className="text-sm text-[var(--muted)]">
+              <div className="min-w-0 flex-1 space-y-1">
+                <h2 className="font-heading break-words text-xl leading-snug text-[var(--ink)]">
+                  Solicitação enviada gratuitamente!
+                </h2>
+                <p className="break-words text-sm text-[var(--muted)]">
                   <strong className="text-[var(--ink)]">{requestedAppt.type.name}</strong> ·{" "}
                   {formatWhen(requestedAppt.start)} · {formatBRL(requestedAppt.type.priceCents)}
                 </p>
@@ -123,15 +125,15 @@ export default async function ConsultasPage({
                   <strong>confirmar e já reservar este horário</strong>? Faça o pagamento antecipado via Pix e anexe o
                   comprovante para aprovação da nutricionista.
                 </p>
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <form action={startAdvancePixPayment}>
+                <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center">
+                  <form action={startAdvancePixPayment} className="w-full sm:w-auto">
                     <input type="hidden" name="appointmentId" value={requestedAppt.id} />
-                    <button type="submit" className="btn btn-primary">
-                      <QrCode className="h-4 w-4" />
+                    <button type="submit" className="btn btn-primary w-full sm:w-auto">
+                      <QrCode className="h-4 w-4 shrink-0" />
                       Confirmar e reservar com Pix antecipado
                     </button>
                   </form>
-                  <Link href="/conta/consultas" className="btn btn-outline btn-sm">
+                  <Link href="/conta/consultas" className="btn btn-outline btn-sm w-full sm:w-auto">
                     Manter como solicitação gratuita
                   </Link>
                 </div>
@@ -183,9 +185,9 @@ export default async function ConsultasPage({
               return (
                 <div key={a.id} className="card p-4 space-y-3">
                   <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div>
-                      <p className="font-heading text-lg leading-snug text-[var(--ink)]">{formatWhen(a.start)}</p>
-                      <p className="text-xs text-[var(--muted)]">
+                    <div className="min-w-0 flex-1">
+                      <p className="font-heading break-words text-lg leading-snug text-[var(--ink)]">{formatWhen(a.start)}</p>
+                      <p className="break-words text-xs text-[var(--muted)]">
                         {a.type.name} · {formatBRL(a.type.priceCents)}
                       </p>
                       {a.status === "REQUESTED" && !a.pixPayload && isFuture && (
