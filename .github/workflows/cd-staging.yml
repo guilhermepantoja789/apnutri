@@ -1,12 +1,12 @@
 name: CD Staging
 
 on:
-  workflow_run:
-    workflows: ["CI"]
-    types:
-      - completed
-    branches:
-      - staging
+  workflow_call:
+    inputs:
+      image_tag:
+        description: "Tag imutável da imagem no GHCR para deploy em staging (ex.: sha-abc1234)"
+        required: true
+        type: string
   workflow_dispatch:
     inputs:
       image_tag:
@@ -28,21 +28,13 @@ jobs:
     name: Deploy Homologação (Rede Privada + Smoke Test + Rollback)
     runs-on: ubuntu-latest
     environment: staging
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     steps:
       - name: Resolver tag imutável da imagem
         id: tag
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            IMAGE_TAG="${{ inputs.image_tag }}"
-          else
-            HEAD_SHA="${{ github.event.workflow_run.head_sha }}"
-            IMAGE_TAG="sha-${HEAD_SHA:0:7}"
-          fi
+          IMAGE_TAG="${{ inputs.image_tag }}"
           echo "image_tag=${IMAGE_TAG}" >> "$GITHUB_OUTPUT"
-          echo "Deploying staging image tag: ${IMAGE_TAG}"
+          echo "Deploying staging image tag: ${IMAGE_TAG} (ref=${GITHUB_REF_NAME})"
 
       - name: Conectar à rede privada Tailscale (ephemeral node)
         uses: tailscale/github-action@v3
@@ -55,7 +47,7 @@ jobs:
         env:
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
-          DEPLOY_PATH: ${{ vars.DEPLOY_PATH || '/home/guilhermepantoja/Projects/apnutri' }}
+          DEPLOY_PATH: ${{ vars.DEPLOY_PATH || '/home/guilhermepantoja/Projects/apnutri-staging' }}
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
           DEPLOY_SSH_KNOWN_HOSTS: ${{ secrets.DEPLOY_SSH_KNOWN_HOSTS }}
           STAGING_ENV_CONTENT: ${{ secrets.STAGING_ENV_CONTENT }}
