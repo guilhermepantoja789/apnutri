@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   buildMealPlanUserPrompt,
+  buildPlateAnalysisPrompts,
   DEFAULT_GEMINI_MODEL,
   groundAndScaleDraft,
+  MAX_PLATE_DESCRIPTION_LEN,
   parseBiaReport,
   stripPii,
   validateAiBaseUrl,
@@ -186,5 +188,27 @@ describe("@apnutri/ai grounding & LGPD PII stripping", () => {
       ),
     );
     expect(sulPrompt.regionalizacaoAlimentar.regiao).toContain("Sul");
+  });
+
+  it("builds plate analysis prompts with recipe/meal description helper, PII stripping and length cap (APN-13)", () => {
+    const withoutDesc = buildPlateAnalysisPrompts();
+    expect(withoutDesc.safeDescription).toBe("");
+    expect(withoutDesc.userPrompt).not.toContain("<descricao_refeicao>");
+    expect(withoutDesc.systemPrompt).toContain("<descricao_refeicao>");
+
+    const rawDesc =
+      "Omelete de 2 ovos com 1 col. de chá de azeite, 30g de queijo minas e frango desfiado. Paciente: João Silva, CPF 123.456.789-01, joao@example.com";
+    const withDesc = buildPlateAnalysisPrompts(rawDesc);
+    expect(withDesc.safeDescription).toContain("Omelete de 2 ovos");
+    expect(withDesc.safeDescription).toContain("30g de queijo minas");
+    expect(withDesc.safeDescription).not.toContain("João Silva");
+    expect(withDesc.safeDescription).not.toContain("123.456.789-01");
+    expect(withDesc.safeDescription).not.toContain("joao@example.com");
+    expect(withDesc.userPrompt).toContain("<descricao_refeicao>");
+    expect(withDesc.systemPrompt).toContain("ingredientes ocultos");
+
+    const huge = "arroz ".repeat(200);
+    const capped = buildPlateAnalysisPrompts(huge);
+    expect(capped.safeDescription.length).toBeLessThanOrEqual(MAX_PLATE_DESCRIPTION_LEN);
   });
 });

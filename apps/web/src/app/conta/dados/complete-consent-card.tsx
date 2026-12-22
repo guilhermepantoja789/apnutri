@@ -63,8 +63,8 @@ export function CompleteConsentCard({
         <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[color-mix(in_oklab,var(--brand)_14%,transparent)] text-[var(--brand)]">
           <ShieldCheck className="h-5 w-5" />
         </div>
-        <div>
-          <h2 className="font-heading text-lg text-[var(--ink)]">
+        <div className="min-w-0 flex-1">
+          <h2 className="font-heading break-words text-lg text-[var(--ink)]">
             {isWelcome ? "Boas-vindas! Conclua seu cadastro" : "Confirme seu consentimento LGPD"}
           </h2>
           <p className="text-xs text-[var(--muted)]">

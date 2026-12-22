@@ -4,6 +4,8 @@ import { getAuthenticatedApiUser } from "@/lib/session";
 import { isStaffRole } from "@/lib/admin-labels";
 import { prisma } from "@apnutri/db";
 import { emitWebhookEvent } from "@/lib/webhooks";
+import { invalidatePatientPlanSnapshotCache } from "@/lib/cache";
+import { invalidateMealPlanPdfCache } from "@/lib/pdf-cache";
 import {
   activatePatientMealPlan,
   deactivatePatientMealPlan,
@@ -62,7 +64,11 @@ const PatchPlanSchema = z.discriminatedUnion("action", [
 ]);
 
 function revalidateMealPlanPaths(patientId?: string | null, planId?: string) {
+  if (planId) {
+    void invalidateMealPlanPdfCache(planId);
+  }
   if (patientId) {
+    void invalidatePatientPlanSnapshotCache(patientId);
     revalidatePath(`/admin/pacientes/${patientId}`);
     if (planId) revalidatePath(`/admin/pacientes/${patientId}/planos/${planId}`);
   }

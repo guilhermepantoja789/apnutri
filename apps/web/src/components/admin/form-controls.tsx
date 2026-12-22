@@ -63,7 +63,7 @@ export function ActionFeedback({ state, className = "" }: { state: ActionState; 
       ) : (
         <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
       )}
-      <span>{state.message}</span>
+      <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere] leading-relaxed">{state.message}</span>
     </div>
   );
 }

@@ -260,37 +260,37 @@ export default async function ContaHome() {
             {!currentUser?.lgpdConsentAt && (
               <Link
                 href="/conta/dados"
-                className="card-interactive flex flex-1 items-center justify-between gap-3 rounded-2xl border border-[color-mix(in_oklab,var(--brand)_28%,transparent)] bg-[color-mix(in_oklab,var(--brand)_8%,var(--surface))] px-4 py-3 text-sm"
+                className="card-interactive flex min-w-0 flex-1 items-center justify-between gap-3 rounded-2xl border border-[color-mix(in_oklab,var(--brand)_28%,transparent)] bg-[color-mix(in_oklab,var(--brand)_8%,var(--surface))] px-3.5 py-3 text-sm sm:px-4"
               >
-                <span className="flex items-center gap-2.5 font-semibold text-[var(--ink)]">
-                  <ShieldCheck className="h-4 w-4 text-[var(--brand)]" />
-                  Confirme seu consentimento LGPD
+                <span className="flex min-w-0 items-center gap-2.5 font-semibold text-[var(--ink)]">
+                  <ShieldCheck className="h-4 w-4 shrink-0 text-[var(--brand)]" />
+                  <span className="break-words leading-snug">Confirme seu consentimento LGPD</span>
                 </span>
-                <ChevronRight className="h-4 w-4 text-[var(--muted)]" />
+                <ChevronRight className="h-4 w-4 shrink-0 text-[var(--muted)]" />
               </Link>
             )}
             {thread && thread.unreadByPatient > 0 && (
               <Link
                 href="/conta/chat"
-                className="card-interactive flex flex-1 items-center justify-between gap-3 rounded-2xl border border-[color-mix(in_oklab,var(--accent)_30%,transparent)] bg-[color-mix(in_oklab,var(--accent)_10%,var(--surface))] px-4 py-3 text-sm"
+                className="card-interactive flex min-w-0 flex-1 items-center justify-between gap-3 rounded-2xl border border-[color-mix(in_oklab,var(--accent)_30%,transparent)] bg-[color-mix(in_oklab,var(--accent)_10%,var(--surface))] px-3.5 py-3 text-sm sm:px-4"
               >
-                <span className="flex items-center gap-2.5 font-semibold text-[var(--ink)]">
-                  <MessageCircle className="h-4 w-4 text-[var(--accent)]" />
-                  {thread.unreadByPatient} nova(s) mensagem(ns) da nutri
+                <span className="flex min-w-0 items-center gap-2.5 font-semibold text-[var(--ink)]">
+                  <MessageCircle className="h-4 w-4 shrink-0 text-[var(--accent)]" />
+                  <span className="break-words leading-snug">{thread.unreadByPatient} nova(s) mensagem(ns) da nutri</span>
                 </span>
-                <ChevronRight className="h-4 w-4 text-[var(--muted)]" />
+                <ChevronRight className="h-4 w-4 shrink-0 text-[var(--muted)]" />
               </Link>
             )}
             {pendingPixCount > 0 && (
               <Link
                 href="/conta/pagamentos"
-                className="card-interactive flex flex-1 items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50/90 px-4 py-3 text-sm"
+                className="card-interactive flex min-w-0 flex-1 items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50/90 px-3.5 py-3 text-sm sm:px-4"
               >
-                <span className="flex items-center gap-2.5 font-semibold text-amber-950">
-                  <QrCode className="h-4 w-4 text-amber-700" />
-                  Pix pendente de envio ({pendingPixCount})
+                <span className="flex min-w-0 items-center gap-2.5 font-semibold text-amber-950">
+                  <QrCode className="h-4 w-4 shrink-0 text-amber-700" />
+                  <span className="break-words leading-snug">Pix pendente de envio ({pendingPixCount})</span>
                 </span>
-                <ChevronRight className="h-4 w-4 text-amber-700" />
+                <ChevronRight className="h-4 w-4 shrink-0 text-amber-700" />
               </Link>
             )}
           </div>
@@ -348,12 +348,12 @@ export default async function ContaHome() {
         {/* Today's Visual Plate Strip (shown whenever there are real food/plate photos today) */}
         {todayVisualMeals.length > 0 && (
           <section className="space-y-2.5">
-            <div className="flex items-center justify-between px-0.5">
-              <div className="flex items-center gap-1.5">
-                <Camera className="h-4 w-4 text-[var(--brand)]" />
-                <h2 className="font-heading text-lg text-[var(--ink)]">Registros visuais de hoje</h2>
+            <div className="flex items-center justify-between gap-2 px-0.5">
+              <div className="flex min-w-0 items-center gap-1.5">
+                <Camera className="h-4 w-4 shrink-0 text-[var(--brand)]" />
+                <h2 className="font-heading truncate text-lg text-[var(--ink)]">Registros visuais de hoje</h2>
               </div>
-              <Link href="/conta/diario" className="text-xs font-semibold text-[var(--brand)] hover:underline">
+              <Link href="/conta/diario" className="shrink-0 text-xs font-semibold text-[var(--brand)] hover:underline">
                 Ver diário
               </Link>
             </div>
@@ -392,12 +392,12 @@ export default async function ContaHome() {
         {/* Daily Dish Recommendations Visual Showcase */}
         {dailyDishHighlights.length > 0 && (
           <section className="space-y-2.5">
-            <div className="flex items-center justify-between px-0.5">
-              <div className="flex items-center gap-1.5">
-                <ChefHat className="h-4 w-4 text-[var(--brand)]" />
-                <h2 className="font-heading text-lg text-[var(--ink)]">Recomendações de pratos hoje</h2>
+            <div className="flex items-center justify-between gap-2 px-0.5">
+              <div className="flex min-w-0 items-center gap-1.5">
+                <ChefHat className="h-4 w-4 shrink-0 text-[var(--brand)]" />
+                <h2 className="font-heading truncate text-lg text-[var(--ink)]">Recomendações de pratos hoje</h2>
               </div>
-              <Link href="/conta/feed" className="text-xs font-semibold text-[var(--brand)] hover:underline">
+              <Link href="/conta/feed" className="shrink-0 text-xs font-semibold text-[var(--brand)] hover:underline">
                 Ver cardápio
               </Link>
             </div>
@@ -467,12 +467,14 @@ export default async function ContaHome() {
               <Link
                 key={tile.href}
                 href={tile.href}
-                className="card card-interactive flex flex-col items-center justify-center gap-1.5 px-2 py-3.5 text-center"
+                className="card card-interactive flex min-w-0 flex-col items-center justify-center gap-1.5 px-1.5 py-3 text-center sm:px-2 sm:py-3.5"
               >
-                <div className={`flex h-10 w-10 items-center justify-center rounded-2xl ${tile.tint}`}>
+                <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl ${tile.tint}`}>
                   <Icon className="h-5 w-5" />
                 </div>
-                <span className="text-xs font-semibold text-[var(--ink)]">{tile.label}</span>
+                <span className="max-w-full truncate text-[11px] font-semibold leading-tight text-[var(--ink)] sm:text-xs">
+                  {tile.label}
+                </span>
               </Link>
             );
           })}
@@ -489,9 +491,9 @@ export default async function ContaHome() {
                 <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[color-mix(in_oklab,var(--brand)_12%,transparent)] text-[var(--brand)]">
                   <UtensilsCrossed className="h-5 w-5" />
                 </div>
-                <div className="min-w-0">
+                <div className="min-w-0 flex-1">
                   <p className="text-xs font-medium text-[var(--muted)]">Plano alimentar ativo</p>
-                  <p className="font-heading truncate text-lg leading-snug text-[var(--ink)]">
+                  <p className="font-heading line-clamp-2 break-words text-lg leading-snug text-[var(--ink)]">
                     {plan?.title || "Ainda não publicado"}
                   </p>
                 </div>
@@ -500,12 +502,14 @@ export default async function ContaHome() {
             </div>
 
             {plan && planCollageItems.length > 0 && (
-              <div className="flex items-center justify-between gap-3 rounded-2xl bg-[var(--paper)]/75 px-3 py-2.5">
-                <FoodCollageStrip items={planCollageItems} max={4} size="sm" />
+              <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl bg-[var(--paper)]/75 px-3 py-2.5">
+                <div className="shrink-0">
+                  <FoodCollageStrip items={planCollageItems} max={4} size="sm" />
+                </div>
                 {nextMeal && (
-                  <div className="min-w-0 text-right">
+                  <div className="min-w-0 flex-1 text-right">
                     <p className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-[var(--brand)]">
-                      <Clock className="h-3 w-3" />
+                      <Clock className="h-3 w-3 shrink-0" />
                       {nextMeal.time ? `Próxima · ${nextMeal.time}` : "Em destaque"}
                     </p>
                     <p className="truncate text-xs font-semibold text-[var(--ink)]">{nextMeal.name}</p>
@@ -533,8 +537,8 @@ export default async function ContaHome() {
                   </p>
                   {next ? (
                     <>
-                      <p className="font-heading text-lg leading-snug text-[var(--ink)]">{formatWhen(next.start)}</p>
-                      <p className="truncate text-xs text-[var(--muted)]">{next.type.name}</p>
+                      <p className="font-heading break-words text-lg leading-snug text-[var(--ink)]">{formatWhen(next.start)}</p>
+                      <p className="line-clamp-2 break-words text-xs text-[var(--muted)]">{next.type.name}</p>
                     </>
                   ) : (
                     <p className="text-sm font-semibold text-[var(--ink)]">Nenhuma consulta marcada</p>
@@ -542,7 +546,7 @@ export default async function ContaHome() {
                 </div>
               </div>
             </div>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <Link href="/conta/agenda" className="btn btn-ghost btn-sm flex-1">
                 {next ? "Remarcar / Nova" : "Agendar agora"}
               </Link>
@@ -591,12 +595,16 @@ export default async function ContaHome() {
                 </div>
               )}
 
-              <div>
-                <h2 className="font-heading text-xl text-[var(--ink)]">{latestPost.title}</h2>
-                <p className="mt-1 line-clamp-2 text-sm text-[var(--muted)]">{latestPost.bodyMd}</p>
+              <div className="min-w-0">
+                <h2 className="font-heading break-words [overflow-wrap:anywhere] text-xl leading-snug text-[var(--ink)]">
+                  {latestPost.title}
+                </h2>
+                <p className="mt-1 line-clamp-2 break-words [overflow-wrap:anywhere] text-sm leading-relaxed text-[var(--muted)]">
+                  {latestPost.bodyMd}
+                </p>
               </div>
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap gap-2">
                   <Link href="/conta/feed" className="btn btn-ghost btn-sm">
                     Ler no Feed
                   </Link>
@@ -605,7 +613,7 @@ export default async function ContaHome() {
                   </Link>
                 </div>
                 {latestPost.coverPath && (
-                  <Link href="/conta/feed" className="text-xs font-semibold text-[var(--brand)] hover:underline">
+                  <Link href="/conta/feed" className="shrink-0 text-xs font-semibold text-[var(--brand)] hover:underline">
                     Ver tudo
                   </Link>
                 )}

@@ -32,9 +32,9 @@ export function StatusBadge({
 }) {
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium leading-5 ${TONE_CLASSES[tone]} ${className}`}
+      className={`inline-flex max-w-full items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium leading-5 break-words ${TONE_CLASSES[tone]} ${className}`}
     >
-      {dot && <span className={`h-1.5 w-1.5 rounded-full ${DOT_CLASSES[tone]}`} />}
+      {dot && <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${DOT_CLASSES[tone]}`} />}
       {children}
     </span>
   );
@@ -73,10 +73,10 @@ export function PageHeader({
           </nav>
         )}
         <div className="flex flex-wrap items-center gap-2.5">
-          <h1 className="font-heading text-3xl tracking-tight sm:text-4xl">{title}</h1>
+          <h1 className="font-heading break-words [overflow-wrap:anywhere] text-3xl tracking-tight sm:text-4xl">{title}</h1>
           {badge}
         </div>
-        {description && <p className="max-w-3xl text-sm text-[var(--muted)]">{description}</p>}
+        {description && <p className="max-w-3xl break-words text-sm text-[var(--muted)]">{description}</p>}
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2 shrink-0">{actions}</div>}
     </div>
@@ -156,10 +156,10 @@ export function SectionCard({
   return (
     <section className={`card overflow-hidden ${className}`}>
       {(title || description || actions) && (
-        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[color-mix(in_oklab,var(--ink)_7%,transparent)] px-5 py-4">
-          <div className="space-y-0.5">
-            {title && <h2 className="font-heading text-xl">{title}</h2>}
-            {description && <p className="text-xs text-[var(--muted)]">{description}</p>}
+        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[color-mix(in_oklab,var(--ink)_7%,transparent)] px-4 py-3.5 sm:px-5 sm:py-4">
+          <div className="min-w-0 flex-1 space-y-0.5">
+            {title && <h2 className="font-heading break-words [overflow-wrap:anywhere] text-xl">{title}</h2>}
+            {description && <p className="break-words text-xs leading-relaxed text-[var(--muted)]">{description}</p>}
           </div>
           {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
         </div>
@@ -254,9 +254,9 @@ export function InlineNotice({
   return (
     <div className={`flex items-start gap-3 rounded-2xl border p-4 text-sm ${styles} ${className}`} role="status">
       <Icon className="mt-0.5 h-4 w-4 shrink-0" />
-      <div className="min-w-0 space-y-0.5">
-        {title && <p className="font-semibold">{title}</p>}
-        <div className="text-xs leading-relaxed opacity-90">{children}</div>
+      <div className="min-w-0 flex-1 space-y-0.5">
+        {title && <p className="break-words font-semibold">{title}</p>}
+        <div className="break-words [overflow-wrap:anywhere] text-xs leading-relaxed opacity-90">{children}</div>
       </div>
     </div>
   );

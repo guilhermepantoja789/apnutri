@@ -24,8 +24,14 @@ export async function POST(req: NextRequest) {
 
   const formData = await req.formData();
   const file = formData.get("file");
-  const mealName = String(formData.get("mealName") || "").slice(0, 80);
-  const caption = String(formData.get("caption") || "").slice(0, 300);
+  const mealName = String(formData.get("mealName") || "").trim().slice(0, 80);
+  const description = String(formData.get("description") ?? formData.get("caption") ?? "")
+    .trim()
+    .slice(0, 500);
+  const rawLoggedAt = String(formData.get("loggedAt") || "").trim();
+  const parsedLoggedAt = rawLoggedAt ? new Date(rawLoggedAt) : null;
+  const loggedAt =
+    parsedLoggedAt && !Number.isNaN(parsedLoggedAt.getTime()) ? parsedLoggedAt : undefined;
 
   if (!(file instanceof File)) {
     return NextResponse.json({ error: "Envie uma foto da refeição." }, { status: 400 });
@@ -46,16 +52,19 @@ export async function POST(req: NextRequest) {
     const entry = await prisma.foodLogEntry.create({
       data: {
         patientId: auth.user.id,
+        ...(loggedAt ? { loggedAt } : {}),
         mealName: mealName || "Refeição (foto)",
-        customLabel: caption || "Foto registrada (aguardando estimativa)",
+        customLabel: description || "Foto registrada (aguardando estimativa)",
         grams: 0,
         photoPath,
         source: FoodLogSource.AI_PHOTO,
         confirmed: false,
+        notes: description || null,
       },
     });
     return NextResponse.json({
       aiEnabled: false,
+      descriptionUsed: Boolean(description),
       photoPath,
       entries: [entry],
       message: "Foto salva no diário. Configure AI_API_KEY para estimativa automática de macros.",
@@ -69,7 +78,7 @@ export async function POST(req: NextRequest) {
   const analysis = await analyzePlatePhoto(
     config,
     { mimeType: "image/jpeg", base64Data: strippedBuf.toString("base64") },
-    caption || undefined,
+    description || undefined,
   );
 
   const created = [];
@@ -80,6 +89,7 @@ export async function POST(req: NextRequest) {
     const entry = await prisma.foodLogEntry.create({
       data: {
         patientId: auth.user.id,
+        ...(loggedAt ? { loggedAt } : {}),
         mealName: mealName || analysis.mealGuess || "Refeição",
         foodId: food?.id || null,
         customLabel: food ? null : item.name,
@@ -102,6 +112,7 @@ export async function POST(req: NextRequest) {
 
   return NextResponse.json({
     aiEnabled: true,
+    descriptionUsed: Boolean(description),
     photoPath,
     summaryNote: analysis.summaryNote,
     entries: created,

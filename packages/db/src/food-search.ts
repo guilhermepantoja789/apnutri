@@ -35,26 +35,46 @@ export async function searchFoods(opts: FoodSearchOptions) {
   const catSql = opts.category ? Prisma.sql`AND f."category" = ${opts.category}` : Prisma.empty;
 
   const ranked = await prisma.$queryRaw<Array<{ id: string; score: number }>>(Prisma.sql`
+    WITH matched_food AS (
+      SELECT f.id,
+        similarity(f."searchName", ${q})::double precision AS name_sim,
+        0.0::double precision AS alias_sim
+      FROM "Food" f
+      WHERE f.active = true
+        ${sourceSql}
+        ${catSql}
+        AND (
+          f."searchName" LIKE ${likePattern}
+          OR f."searchName" % ${q}
+        )
+      UNION ALL
+      SELECT a."foodId" AS id,
+        0.0::double precision AS name_sim,
+        similarity(a.term, ${q})::double precision AS alias_sim
+      FROM "FoodAlias" a
+      WHERE (
+        a.term LIKE ${likePattern}
+        OR a.term % ${q}
+      )
+    ),
+    agg AS (
+      SELECT id, MAX(name_sim) AS name_sim, MAX(alias_sim) AS alias_sim
+      FROM matched_food
+      GROUP BY id
+    )
     SELECT f.id,
       (
         CASE WHEN f."searchName" = ${q} THEN 100 ELSE 0 END
         + CASE WHEN f."searchName" LIKE ${`${q}%`} THEN 45 ELSE 0 END
         + CASE WHEN f."searchName" LIKE ${likePattern} THEN 25 ELSE 0 END
-        + GREATEST(similarity(f."searchName", ${q}) * 40, COALESCE(MAX(similarity(a.term, ${q})) * 38, 0))
+        + GREATEST(agg.name_sim * 40, agg.alias_sim * 38)
         + (f.priority * 0.2)
       ) AS score
-    FROM "Food" f
-    LEFT JOIN "FoodAlias" a ON a."foodId" = f.id
+    FROM agg
+    JOIN "Food" f ON f.id = agg.id
     WHERE f.active = true
       ${sourceSql}
       ${catSql}
-      AND (
-        f."searchName" LIKE ${likePattern}
-        OR f."searchName" % ${q}
-        OR a.term LIKE ${likePattern}
-        OR a.term % ${q}
-      )
-    GROUP BY f.id
     ORDER BY score DESC, f.priority DESC, f.name ASC
     LIMIT ${limit}
     OFFSET ${offset}

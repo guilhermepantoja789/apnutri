@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
+import sharp from "sharp";
 
 const {
   mockFindFirst,
@@ -141,5 +142,107 @@ describe("AI access guard (assigned meal plan)", () => {
     const res = await analyzePhotoPost(req);
     expect(res.status).toBe(200);
     expect(mockSaveUpload).toHaveBeenCalledTimes(1);
+  });
+
+  it("forwards meal/recipe description helper and loggedAt to analyzePlatePhoto (APN-13)", async () => {
+    mockGetAuthenticatedApiUser.mockResolvedValueOnce({ user: { id: "user_with_plan", role: "PATIENT" } });
+    mockFindFirst.mockResolvedValueOnce({ id: "plan_1" });
+    mockSaveUpload.mockResolvedValueOnce("/api/files/meals/plate.webp");
+    mockGetAiConfigFromEnv.mockReturnValueOnce({
+      provider: "gemini",
+      apiKey: "test-key",
+      model: "gemini-2.5-flash",
+    });
+    mockAnalyzePlatePhoto.mockResolvedValueOnce({
+      mealGuess: "Almoço",
+      summaryNote: "Prato com boa densidade proteica.",
+      items: [
+        {
+          name: "Frango desfiado com azeite",
+          searchTerm: "peito de frango cozido",
+          estimatedGrams: 120,
+          confidence: "high",
+          notes: "120g conforme descrição",
+        },
+      ],
+    });
+    mockSearchFoods.mockResolvedValueOnce([
+      { id: "food_1", name: "Frango, peito, cozido", energyKcal: 163, proteinG: 31, carbsG: 0, fatG: 3.2, fiberG: 0 },
+    ]);
+    mockNutrientsForGrams.mockReturnValueOnce({
+      energyKcal: 196,
+      proteinG: 37.2,
+      carbsG: 0,
+      fatG: 3.8,
+      fiberG: 0,
+    });
+    mockFoodLogCreate.mockResolvedValueOnce({ id: "log_ai_1", mealName: "Almoço", grams: 120 });
+
+    const tinyJpeg = await sharp({
+      create: { width: 4, height: 4, channels: 3, background: { r: 180, g: 120, b: 80 } },
+    })
+      .jpeg()
+      .toBuffer();
+
+    const formData = new FormData();
+    formData.append("file", new File([new Uint8Array(tinyJpeg)], "plate.jpg", { type: "image/jpeg" }));
+    formData.append("mealName", "Almoço");
+    formData.append("description", "120g de frango desfiado refogado em 1 col. chá de azeite");
+    formData.append("loggedAt", "2026-12-20T12:00:00");
+
+    const req = new NextRequest("http://localhost/api/diary/analyze-photo", {
+      method: "POST",
+      body: formData,
+    });
+
+    const res = await analyzePhotoPost(req);
+    const body = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(body.aiEnabled).toBe(true);
+    expect(body.descriptionUsed).toBe(true);
+    expect(mockAnalyzePlatePhoto).toHaveBeenCalledTimes(1);
+    expect(mockAnalyzePlatePhoto.mock.calls[0][2]).toBe(
+      "120g de frango desfiado refogado em 1 col. chá de azeite",
+    );
+    expect(mockFoodLogCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          mealName: "Almoço",
+          loggedAt: new Date("2026-12-20T12:00:00"),
+          notes: "120g conforme descrição",
+        }),
+      }),
+    );
+  });
+
+  it("keeps backward compatibility with legacy caption field in /api/diary/analyze-photo (APN-13)", async () => {
+    mockGetAuthenticatedApiUser.mockResolvedValueOnce({ user: { id: "user_with_plan", role: "PATIENT" } });
+    mockFindFirst.mockResolvedValueOnce({ id: "plan_1" });
+    mockSaveUpload.mockResolvedValueOnce("/api/files/meals/plate2.webp");
+    mockFoodLogCreate.mockResolvedValueOnce({ id: "log_legacy_1" });
+
+    const formData = new FormData();
+    formData.append("file", new File(["fake-image"], "plate.jpg", { type: "image/jpeg" }));
+    formData.append("caption", "Panqueca de banana com 2 ovos e aveia");
+
+    const req = new NextRequest("http://localhost/api/diary/analyze-photo", {
+      method: "POST",
+      body: formData,
+    });
+
+    const res = await analyzePhotoPost(req);
+    const body = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(body.descriptionUsed).toBe(true);
+    expect(mockFoodLogCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          customLabel: "Panqueca de banana com 2 ovos e aveia",
+          notes: "Panqueca de banana com 2 ovos e aveia",
+        }),
+      }),
+    );
   });
 });

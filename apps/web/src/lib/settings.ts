@@ -1,5 +1,6 @@
 import { prisma } from "@apnutri/db";
 import { cache } from "react";
+import { cacheGetOrSet, SETTINGS_CACHE_KEY } from "./cache";
 
 export type Branding = {
   clinicName: string;
@@ -113,16 +114,19 @@ export const getSettings = cache(async () => {
     integrations: { googleCalendarConnected: false, whatsappConnected: false },
   };
   try {
-    const row = await prisma.siteSettings.findUnique({ where: { id: "default" } });
-    if (!row) return fallback;
-    return {
-      branding: row.branding as Branding,
-      content: { ...fallback.content, ...((row.content as Partial<SiteContent> | null) || {}) },
-      pix: row.pix as PixSettings,
-      marketing: row.marketing as MarketingSettings,
-      lgpd: { ...fallback.lgpd, ...((row.lgpd as Partial<LgpdSettings> | null) || {}) },
-      integrations: row.integrations as { googleCalendarConnected: boolean; whatsappConnected: boolean },
-    };
+    const { value } = await cacheGetOrSet(SETTINGS_CACHE_KEY, 120, async () => {
+      const row = await prisma.siteSettings.findUnique({ where: { id: "default" } });
+      if (!row) return fallback;
+      return {
+        branding: row.branding as Branding,
+        content: { ...fallback.content, ...((row.content as Partial<SiteContent> | null) || {}) },
+        pix: row.pix as PixSettings,
+        marketing: row.marketing as MarketingSettings,
+        lgpd: { ...fallback.lgpd, ...((row.lgpd as Partial<LgpdSettings> | null) || {}) },
+        integrations: row.integrations as { googleCalendarConnected: boolean; whatsappConnected: boolean },
+      };
+    });
+    return value;
   } catch {
     return fallback;
   }

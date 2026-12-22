@@ -108,7 +108,7 @@ export default async function DadosPage({
         {/* Withings Smart Scale */}
         {withingsAvailable && (
           <div className="card p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0">
+            <div className="flex min-w-0 flex-1 items-center gap-3">
               <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[color-mix(in_oklab,var(--brand)_12%,transparent)] text-[var(--brand)]">
                 <Scale className="h-5 w-5" />
               </div>

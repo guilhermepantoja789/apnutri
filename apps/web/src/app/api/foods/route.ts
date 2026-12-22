@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedApiUser } from "@/lib/session";
 import { isStaffRole } from "@/lib/admin-labels";
 import { FoodSource, normalizeSearch, prisma } from "@apnutri/db";
+import { invalidateFoodSearchCaches } from "@/lib/cache";
 import { z } from "zod";
 
 const CreateFoodSchema = z.object({
@@ -71,5 +72,6 @@ export async function POST(req: NextRequest) {
     include: { measures: true, substitutionGroup: true },
   });
 
+  await invalidateFoodSearchCaches();
   return NextResponse.json({ food }, { status: 201 });
 }

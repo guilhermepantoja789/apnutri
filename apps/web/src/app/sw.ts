@@ -49,6 +49,14 @@ const serwist = new Serwist({
       handler: new NetworkFirst({
         cacheName: "apnutri-patient-offline",
         networkTimeoutSeconds: 4,
+        plugins: [
+          new CacheableResponsePlugin({ statuses: [200] }),
+          new ExpirationPlugin({
+            maxEntries: 30,
+            maxAgeSeconds: 7 * 24 * 60 * 60,
+            purgeOnQuotaError: true,
+          }),
+        ],
       }),
     },
     ...defaultCache,
@@ -90,6 +98,8 @@ self.addEventListener("fetch", (event) => {
     request.destination === "audio" ||
     request.destination === "video" ||
     url.pathname.startsWith("/uploads/chat-audio/") ||
+    url.pathname.startsWith("/api/foods/search") ||
+    url.pathname.startsWith("/api/foods/substitutions") ||
     isPrivateApiFile ||
     (url.pathname.startsWith("/api/meal-plans/") && url.pathname.endsWith("/pdf"))
   ) {

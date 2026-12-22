@@ -1,5 +1,6 @@
 import { createHmac, randomBytes } from "crypto";
-import { writeFile } from "fs/promises";
+import { readdir, stat, unlink, writeFile } from "fs/promises";
+import path from "path";
 import { Worker } from "bullmq";
 import IORedis from "ioredis";
 import webpush from "web-push";
@@ -203,6 +204,59 @@ async function purgeExpiredTokens() {
     prisma.otpCode.deleteMany({ where: { expiresAt: { lt: now } } }).catch(() => null),
     prisma.verification.deleteMany({ where: { expiresAt: { lt: now } } }).catch(() => null),
   ]);
+}
+
+const DAILY_HYGIENE_INTERVAL_MS = 24 * 3600_000;
+let lastHygieneRunAt = 0;
+
+async function pruneStaleDiskCache(cacheRoot: string, maxAgeMs: number): Promise<number> {
+  const cutoff = Date.now() - maxAgeMs;
+  let removed = 0;
+
+  async function walk(dir: string, depth: number): Promise<void> {
+    if (depth > 3) return;
+    let entries;
+    try {
+      entries = await readdir(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const fullPath = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        await walk(fullPath, depth + 1);
+      } else if (entry.isFile()) {
+        try {
+          const info = await stat(fullPath);
+          if (info.mtimeMs < cutoff) {
+            await unlink(fullPath).catch(() => null);
+            removed += 1;
+          }
+        } catch {
+          // Ignore races with active requests
+        }
+      }
+    }
+  }
+
+  await walk(cacheRoot, 0);
+  return removed;
+}
+
+async function runDailyRetentionHygiene() {
+  if (Date.now() - lastHygieneRunAt < DAILY_HYGIENE_INTERVAL_MS) return;
+  lastHygieneRunAt = Date.now();
+
+  const retentionDays = Math.max(90, Number.parseInt(process.env.AUDIT_LOG_RETENTION_DAYS || "365", 10) || 365);
+  const auditCutoff = new Date(Date.now() - retentionDays * 86_400_000);
+  await prisma.auditLog.deleteMany({ where: { createdAt: { lt: auditCutoff } } }).catch((err) => {
+    console.warn("[worker:hygiene] falha ao purgar AuditLog antigo:", sanitizeLogError(err));
+  });
+
+  const cacheDays = Math.max(7, Number.parseInt(process.env.CACHE_RETENTION_DAYS || "30", 10) || 30);
+  const uploadDir = process.env.UPLOAD_DIR || path.join(process.cwd(), "uploads");
+  const cacheRoot = path.resolve(uploadDir, ".cache");
+  await pruneStaleDiskCache(cacheRoot, cacheDays * 86_400_000).catch(() => null);
 }
 
 const APP_TZ = process.env.TZ || "America/Sao_Paulo";
@@ -433,22 +487,48 @@ async function dispatchWebhooks(event: string, payload: Record<string, unknown>)
   }
 }
 
+function boundedConcurrency(envVar: string, fallback: number, max: number): number {
+  const parsed = Number.parseInt(process.env[envVar] || "", 10);
+  if (!Number.isFinite(parsed) || parsed < 1) return fallback;
+  return Math.min(max, parsed);
+}
+
+const WORKER_LOCK_DURATION_MS = 60_000;
+
 const workers = [
-  new Worker("calendar", async (job) => upsertGoogleEvent(job.data.appointmentId), { connection, concurrency: 2 }),
-  new Worker("waitlist", async (job) => offerWaitlist(job.data.typeId), { connection, concurrency: 2 }),
+  new Worker("calendar", async (job) => upsertGoogleEvent(job.data.appointmentId), {
+    connection,
+    concurrency: boundedConcurrency("WORKER_CONCURRENCY_CALENDAR", 2, 4),
+    lockDuration: WORKER_LOCK_DURATION_MS,
+  }),
+  new Worker("waitlist", async (job) => offerWaitlist(job.data.typeId), {
+    connection,
+    concurrency: boundedConcurrency("WORKER_CONCURRENCY_WAITLIST", 2, 4),
+    lockDuration: WORKER_LOCK_DURATION_MS,
+  }),
   new Worker(
     "push",
     async (job) => {
       await pushUser(job.data.userId, job.data.title, job.data.body, job.data.url);
     },
-    { connection, concurrency: 5 },
+    {
+      connection,
+      concurrency: boundedConcurrency("WORKER_CONCURRENCY_PUSH", 5, 10),
+      limiter: { max: 30, duration: 10_000 },
+      lockDuration: WORKER_LOCK_DURATION_MS,
+    },
   ),
   new Worker(
     "webhooks",
     async (job) => {
       await dispatchWebhooks(String(job.data.event), (job.data.payload || {}) as Record<string, unknown>);
     },
-    { connection, concurrency: 5 },
+    {
+      connection,
+      concurrency: boundedConcurrency("WORKER_CONCURRENCY_WEBHOOKS", 5, 10),
+      limiter: { max: 20, duration: 10_000 },
+      lockDuration: WORKER_LOCK_DURATION_MS,
+    },
   ),
 ];
 
@@ -490,6 +570,7 @@ async function tick() {
       await followups();
       await expireWaitlist();
       await purgeExpiredTokens();
+      await runDailyRetentionHygiene();
       await pullGoogle().catch((e) => console.error("[worker:google]", sanitizeLogError(e)));
       await writeHeartbeat();
     } catch (e) {

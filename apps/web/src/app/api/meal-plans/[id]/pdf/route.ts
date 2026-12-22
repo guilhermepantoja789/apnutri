@@ -1,9 +1,11 @@
+import { createReadStream } from "fs";
+import { Readable } from "stream";
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedApiUser } from "@/lib/session";
 import { isStaffRole } from "@/lib/admin-labels";
 import { prisma } from "@apnutri/db";
 import { getSettings } from "@/lib/settings";
-import { renderMealPlanPdfBuffer } from "@/lib/meal-plan-pdf";
+import { getOrRenderMealPlanPdf } from "@/lib/pdf-cache";
 import { rateLimit } from "@/lib/rate-limit";
 
 export async function GET(req: NextRequest, context: { params: Promise<{ id: string }> }) {
@@ -25,9 +27,25 @@ export async function GET(req: NextRequest, context: { params: Promise<{ id: str
           items: {
             orderBy: { sortOrder: "asc" },
             include: {
-              food: true,
-              measure: true,
-              substitutions: { include: { food: true, measure: true } },
+              food: {
+                select: {
+                  id: true,
+                  name: true,
+                  category: true,
+                  energyKcal: true,
+                  proteinG: true,
+                  carbsG: true,
+                  fatG: true,
+                  fiberG: true,
+                },
+              },
+              measure: { select: { label: true } },
+              substitutions: {
+                include: {
+                  food: { select: { name: true } },
+                  measure: { select: { label: true } },
+                },
+              },
             },
           },
         },
@@ -46,7 +64,7 @@ export async function GET(req: NextRequest, context: { params: Promise<{ id: str
     ? ((plan.recipesJson as { recipes: Array<{ title: string; prepTimeMin: number; ingredients: string[]; steps: string[]; tip?: string }> }).recipes)
     : [];
 
-  const pdfBuffer = await renderMealPlanPdfBuffer({
+  const cachedPdf = await getOrRenderMealPlanPdf(plan.id, {
     clinicName: settings.branding.clinicName,
     tagline: settings.branding.tagline,
     primaryColor: settings.branding.primaryColor,
@@ -67,13 +85,18 @@ export async function GET(req: NextRequest, context: { params: Promise<{ id: str
   const safeSlug = plan.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 40) || "plano";
   const forceDownload = req.nextUrl.searchParams.get("download") === "1";
   const disposition = forceDownload ? "attachment" : "inline";
-  return new NextResponse(new Uint8Array(pdfBuffer), {
+
+  const stream = Readable.toWeb(createReadStream(cachedPdf.filePath)) as unknown as ReadableStream<Uint8Array>;
+  return new NextResponse(stream, {
     status: 200,
     headers: {
       "Content-Type": "application/pdf",
       "Content-Disposition": `${disposition}; filename="${safeSlug}.pdf"`,
+      "Content-Length": String(cachedPdf.size),
       "X-Content-Type-Options": "nosniff",
       "Cache-Control": "private, no-store",
+      ETag: cachedPdf.etag,
+      "X-Pdf-Cache": cachedPdf.fromCache ? "HIT" : "MISS",
     },
   });
 }

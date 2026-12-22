@@ -12,13 +12,17 @@ function revalidateFeedPaths() {
   revalidatePath("/conta/comunidade");
 }
 
-export async function GET() {
+export async function GET(req: NextRequest) {
   const auth = await getAuthenticatedApiUser();
   if (!auth || !isStaffRole(auth.user.role)) {
     return NextResponse.json({ error: "Acesso restrito" }, { status: 403 });
   }
 
-  const posts = await prisma.feedPost.findMany({
+  const cursor = req.nextUrl.searchParams.get("cursor")?.trim() || null;
+  const rawLimit = Number.parseInt(req.nextUrl.searchParams.get("limit") || "", 10);
+  const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(100, rawLimit) : 60;
+
+  const rawPosts = await prisma.feedPost.findMany({
     include: {
       author: { select: { name: true } },
       ingredients: {
@@ -28,17 +32,23 @@ export async function GET() {
           measure: { select: { id: true, label: true, grams: true } },
         },
       },
-      reactions: true,
-      bookmarks: true,
+      _count: { select: { reactions: true, bookmarks: true } },
       comments: {
         include: { user: { select: { name: true } } },
         orderBy: { createdAt: "desc" },
+        take: 50,
       },
     },
-    orderBy: [{ archived: "asc" }, { pinned: "desc" }, { createdAt: "desc" }],
+    orderBy: [{ archived: "asc" }, { pinned: "desc" }, { createdAt: "desc" }, { id: "desc" }],
+    ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+    take: limit + 1,
   });
 
-  return NextResponse.json({ posts });
+  const hasMore = rawPosts.length > limit;
+  const posts = hasMore ? rawPosts.slice(0, limit) : rawPosts;
+  const nextCursor = hasMore ? posts[posts.length - 1]?.id ?? null : null;
+
+  return NextResponse.json({ posts, nextCursor, hasMore });
 }
 
 export async function POST(req: NextRequest) {
