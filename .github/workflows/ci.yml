@@ -1,0 +1,242 @@
+name: CI
+
+on:
+  pull_request:
+    branches:
+      - staging
+      - production
+      - main
+  push:
+    branches:
+      - staging
+      - production
+      - main
+
+permissions:
+  contents: read
+  packages: write
+  security-events: write
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_PREFIX: ghcr.io/${{ github.repository_owner }}/apnutri
+
+jobs:
+  quality:
+    name: Qualidade, Typecheck & Validação Infra
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout código
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Instalar dependências
+        run: npm ci --no-audit --no-fund
+
+      - name: Gerar Prisma Client
+        run: npm run db:generate
+
+      - name: Executar lint e typecheck
+        run: npm run lint
+
+      - name: Validar sintaxe dos scripts shell
+        run: bash -n scripts/*.sh
+
+      - name: Validar arquivos Docker Compose (base, dev, prod, staging)
+        run: |
+          ENV_FILE=.env.example docker compose --env-file .env.example -f docker-compose.yml config -q
+          ENV_FILE=.env.example docker compose --env-file .env.example -f docker-compose.yml -f docker-compose.dev.yml config -q
+          ENV_FILE=.env.example docker compose --env-file .env.example -f docker-compose.yml -f docker-compose.prod.yml --profile prod config -q
+          STAGING_ENV_FILE=.env.staging.example POSTGRES_PASSWORD=ci-check REDIS_PASSWORD=ci-check \
+            docker compose --env-file .env.staging.example -f docker-compose.staging.yml config -q
+
+      - name: Validar Caddyfiles (produção e staging)
+        run: |
+          docker run --rm -v "$PWD/docker/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2-alpine caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+          docker run --rm -v "$PWD/docker/Caddyfile.staging:/etc/caddy/Caddyfile:ro" caddy:2-alpine caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+
+  test:
+    name: Testes Automatizados
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout código
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Instalar dependências
+        run: npm ci --no-audit --no-fund
+
+      - name: Gerar Prisma Client
+        run: npm run db:generate
+
+      - name: Executar suíte Vitest
+        run: npm test
+
+  security:
+    name: Análise de Segurança (Segredos, IaC & SCA)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout código (histórico completo para scan de segredos)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Scan de segredos vazados (Gitleaks)
+        run: |
+          docker run --rm -v "$PWD:/repo:ro" ghcr.io/gitleaks/gitleaks:v8.24.2 \
+            detect --source=/repo --config=/repo/.gitleaks.toml --redact --exit-code=1
+
+      - name: Scan estático de Dockerfile e Compose (Trivy IaC)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: config
+          scan-ref: .
+          format: table
+          severity: CRITICAL,HIGH
+          exit-code: "1"
+
+      - name: Configurar Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Auditoria de dependências de produção (SCA / npm audit)
+        env:
+          SCA_FAIL_ON_CRITICAL: ${{ vars.SCA_FAIL_ON_CRITICAL || 'false' }}
+        run: |
+          set +e
+          npm audit --omit=dev --json > npm-audit.json
+          AUDIT_CODE=$?
+          set -e
+          node -e '
+            const fs = require("fs");
+            const data = JSON.parse(fs.readFileSync("npm-audit.json", "utf8"));
+            const v = data.metadata?.vulnerabilities || {};
+            const summary = [
+              "### Relatório SCA (`npm audit --omit=dev`)",
+              "",
+              "| Severidade | Quantidade |",
+              "| --- | --- |",
+              `| Critical | ${v.critical ?? 0} |`,
+              `| High | ${v.high ?? 0} |`,
+              `| Moderate | ${v.moderate ?? 0} |`,
+              `| Low | ${v.low ?? 0} |`,
+            ].join("\n");
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary + "\n");
+            if (process.env.SCA_FAIL_ON_CRITICAL === "true" && (v.critical ?? 0) > 0) {
+              console.error(`SCA bloqueou o pipeline: ${v.critical} vulnerabilidade(s) crítica(s).`);
+              process.exit(1);
+            }
+          '
+
+  build-and-scan:
+    name: Build Docker Multi-Stage, Trivy & GHCR
+    runs-on: ubuntu-latest
+    needs: [quality, test, security]
+    steps:
+      - name: Checkout código
+        uses: actions/checkout@v4
+
+      - name: Definir tags imutáveis e normalizar repositório
+        id: meta
+        run: |
+          SHORT_SHA="${GITHUB_SHA::7}"
+          OWNER_LOWER="$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
+          BRANCH_TAG=""
+          SHOULD_PUSH="false"
+          if [ "${GITHUB_EVENT_NAME}" = "push" ] && [[ "${GITHUB_REF_NAME}" == "staging" || "${GITHUB_REF_NAME}" == "production" ]]; then
+            BRANCH_TAG="${GITHUB_REF_NAME}"
+            SHOULD_PUSH="true"
+          fi
+          echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+          echo "sha_tag=sha-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+          echo "branch_tag=${BRANCH_TAG}" >> "$GITHUB_OUTPUT"
+          echo "should_push=${SHOULD_PUSH}" >> "$GITHUB_OUTPUT"
+          echo "image_prefix=ghcr.io/${OWNER_LOWER}/apnutri" >> "$GITHUB_OUTPUT"
+
+      - name: Configurar Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login no GHCR (apenas em push para staging/production)
+        if: steps.meta.outputs.should_push == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build local das imagens multi-stage (app, worker, migrate)
+        run: |
+          for target in app worker migrate; do
+            echo "::group::Building target ${target}"
+            docker buildx build \
+              --file docker/Dockerfile \
+              --target "${target}" \
+              --tag "${{ steps.meta.outputs.image_prefix }}-${target}:${{ steps.meta.outputs.sha_tag }}" \
+              --cache-from "type=gha,scope=${target}" \
+              --cache-to "type=gha,mode=max,scope=${target}" \
+              --load \
+              .
+            echo "::endgroup::"
+          done
+
+      - name: Scan de segurança das imagens com Trivy — app (bloqueia CRITICAL em OS)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: "${{ steps.meta.outputs.image_prefix }}-app:${{ steps.meta.outputs.sha_tag }}"
+          format: table
+          severity: CRITICAL
+          vuln-type: os
+          ignore-unfixed: true
+          exit-code: "1"
+
+      - name: Scan de segurança das imagens com Trivy — worker (bloqueia CRITICAL em OS)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: "${{ steps.meta.outputs.image_prefix }}-worker:${{ steps.meta.outputs.sha_tag }}"
+          format: table
+          severity: CRITICAL
+          vuln-type: os
+          ignore-unfixed: true
+          exit-code: "1"
+
+      - name: Scan de segurança das imagens com Trivy — migrate (bloqueia CRITICAL em OS)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: "${{ steps.meta.outputs.image_prefix }}-migrate:${{ steps.meta.outputs.sha_tag }}"
+          format: table
+          severity: CRITICAL
+          vuln-type: os
+          ignore-unfixed: true
+          exit-code: "1"
+
+      - name: Publicar imagens imutáveis no GHCR (staging / production)
+        if: steps.meta.outputs.should_push == 'true'
+        run: |
+          for target in app worker migrate; do
+            SHA_IMAGE="${{ steps.meta.outputs.image_prefix }}-${target}:${{ steps.meta.outputs.sha_tag }}"
+            ENV_IMAGE="${{ steps.meta.outputs.image_prefix }}-${target}:${{ steps.meta.outputs.branch_tag }}"
+            docker tag "${SHA_IMAGE}" "${ENV_IMAGE}"
+            docker push "${SHA_IMAGE}"
+            docker push "${ENV_IMAGE}"
+          done
+          {
+            echo "### Imagens publicadas no GHCR"
+            echo "- Tag imutável: \`${{ steps.meta.outputs.sha_tag }}\`"
+            echo "- Tag de ambiente: \`${{ steps.meta.outputs.branch_tag }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"

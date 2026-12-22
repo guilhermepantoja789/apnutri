@@ -44,6 +44,8 @@ COPY --from=web-builder --chown=node:node /app/apps/web/.next/static ./apps/web/
 COPY --from=web-builder --chown=node:node /app/apps/web/public ./apps/web/public
 USER node
 EXPOSE 3000
+HEALTHCHECK --interval=15s --timeout=5s --start-period=15s --retries=5 \
+  CMD ["node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
 CMD ["node", "apps/web/server.js"]
 
 # --- Worker bundle build (isolated from apps/web changes) ---
@@ -95,17 +97,20 @@ COPY --from=prisma-gen /app/node_modules/.prisma ./node_modules/.prisma
 
 FROM base AS migrate
 ENV NODE_ENV=production
-COPY --from=migrate-deps /app/node_modules ./node_modules
-COPY package.json ./package.json
-COPY packages/db ./packages/db
-CMD ["sh", "-c", "mkdir -p /data/uploads && chown -R 1000:1000 /data/uploads && npx prisma migrate deploy --schema packages/db/prisma/schema.prisma && npx tsx packages/db/src/seed.ts"]
+RUN mkdir -p /data/uploads && chown -R node:node /data/uploads
+COPY --from=migrate-deps --chown=node:node /app/node_modules ./node_modules
+COPY --chown=node:node package.json ./package.json
+COPY --chown=node:node packages/db ./packages/db
+USER node
+CMD ["sh", "-c", "npx prisma migrate deploy --schema packages/db/prisma/schema.prisma && npx tsx packages/db/src/seed.ts && if [ \"${APP_ENV:-}\" = \"staging\" ] && [ \"${SEED_SYNTHETIC:-true}\" = \"true\" ]; then npx tsx packages/db/src/seed-staging.ts; fi"]
 
 # --- Local development image (hot reload) ---
 FROM prisma-gen AS dev
 ENV NODE_ENV=development
 ENV PORT=3000
 ENV HOSTNAME=0.0.0.0
-COPY packages ./packages
-COPY apps ./apps
+COPY --chown=node:node packages ./packages
+COPY --chown=node:node apps ./apps
+USER node
 EXPOSE 3000
 CMD ["npm", "run", "dev"]

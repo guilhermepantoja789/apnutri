@@ -28,12 +28,16 @@ npm run dev
 npm run dev:worker
 ```
 
-## Produção (servidor em casa)
+## Produção e Homologação (CI/CD e Ambientes Isolados)
 
-Siga [docs/setup.md](docs/setup.md) e [docs/arquitetura.md](docs/arquitetura.md): domínio na Cloudflare, túnel nomeado, WhatsApp Cloud (HMAC fail-closed), Google OAuth, VAPID e backups cifrados com `age`.
+Siga [docs/cicd-e-ambientes.md](docs/cicd-e-ambientes.md), [docs/setup.md](docs/setup.md) e [docs/arquitetura.md](docs/arquitetura.md): branches `staging` e `production` protegidas, GitHub Actions (CI + CD), imagens imutáveis no GHCR, domínio na Cloudflare via túnel nomeado (`cloudflared`), WhatsApp Cloud (HMAC fail-closed), Google OAuth, VAPID e backups cifrados com `age`.
 
 ```bash
-docker compose --profile prod up -d --build
+# Homologação isolada (somente LAN / Tailscale / ZeroTier — sem cloudflared)
+docker compose -p apnutri-staging --env-file .env.staging -f docker-compose.staging.yml up -d --build
+
+# Produção (zero portas no host — Cloudflare -> cloudflared -> Caddy -> App)
+docker compose -p apnutri -f docker-compose.yml -f docker-compose.prod.yml --profile prod up -d
 ./scripts/backup-postgres.sh
 ```
 

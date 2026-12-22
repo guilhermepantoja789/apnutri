@@ -2,7 +2,7 @@
 
 O Compose de produção não publica nenhuma porta no host. Apenas o contêiner `cloudflared` (perfil `prod`) estabelece saída por túnel nomeado, enquanto `postgres` e `redis` ficam isolados em `data_net` (`internal: true`, sem acesso à internet).
 
-Consulte também a [Arquitetura e Fluxo LGPD](arquitetura.md) e o [Relatório de Auditoria](auditoria-infraestrutura-seguranca.md).
+Consulte também a [Arquitetura e Fluxo LGPD](arquitetura.md), o guia de [Branches, Ambientes e CI/CD](cicd-e-ambientes.md) e o [Relatório de Auditoria](auditoria-infraestrutura-seguranca.md).
 
 ## 1. Segredos obrigatórios e `.env`
 

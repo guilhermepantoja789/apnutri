@@ -17,11 +17,12 @@
     "db:push": "npm run push --workspace=@apnutri/db",
     "db:seed": "npm run seed --workspace=@apnutri/db",
     "db:seed:dev": "npm run seed:dev --workspace=@apnutri/db",
+    "db:seed:staging": "APP_ENV=staging npx tsx packages/db/src/seed-staging.ts",
     "db:import-foods": "npm run import-foods --workspace=@apnutri/db",
     "db:studio": "npm run studio --workspace=@apnutri/db",
     "test": "vitest run",
     "test:watch": "vitest",
-    "lint": "npm run lint --workspaces --if-present"
+    "lint": "npm run typecheck"
   },
   "devDependencies": {
     "prisma": "^6.13.0",
