@@ -587,7 +587,7 @@ export function BioimpedanceTools({
             </div>
 
             {diagReport && (
-              <div className="space-y-2 rounded-lg bg-[var(--paper)]/70 p-2.5 font-mono text-[11px]">
+              <div className="space-y-2 overflow-x-auto break-words rounded-lg bg-[var(--paper)]/70 p-2.5 font-mono text-[11px]">
                 <p>
                   <strong>Dispositivo:</strong> {diagReport.deviceName} · GATT:{" "}
                   {diagReport.connected ? "conectado" : "não conectado"} · Adv:{" "}
@@ -597,7 +597,7 @@ export function BioimpedanceTools({
                   <div className="space-y-1">
                     <p className="font-semibold">Serviços ({diagReport.services.length}):</p>
                     {diagReport.services.map((s) => (
-                      <div key={s.uuid} className="pl-2">
+                      <div key={s.uuid} className="pl-2 break-all">
                         <p>{s.uuid}</p>
                         {s.characteristics.map((c) => (
                           <p key={c.uuid} className="pl-3 text-[var(--muted)]">

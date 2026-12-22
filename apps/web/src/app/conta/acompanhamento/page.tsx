@@ -41,8 +41,10 @@ export default async function FollowupPage() {
               return (
                 <div key={f.id} className="card p-4 sm:p-6 space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h2 className="font-heading text-2xl text-[var(--ink)]">{f.title}</h2>
-                    <StatusBadge tone={completed ? "success" : "warning"} dot>
+                    <h2 className="font-heading min-w-0 flex-1 break-words [overflow-wrap:anywhere] text-2xl leading-snug text-[var(--ink)]">
+                      {f.title}
+                    </h2>
+                    <StatusBadge tone={completed ? "success" : "warning"} dot className="shrink-0">
                       {completed ? "Concluído" : "Pendente"}
                     </StatusBadge>
                   </div>
@@ -55,15 +57,17 @@ export default async function FollowupPage() {
                       <AnswerFollowUpButton followUpId={f.id} title={f.title} questions={questions} />
                     </div>
                   ) : (
-                    <div className="space-y-2.5 rounded-2xl bg-[var(--paper)]/65 p-4 text-sm">
+                    <div className="space-y-3 rounded-2xl bg-[var(--paper)]/65 p-4 text-sm">
                       <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-800">
-                        <CheckCircle2 className="h-4 w-4" />
+                        <CheckCircle2 className="h-4 w-4 shrink-0" />
                         <span>Respostas enviadas</span>
                       </div>
                       {questions.map((q) => (
                         <div key={q.id} className="space-y-0.5">
-                          <p className="text-xs font-semibold text-[var(--muted)]">{q.label}</p>
-                          <p className="text-sm text-[var(--ink)]">{answers[q.id] || "—"}</p>
+                          <p className="break-words text-xs font-semibold leading-snug text-[var(--muted)]">{q.label}</p>
+                          <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-sm leading-relaxed text-[var(--ink)]">
+                            {answers[q.id] || "—"}
+                          </p>
                         </div>
                       ))}
                     </div>

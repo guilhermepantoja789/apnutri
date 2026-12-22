@@ -98,11 +98,11 @@ export default async function ComunidadePage() {
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--brand)] text-white shadow-xs">
               <ChefHat className="h-5 w-5" />
             </div>
-            <div className="min-w-0">
-              <p className="font-heading text-lg leading-tight text-[var(--ink)]">
+            <div className="min-w-0 flex-1">
+              <p className="font-heading break-words text-lg leading-tight text-[var(--ink)]">
                 Cardápio & Feed de Pratos de Hoje
               </p>
-              <p className="truncate text-xs text-[var(--muted)]">
+              <p className="line-clamp-2 text-xs leading-snug text-[var(--muted)]">
                 Veja sugestões visuais para cada refeição com ficha nutricional completa
               </p>
             </div>
@@ -121,15 +121,17 @@ export default async function ComunidadePage() {
                 return (
                   <div key={c.id} className="card p-4 sm:p-5 space-y-3">
                     <div className="flex items-start justify-between gap-2">
-                      <div className="flex items-center gap-2.5">
+                      <div className="flex min-w-0 flex-1 items-center gap-2.5">
                         <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[color-mix(in_oklab,var(--accent)_14%,transparent)] text-[var(--accent)]">
                           <Trophy className="h-5 w-5" />
                         </div>
-                        <div>
+                        <div className="min-w-0 flex-1">
                           <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--accent)]">
                             {CHALLENGE_KIND_LABELS[c.kind] || c.kind}
                           </p>
-                          <h2 className="font-heading text-lg leading-snug text-[var(--ink)]">{c.title}</h2>
+                          <h2 className="font-heading break-words [overflow-wrap:anywhere] text-lg leading-snug text-[var(--ink)]">
+                            {c.title}
+                          </h2>
                         </div>
                       </div>
                       <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--paper)] px-2.5 py-1 text-[11px] font-medium text-[var(--muted)]">
@@ -138,7 +140,9 @@ export default async function ComunidadePage() {
                       </span>
                     </div>
 
-                    <p className="text-xs leading-relaxed text-[var(--muted)]">{c.description}</p>
+                    <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-xs leading-relaxed text-[var(--muted)]">
+                      {c.description}
+                    </p>
 
                     {mine ? (
                       <div className="space-y-2.5 pt-1">

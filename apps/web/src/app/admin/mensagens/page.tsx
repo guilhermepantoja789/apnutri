@@ -55,7 +55,7 @@ export default async function AdminMensagensPage({
         />
       ) : (
         <div className="grid gap-6 lg:grid-cols-[300px_1fr]">
-          <div className="card space-y-2 p-4">
+          <div className="card min-w-0 space-y-2 p-4">
             <p className="px-1 text-xs font-bold uppercase tracking-wider text-[var(--muted)]">Conversas</p>
             {threads.map((t) => (
               <Link
@@ -106,7 +106,7 @@ export default async function AdminMensagensPage({
             )}
           </div>
 
-          <div>
+          <div className="min-w-0">
             <DirectChat patientId={activePatientId} viewerRole="ADMIN" />
           </div>
         </div>

@@ -61,14 +61,14 @@ export function EnablePush() {
   }
 
   return (
-    <div className="card flex items-center justify-between gap-3 p-4">
-      <div className="flex min-w-0 items-center gap-3">
+    <div className="card flex flex-wrap items-center justify-between gap-3 p-4">
+      <div className="flex min-w-0 flex-1 items-center gap-3">
         <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[color-mix(in_oklab,var(--brand)_12%,transparent)] text-[var(--brand)]">
           <Bell className="h-5 w-5" />
         </div>
         <div className="min-w-0">
           <p className="text-sm font-semibold text-[var(--ink)]">Ativar lembretes</p>
-          <p className="text-xs text-[var(--muted)]">Receba avisos de consultas, mensagens e metas.</p>
+          <p className="text-xs leading-snug text-[var(--muted)]">Receba avisos de consultas, mensagens e metas.</p>
         </div>
       </div>
       <div className="flex shrink-0 items-center gap-1.5">

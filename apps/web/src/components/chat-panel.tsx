@@ -56,21 +56,24 @@ export function ChatPanel({ fillHeight = false }: { fillHeight?: boolean }) {
 
   return (
     <div
-      className={`card flex flex-col overflow-hidden ${
+      className={`card flex min-w-0 flex-col overflow-hidden ${
         fillHeight ? "min-h-0 flex-1" : "h-[min(68dvh,620px)] min-h-[380px]"
       }`}
     >
-      <div className="flex shrink-0 items-center gap-2.5 border-b border-[color-mix(in_oklab,var(--ink)_7%,transparent)] bg-[var(--paper)]/45 px-4 py-3">
-        <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-[color-mix(in_oklab,var(--brand)_12%,transparent)] text-[var(--brand)]">
+      <div className="flex shrink-0 items-center gap-2.5 border-b border-[color-mix(in_oklab,var(--ink)_7%,transparent)] bg-[var(--paper)]/45 px-3.5 py-2.5 sm:px-4 sm:py-3">
+        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[color-mix(in_oklab,var(--brand)_12%,transparent)] text-[var(--brand)]">
           <Bot className="h-4 w-4" />
         </div>
-        <div>
-          <p className="font-heading text-base leading-tight text-[var(--ink)]">Assistente automático</p>
-          <p className="text-[11px] text-[var(--muted)]">Agendamentos, dúvidas rápidas e lembretes</p>
+        <div className="min-w-0 flex-1">
+          <p className="font-heading truncate text-base leading-tight text-[var(--ink)]">Assistente automático</p>
+          <p className="text-[11px] leading-snug text-[var(--muted)]">Agendamentos, dúvidas rápidas e lembretes</p>
         </div>
       </div>
 
-      <div ref={scroller} className="pwa-scroll space-y-2.5 bg-[color-mix(in_oklab,var(--paper)_55%,transparent)] px-3.5 py-4 sm:px-4">
+      <div
+        ref={scroller}
+        className="pwa-scroll flex flex-col gap-2.5 bg-[color-mix(in_oklab,var(--paper)_55%,transparent)] px-3 py-3.5 sm:px-4 sm:py-4"
+      >
         {messages.length === 0 && (
           <p className="py-10 text-center text-sm text-[var(--muted)]">
             Envie um “Oi” para iniciar o atendimento automático.
@@ -79,22 +82,26 @@ export function ChatPanel({ fillHeight = false }: { fillHeight?: boolean }) {
         {messages.map((m) => (
           <div
             key={m.id}
-            className={`max-w-[85%] px-3.5 py-2.5 text-sm leading-relaxed whitespace-pre-wrap break-words ${
-              m.direction === "OUT" ? "chat-bubble-in" : "chat-bubble-out ml-auto"
-            }`}
+            className={`flex min-w-0 flex-col ${m.direction === "OUT" ? "items-start" : "items-end"}`}
           >
-            {m.text}
+            <div
+              className={`min-w-0 max-w-[88%] px-3.5 py-2.5 text-sm leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere] sm:max-w-[82%] ${
+                m.direction === "OUT" ? "chat-bubble-in" : "chat-bubble-out"
+              }`}
+            >
+              {m.text}
+            </div>
           </div>
         ))}
       </div>
 
       {last?.payload?.options && (
-        <div className="flex shrink-0 flex-wrap gap-1.5 border-t border-[color-mix(in_oklab,var(--ink)_7%,transparent)] bg-[var(--paper)]/40 px-3 py-2.5">
+        <div className="flex max-h-36 shrink-0 flex-wrap gap-1.5 overflow-y-auto border-t border-[color-mix(in_oklab,var(--ink)_7%,transparent)] bg-[var(--paper)]/40 px-3 py-2.5">
           {last.payload.options.map((o) => (
             <button
               key={o.id}
               type="button"
-              className="btn btn-ghost btn-sm"
+              className="btn btn-ghost btn-sm text-left leading-snug"
               disabled={busy}
               onClick={() => send(o.title, o.id)}
             >
@@ -105,14 +112,14 @@ export function ChatPanel({ fillHeight = false }: { fillHeight?: boolean }) {
       )}
 
       <form
-        className="flex shrink-0 items-center gap-2 border-t border-[color-mix(in_oklab,var(--ink)_8%,transparent)] bg-[var(--surface)] px-3 py-2"
+        className="flex shrink-0 items-center gap-2 border-t border-[color-mix(in_oklab,var(--ink)_8%,transparent)] bg-[var(--surface)] px-2.5 py-2 sm:px-3"
         onSubmit={(e) => {
           e.preventDefault();
           send(text);
         }}
       >
         <input
-          className="input !min-h-[42px] flex-1 !rounded-full !bg-[var(--paper)]/70 !px-4 !py-2"
+          className="input !min-h-[42px] min-w-0 flex-1 !rounded-full !bg-[var(--paper)]/70 !px-3.5 !py-2 sm:!px-4"
           value={text}
           onChange={(e) => setText(e.target.value)}
           placeholder="Escreva ou toque em uma opção…"
@@ -120,7 +127,7 @@ export function ChatPanel({ fillHeight = false }: { fillHeight?: boolean }) {
         <button
           type="submit"
           disabled={busy || !text.trim()}
-          className="btn-icon shrink-0 bg-[var(--brand)] text-white shadow-sm disabled:opacity-40"
+          className="btn-icon !h-10 !w-10 shrink-0 bg-[var(--brand)] text-white shadow-sm disabled:opacity-40 sm:!h-11 sm:!w-11"
           aria-label="Enviar"
         >
           <SendHorizontal className="h-4 w-4" />
