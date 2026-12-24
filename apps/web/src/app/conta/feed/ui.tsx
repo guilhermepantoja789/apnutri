@@ -18,6 +18,7 @@ import {
   Pin,
   PlayCircle,
   PlusCircle,
+  RotateCcw,
   SendHorizontal,
   Sparkles,
   Sun,
@@ -28,6 +29,7 @@ import {
 import {
   addFeedComment,
   logRecommendedDishToDiary,
+  removeDiaryEntries,
   toggleFeedBookmark,
   toggleFeedReaction,
 } from "@/app/conta/actions";
@@ -375,7 +377,13 @@ export function PatientFeedHub({
     return null;
   });
   const [generalFilter, setGeneralFilter] = useState<GeneralFilter>("ALL");
-  const [diaryToast, setDiaryToast] = useState<{ ok: boolean; text: string } | null>(null);
+  const [diaryToast, setDiaryToast] = useState<{
+    ok: boolean;
+    text: string;
+    undoEntryId?: string;
+    dishId?: string;
+  } | null>(null);
+  const [loggedEntryByDish, setLoggedEntryByDish] = useState<Record<string, string>>({});
   const [loggingDishId, setLoggingDishId] = useState<string | null>(null);
   const [, startTransition] = useTransition();
 
@@ -446,12 +454,42 @@ export function PatientFeedHub({
   }
 
   function handleLogDishToDiary(dish: SerializedFeedPost) {
+    const existingEntryId = loggedEntryByDish[dish.id];
+    if (existingEntryId) {
+      handleUndoDishLog(existingEntryId, dish.id);
+      return;
+    }
     vibrateLight(10);
     setLoggingDishId(dish.id);
     setDiaryToast(null);
     startTransition(async () => {
       const res = await logRecommendedDishToDiary(dish.id);
       setLoggingDishId(null);
+      if (res.ok && res.entryId) {
+        setLoggedEntryByDish((prev) => ({ ...prev, [dish.id]: res.entryId! }));
+      }
+      setDiaryToast({
+        ok: res.ok,
+        text: res.message,
+        undoEntryId: res.entryId,
+        dishId: dish.id,
+      });
+    });
+  }
+
+  function handleUndoDishLog(entryId: string, dishId?: string) {
+    vibrateLight(10);
+    if (dishId) setLoggingDishId(dishId);
+    startTransition(async () => {
+      const res = await removeDiaryEntries([entryId]);
+      if (dishId) setLoggingDishId(null);
+      if (res.ok && dishId) {
+        setLoggedEntryByDish((prev) => {
+          const next = { ...prev };
+          delete next[dishId];
+          return next;
+        });
+      }
       setDiaryToast({ ok: res.ok, text: res.message });
     });
   }
@@ -490,9 +528,21 @@ export function PatientFeedHub({
             <span>{diaryToast.text}</span>
           </span>
           {diaryToast.ok && (
-            <Link href="/conta/diario" className="shrink-0 underline hover:opacity-80">
-              Abrir meu diário
-            </Link>
+            <div className="flex shrink-0 items-center gap-3">
+              {diaryToast.undoEntryId && (
+                <button
+                  type="button"
+                  onClick={() => handleUndoDishLog(diaryToast.undoEntryId!, diaryToast.dishId)}
+                  className="inline-flex items-center gap-1 font-bold text-rose-700 underline hover:opacity-80"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  Desfazer
+                </button>
+              )}
+              <Link href="/conta/diario" className="underline hover:opacity-80">
+                Abrir meu diário
+              </Link>
+            </div>
           )}
         </div>
       )}
@@ -657,15 +707,25 @@ export function PatientFeedHub({
                             type="button"
                             disabled={loggingDishId === dish.id}
                             onClick={() => handleLogDishToDiary(dish)}
-                            className="btn btn-outline btn-sm"
-                            title="Registrar no diário de hoje"
+                            className={`btn btn-sm ${
+                              loggedEntryByDish[dish.id]
+                                ? "border border-emerald-200 bg-emerald-50 text-emerald-800 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700"
+                                : "btn-outline"
+                            }`}
+                            title={
+                              loggedEntryByDish[dish.id]
+                                ? "Toque para excluir este registro do diário"
+                                : "Registrar no diário de hoje"
+                            }
                           >
                             {loggingDishId === dish.id ? (
                               <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : loggedEntryByDish[dish.id] ? (
+                              <RotateCcw className="h-3.5 w-3.5" />
                             ) : (
                               <PlusCircle className="h-3.5 w-3.5" />
                             )}
-                            Diário
+                            {loggedEntryByDish[dish.id] ? "Desfazer" : "Diário"}
                           </button>
                         </div>
                       </div>
@@ -830,14 +890,20 @@ export function PatientFeedHub({
                           type="button"
                           disabled={loggingDishId === dish.id}
                           onClick={() => handleLogDishToDiary(dish)}
-                          className="btn btn-outline btn-sm"
+                          className={`btn btn-sm ${
+                            loggedEntryByDish[dish.id]
+                              ? "border border-emerald-200 bg-emerald-50 text-emerald-800 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700"
+                              : "btn-outline"
+                          }`}
                         >
                           {loggingDishId === dish.id ? (
                             <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : loggedEntryByDish[dish.id] ? (
+                            <RotateCcw className="h-3.5 w-3.5" />
                           ) : (
                             <PlusCircle className="h-3.5 w-3.5" />
                           )}
-                          Registrar no diário
+                          {loggedEntryByDish[dish.id] ? "Registrado · Desfazer" : "Registrar no diário"}
                         </button>
 
                         <div className="flex items-center gap-1.5 sm:ml-auto">
@@ -1399,14 +1465,22 @@ export function PatientFeedHub({
                 type="button"
                 disabled={loggingDishId === selectedDish.id}
                 onClick={() => handleLogDishToDiary(selectedDish)}
-                className="btn btn-primary btn-sm flex-1"
+                className={`btn btn-sm flex-1 ${
+                  loggedEntryByDish[selectedDish.id]
+                    ? "border border-emerald-200 bg-emerald-50 text-emerald-800 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700"
+                    : "btn-primary"
+                }`}
               >
                 {loggingDishId === selectedDish.id ? (
                   <Loader2 className="h-4 w-4 animate-spin" />
+                ) : loggedEntryByDish[selectedDish.id] ? (
+                  <RotateCcw className="h-4 w-4" />
                 ) : (
                   <PlusCircle className="h-4 w-4" />
                 )}
-                Registrar no diário de hoje
+                {loggedEntryByDish[selectedDish.id]
+                  ? "Registrado · Desfazer registro"
+                  : "Registrar no diário de hoje"}
               </button>
 
               <form action={toggleFeedReaction}>

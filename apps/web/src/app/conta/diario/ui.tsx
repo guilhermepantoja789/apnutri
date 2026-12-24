@@ -133,6 +133,13 @@ export function PatientDiaryClient({
   const [editSwapQuery, setEditSwapQuery] = useState("");
   const [editSwapResults, setEditSwapResults] = useState<SearchFood[]>([]);
   const [editSaving, setEditSaving] = useState(false);
+  const [deleteConfirm, setDeleteConfirm] = useState<{
+    title: string;
+    description: string;
+    params: URLSearchParams;
+    successMessage: string;
+  } | null>(null);
+  const [deletingGroup, setDeletingGroup] = useState(false);
   const scannerRef = useRef<{ stop: () => Promise<void> } | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const photoDescriptionRef = useRef<HTMLTextAreaElement>(null);
@@ -443,9 +450,62 @@ export function PatientDiaryClient({
 
   async function removeEntry(id: string) {
     vibrateLight(10);
+    const snapshot = entries;
     setEntries((prev) => prev.filter((e) => e.id !== id));
-    await fetch(`/api/diary?id=${encodeURIComponent(id)}`, { method: "DELETE" });
-    loadDay();
+    try {
+      const res = await fetch(`/api/diary?id=${encodeURIComponent(id)}`, { method: "DELETE" });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setEntries(snapshot);
+        setMsg(data.error || "Não foi possível excluir o registro.");
+        return;
+      }
+      setMsg("Registro excluído do diário.");
+      loadDay();
+    } catch {
+      setEntries(snapshot);
+      setMsg("Erro de conexão ao excluir o registro.");
+    }
+  }
+
+  function requestDeletePlate(plate: { photoPath: string; mealName: string; labels: string[] }) {
+    vibrateLight(10);
+    const params = new URLSearchParams({ photoPath: plate.photoPath });
+    setDeleteConfirm({
+      title: "Excluir registro do prato?",
+      description: `Todos os itens vinculados a esta foto em "${plate.mealName}" (${plate.labels.join(", ")}) serão removidos do seu diário.`,
+      params,
+      successMessage: `Prato de ${plate.mealName} excluído do diário.`,
+    });
+  }
+
+  function requestDeleteMealGroup(meal: string, count: number) {
+    vibrateLight(10);
+    const params = new URLSearchParams({ mealName: meal, date });
+    setDeleteConfirm({
+      title: `Excluir toda a refeição "${meal}"?`,
+      description: `Os ${count} item(ns) registrados em "${meal}" nesta data serão removidos do seu diário.`,
+      params,
+      successMessage: `Refeição "${meal}" removida do diário.`,
+    });
+  }
+
+  async function confirmGroupDelete() {
+    if (!deleteConfirm || deletingGroup) return;
+    setDeletingGroup(true);
+    try {
+      const res = await fetch(`/api/diary?${deleteConfirm.params.toString()}`, { method: "DELETE" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setMsg(data.error || "Não foi possível excluir o registro.");
+        return;
+      }
+      setMsg(deleteConfirm.successMessage);
+      setDeleteConfirm(null);
+      loadDay();
+    } finally {
+      setDeletingGroup(false);
+    }
   }
 
   const totals = entries.reduce(
@@ -728,9 +788,18 @@ export function PatientDiaryClient({
                     }`}
                     className="h-full w-full"
                   />
-                  <span className="glass-badge pointer-events-none absolute left-2 top-2 max-w-[85%] truncate rounded-full px-2.5 py-0.5 text-[10px] font-semibold">
+                  <span className="glass-badge pointer-events-none absolute left-2 top-2 max-w-[75%] truncate rounded-full px-2.5 py-0.5 text-[10px] font-semibold">
                     {plate.mealName}
                   </span>
+                  <button
+                    type="button"
+                    onClick={() => requestDeletePlate(plate)}
+                    className="absolute right-2 top-2 inline-flex h-7 w-7 items-center justify-center rounded-full bg-black/60 text-white transition hover:bg-rose-600 active:scale-95"
+                    aria-label={`Excluir prato de ${plate.mealName}`}
+                    title="Excluir registro deste prato"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
                 </div>
                 <div className="px-3 py-2">
                   <p className="truncate text-xs font-semibold text-[var(--ink)]">{plate.labels.join(", ")}</p>
@@ -788,7 +857,7 @@ export function PatientDiaryClient({
                       P {mealProt}g · C {mealCarb}g · G {mealFat}g
                     </p>
                   </div>
-                  <div className="flex shrink-0 items-center gap-2">
+                  <div className="flex shrink-0 items-center gap-1.5">
                     <span className="text-xs font-semibold tabular-nums text-[var(--brand)]">{mealKcal} kcal</span>
                     <button
                       type="button"
@@ -798,8 +867,18 @@ export function PatientDiaryClient({
                       }}
                       className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-white text-[var(--brand)] shadow-xs transition active:scale-95"
                       aria-label={`Adicionar em ${meal}`}
+                      title={`Adicionar alimento em ${meal}`}
                     >
                       <Plus className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => requestDeleteMealGroup(meal, list.length)}
+                      className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-white text-[var(--muted)] shadow-xs transition hover:bg-rose-50 hover:text-rose-700 active:scale-95"
+                      aria-label={`Excluir refeição ${meal}`}
+                      title={`Excluir todos os itens de ${meal}`}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
                     </button>
                   </div>
                 </div>
@@ -1288,6 +1367,35 @@ export function PatientDiaryClient({
             </div>
           </form>
         )}
+      </ResponsiveDialog>
+
+      {/* Modal: Confirm Plate / Meal Deletion (APN-17) */}
+      <ResponsiveDialog
+        open={Boolean(deleteConfirm)}
+        onClose={() => !deletingGroup && setDeleteConfirm(null)}
+        size="sm"
+        title={deleteConfirm?.title || "Excluir registro"}
+        description={deleteConfirm?.description}
+      >
+        <div className="flex items-center justify-end gap-2 pt-2">
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            disabled={deletingGroup}
+            onClick={() => setDeleteConfirm(null)}
+          >
+            Cancelar
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm bg-rose-600 text-white hover:bg-rose-700"
+            disabled={deletingGroup}
+            onClick={confirmGroupDelete}
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            {deletingGroup ? "Excluindo…" : "Excluir registro"}
+          </button>
+        </div>
       </ResponsiveDialog>
     </div>
   );

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedApiUser } from "@/lib/session";
 import { learnFromUserDiaryFeedback } from "@/lib/ai-food-evolution";
+import { deletePatientFoodLogs } from "@/lib/diary-deletion";
 import { FoodLogSource, prisma } from "@apnutri/db";
 import { nutrientsForGrams } from "@apnutri/nutrition";
 import { z } from "zod";
@@ -255,14 +256,70 @@ export async function DELETE(req: NextRequest) {
   const auth = await getAuthenticatedApiUser();
   if (!auth) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
 
-  const id = req.nextUrl.searchParams.get("id");
-  const kind = req.nextUrl.searchParams.get("type") || "food";
-  if (!id) return NextResponse.json({ error: "ID obrigatório" }, { status: 400 });
+  const params = req.nextUrl.searchParams;
+  let body: Partial<{
+    id: string;
+    ids: string[];
+    photoPath: string;
+    mealName: string;
+    date: string;
+    type: string;
+  }> = {};
+
+  if (req.headers.get("content-type")?.includes("application/json")) {
+    try {
+      body = (await req.json()) ?? {};
+    } catch {
+      body = {};
+    }
+  }
+
+  const kind = params.get("type") || body.type || "food";
+  const id = params.get("id")?.trim() || body.id?.trim() || undefined;
+  const rawIds = params.get("ids");
+  const ids = rawIds
+    ? rawIds
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean)
+    : Array.isArray(body.ids)
+      ? body.ids.filter((s): s is string => typeof s === "string" && s.trim().length > 0)
+      : undefined;
+  const photoPath = params.get("photoPath")?.trim() || body.photoPath?.trim() || undefined;
+  const mealName = params.get("mealName")?.trim() || body.mealName?.trim() || undefined;
+  const date = params.get("date")?.trim() || body.date?.trim() || undefined;
 
   if (kind === "hydration") {
-    await prisma.hydrationLog.deleteMany({ where: { id, patientId: auth.user.id } });
-  } else {
-    await prisma.foodLogEntry.deleteMany({ where: { id, patientId: auth.user.id } });
+    if (!id) return NextResponse.json({ error: "ID obrigatório" }, { status: 400 });
+    const removed = await prisma.hydrationLog.deleteMany({ where: { id, patientId: auth.user.id } });
+    if (removed.count === 0) {
+      return NextResponse.json({ error: "Registro de hidratação não encontrado" }, { status: 404 });
+    }
+    return NextResponse.json({ ok: true, deletedCount: removed.count });
   }
-  return NextResponse.json({ ok: true });
+
+  if (!id && (!ids || ids.length === 0) && !photoPath && !(mealName && date)) {
+    return NextResponse.json(
+      { error: "Informe id, ids, photoPath ou mealName + date para excluir." },
+      { status: 400 },
+    );
+  }
+
+  const result = await deletePatientFoodLogs(auth.user.id, {
+    id,
+    ids,
+    photoPath,
+    mealName,
+    date,
+  });
+
+  if (result.deletedCount === 0) {
+    return NextResponse.json({ error: "Registro não encontrado" }, { status: 404 });
+  }
+
+  return NextResponse.json({
+    ok: true,
+    deletedCount: result.deletedCount,
+    deletedIds: result.deletedIds,
+  });
 }
