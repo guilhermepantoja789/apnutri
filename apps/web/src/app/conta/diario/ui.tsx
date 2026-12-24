@@ -11,6 +11,7 @@ import {
   ImagePlus,
   Images,
   Lock,
+  Pencil,
   Plus,
   ScanBarcode,
   Search,
@@ -27,17 +28,27 @@ import { ResponsiveDialog } from "@/components/ui/responsive-dialog";
 interface DiaryEntry {
   id: string;
   mealName: string;
+  foodId?: string | null;
   grams: number;
   quantity: number;
   energyKcal: number;
   proteinG: number;
   carbsG: number;
   fatG: number;
+  fiberG?: number;
   source: string;
+  confirmed?: boolean;
   customLabel?: string | null;
   photoPath?: string | null;
   notes?: string | null;
-  food?: { name: string; imagePath?: string | null; category?: string | null } | null;
+  food?: {
+    id?: string;
+    name: string;
+    imagePath?: string | null;
+    category?: string | null;
+    source?: string;
+    verified?: boolean;
+  } | null;
   measure?: { label: string } | null;
 }
 
@@ -113,6 +124,15 @@ export function PatientDiaryClient({
   const [scannerOpen, setScannerOpen] = useState(false);
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState(false);
+  const [editingEntry, setEditingEntry] = useState<DiaryEntry | null>(null);
+  const [editGrams, setEditGrams] = useState("100");
+  const [editKcal, setEditKcal] = useState("0");
+  const [editProtein, setEditProtein] = useState("0");
+  const [editCarbs, setEditCarbs] = useState("0");
+  const [editFat, setEditFat] = useState("0");
+  const [editSwapQuery, setEditSwapQuery] = useState("");
+  const [editSwapResults, setEditSwapResults] = useState<SearchFood[]>([]);
+  const [editSaving, setEditSaving] = useState(false);
   const scannerRef = useRef<{ stop: () => Promise<void> } | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const photoDescriptionRef = useRef<HTMLTextAreaElement>(null);
@@ -314,6 +334,110 @@ export function PatientDiaryClient({
       }
     } finally {
       setBusy(false);
+    }
+  }
+
+  useEffect(() => {
+    if (editSwapQuery.trim().length < 2) {
+      setEditSwapResults([]);
+      return;
+    }
+    const t = setTimeout(async () => {
+      const res = await fetch(`/api/foods/search?q=${encodeURIComponent(editSwapQuery)}&limit=6`);
+      if (res.ok) {
+        const d = await res.json();
+        setEditSwapResults(d.items || []);
+      }
+    }, 180);
+    return () => clearTimeout(t);
+  }, [editSwapQuery]);
+
+  function openEditEntry(entry: DiaryEntry) {
+    vibrateLight(8);
+    setEditingEntry(entry);
+    setEditGrams(String(Math.round(entry.grams || 100)));
+    setEditKcal(String(Math.round(entry.energyKcal || 0)));
+    setEditProtein(String(Math.round((entry.proteinG || 0) * 10) / 10));
+    setEditCarbs(String(Math.round((entry.carbsG || 0) * 10) / 10));
+    setEditFat(String(Math.round((entry.fatG || 0) * 10) / 10));
+    setEditSwapQuery("");
+    setEditSwapResults([]);
+  }
+
+  async function saveEntryFeedback(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingEntry) return;
+    setEditSaving(true);
+    try {
+      const nextGrams = Math.max(1, Number(editGrams) || editingEntry.grams || 100);
+      const nextKcal = Math.max(0, Number(editKcal) || 0);
+      const nextProt = Math.max(0, Number(editProtein) || 0);
+      const nextCarb = Math.max(0, Number(editCarbs) || 0);
+      const nextFat = Math.max(0, Number(editFat) || 0);
+      const manualChanged =
+        Math.round(nextKcal) !== Math.round(editingEntry.energyKcal) ||
+        Math.round(nextProt * 10) !== Math.round(editingEntry.proteinG * 10) ||
+        Math.round(nextCarb * 10) !== Math.round(editingEntry.carbsG * 10) ||
+        Math.round(nextFat * 10) !== Math.round(editingEntry.fatG * 10);
+
+      const res = await fetch("/api/diary", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: editingEntry.id,
+          grams: nextGrams,
+          ...(manualChanged
+            ? { energyKcal: nextKcal, proteinG: nextProt, carbsG: nextCarb, fatG: nextFat }
+            : {}),
+          confirmed: true,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setMsg(data.error || "Não foi possível atualizar o registro.");
+        return;
+      }
+      setEditingEntry(null);
+      setMsg(
+        data.feedback?.catalogRefined
+          ? "Registro corrigido e aprendizado salvo para futuras análises!"
+          : "Registro atualizado no diário.",
+      );
+      loadDay();
+    } finally {
+      setEditSaving(false);
+    }
+  }
+
+  async function remapEntryFood(food: SearchFood) {
+    if (!editingEntry) return;
+    setEditSaving(true);
+    try {
+      const nextGrams = Math.max(1, Number(editGrams) || editingEntry.grams || 100);
+      const res = await fetch("/api/diary", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: editingEntry.id,
+          foodId: food.id,
+          grams: nextGrams,
+          confirmed: true,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setMsg(data.error || "Não foi possível vincular o alimento.");
+        return;
+      }
+      setEditingEntry(null);
+      setMsg(
+        data.feedback?.aliasLearned
+          ? `Vinculado a "${food.name}" — sinônimo aprendido automaticamente na base!`
+          : `Registro atualizado para "${food.name}".`,
+      );
+      loadDay();
+    } finally {
+      setEditSaving(false);
     }
   }
 
@@ -692,9 +816,17 @@ export function PatientDiaryClient({
                           caption={`${meal} · ${e.food?.name || e.customLabel || "Alimento"} (${Math.round(e.energyKcal)} kcal)`}
                         />
                         <div className="min-w-0 flex-1">
-                          <p className="line-clamp-2 break-words text-sm font-semibold leading-snug text-[var(--ink)]">
-                            {e.food?.name || e.customLabel || "Alimento"}
-                          </p>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <p className="line-clamp-2 break-words text-sm font-semibold leading-snug text-[var(--ink)]">
+                              {e.food?.name || e.customLabel || "Alimento"}
+                            </p>
+                            {(e.source === "AI_PHOTO" && !e.confirmed) ||
+                            (e.food?.source === "AI_ESTIMATED" && e.food?.verified === false) ? (
+                              <span className="inline-flex shrink-0 items-center rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800 border border-amber-200/80">
+                                Estimativa IA
+                              </span>
+                            ) : null}
+                          </div>
                           <p className="mt-0.5 break-words text-xs text-[var(--muted)]">
                             {e.measure ? `${e.quantity}× ${e.measure.label}` : `${Math.round(e.grams)}g`} ·{" "}
                             <strong className="font-semibold text-[var(--ink)]">{Math.round(e.energyKcal)} kcal</strong>
@@ -706,14 +838,25 @@ export function PatientDiaryClient({
                           )}
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => removeEntry(e.id)}
-                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[var(--muted)] transition hover:bg-rose-50 hover:text-rose-700 active:scale-95"
-                        aria-label="Remover registro"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
+                      <div className="flex shrink-0 items-center gap-0.5">
+                        <button
+                          type="button"
+                          onClick={() => openEditEntry(e)}
+                          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[var(--muted)] transition hover:bg-[var(--paper)] hover:text-[var(--brand)] active:scale-95"
+                          aria-label="Corrigir registro"
+                          title="Ajustar porção, calorias ou trocar alimento"
+                        >
+                          <Pencil className="h-4 w-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => removeEntry(e.id)}
+                          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[var(--muted)] transition hover:bg-rose-50 hover:text-rose-700 active:scale-95"
+                          aria-label="Remover registro"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -1008,6 +1151,143 @@ export function PatientDiaryClient({
             </button>
           </div>
         </form>
+      </ResponsiveDialog>
+
+      {/* Modal: Correct / Confirm Entry (User Feedback Loop for Evolutionary DB) */}
+      <ResponsiveDialog
+        open={Boolean(editingEntry)}
+        onClose={() => !editSaving && setEditingEntry(null)}
+        size="md"
+        title="Ajustar registro"
+        description={
+          editingEntry
+            ? `Revise a porção, calorias ou vincule "${editingEntry.food?.name || editingEntry.customLabel || "Alimento"}" a um item da base TACO/IBGE.`
+            : undefined
+        }
+      >
+        {editingEntry && (
+          <form onSubmit={saveEntryFeedback} className="space-y-4">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+              <div>
+                <label className="mb-1 block text-[11px] font-bold uppercase tracking-wider text-[var(--muted)]">
+                  Porção (g)
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={3000}
+                  step="1"
+                  className="input"
+                  value={editGrams}
+                  onChange={(e) => setEditGrams(e.target.value)}
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-bold uppercase tracking-wider text-[var(--muted)]">
+                  Calorias (kcal)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={5000}
+                  step="1"
+                  className="input"
+                  value={editKcal}
+                  onChange={(e) => setEditKcal(e.target.value)}
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-bold uppercase tracking-wider text-[var(--muted)]">
+                  Proteína (g)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={500}
+                  step="0.5"
+                  className="input"
+                  value={editProtein}
+                  onChange={(e) => setEditProtein(e.target.value)}
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-bold uppercase tracking-wider text-[var(--muted)]">
+                  Carbo (g)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={500}
+                  step="0.5"
+                  className="input"
+                  value={editCarbs}
+                  onChange={(e) => setEditCarbs(e.target.value)}
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-bold uppercase tracking-wider text-[var(--muted)]">
+                  Gordura (g)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={500}
+                  step="0.5"
+                  className="input"
+                  value={editFat}
+                  onChange={(e) => setEditFat(e.target.value)}
+                />
+              </div>
+            </div>
+
+            <div className="space-y-2 border-t border-[color-mix(in_oklab,var(--ink)_7%,transparent)] pt-3">
+              <label className="block text-[11px] font-bold uppercase tracking-wider text-[var(--muted)]">
+                Ou trocar pelo alimento exato da base (melhora futuras análises IA)
+              </label>
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--muted)]" />
+                <input
+                  className="input !pl-10"
+                  placeholder="Buscar alimento oficial para substituir…"
+                  value={editSwapQuery}
+                  onChange={(e) => setEditSwapQuery(e.target.value)}
+                />
+              </div>
+              {editSwapResults.length > 0 && (
+                <div className="divide-y divide-[color-mix(in_oklab,var(--ink)_7%,transparent)] overflow-hidden rounded-xl border border-[color-mix(in_oklab,var(--ink)_10%,transparent)] bg-white">
+                  {editSwapResults.map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      disabled={editSaving}
+                      onClick={() => remapEntryFood(f)}
+                      className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs transition hover:bg-[var(--paper)]"
+                    >
+                      <span className="min-w-0 flex-1 truncate font-semibold text-[var(--ink)]">{f.name}</span>
+                      <span className="shrink-0 tabular-nums text-[var(--muted)]">
+                        {Math.round(f.energyKcal)} kcal/100g
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center justify-end gap-2 border-t border-[color-mix(in_oklab,var(--ink)_7%,transparent)] pt-3">
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                disabled={editSaving}
+                onClick={() => setEditingEntry(null)}
+              >
+                Cancelar
+              </button>
+              <button type="submit" className="btn btn-primary btn-sm" disabled={editSaving}>
+                {editSaving ? "Salvando…" : "Confirmar ajuste"}
+              </button>
+            </div>
+          </form>
+        )}
       </ResponsiveDialog>
     </div>
   );

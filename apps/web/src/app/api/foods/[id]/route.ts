@@ -18,6 +18,8 @@ const UpdateFoodSchema = z.object({
   fatG: z.number().nonnegative().optional(),
   fiberG: z.number().nonnegative().optional(),
   sodiumMg: z.number().nonnegative().optional().nullable(),
+  verified: z.boolean().optional(),
+  priority: z.number().int().min(1).max(200).optional(),
   active: z.boolean().optional(),
   measures: z
     .array(
@@ -85,6 +87,8 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ id: s
         ...(d.fatG !== undefined ? { fatG: d.fatG } : {}),
         ...(d.fiberG !== undefined ? { fiberG: d.fiberG } : {}),
         ...(d.sodiumMg !== undefined ? { sodiumMg: d.sodiumMg } : {}),
+        ...(d.verified !== undefined ? { verified: d.verified } : {}),
+        ...(d.priority !== undefined ? { priority: d.priority } : {}),
         ...(d.active !== undefined ? { active: d.active } : {}),
       },
     });

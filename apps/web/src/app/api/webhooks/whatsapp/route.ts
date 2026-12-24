@@ -11,6 +11,7 @@ import {
 } from "@apnutri/whatsapp";
 import { analyzePlatePhoto, getAiConfigFromEnv } from "@apnutri/ai";
 import { AI_MEAL_PLAN_REQUIRED_MESSAGE, hasAssignedMealPlan } from "@/lib/ai-access";
+import { optimizeImageForAiVision, resolvePlateItemNutrition } from "@/lib/ai-food-evolution";
 import { handleTurn } from "@/lib/engine";
 import {
   AppointmentStatus,
@@ -20,14 +21,11 @@ import {
   PaymentStatus,
   prisma,
   sanitizeLogError,
-  searchFoods,
 } from "@apnutri/db";
-import { nutrientsForGrams } from "@apnutri/nutrition";
 import { rateLimit } from "@/lib/rate-limit";
 import { MAX_UPLOAD_BYTES, saveBufferUpload } from "@/lib/uploads";
 import { calendarQueue } from "@/lib/queue";
 import { emitWebhookEvent } from "@/lib/webhooks";
-import sharp from "sharp";
 
 const ALLOWED_META_MEDIA_HOSTS = [
   /^graph\.facebook\.com$/,
@@ -177,8 +175,8 @@ export async function POST(req: NextRequest) {
               continue;
             }
             try {
-              // Strip EXIF before sending photo to AI
-              const cleanImgBuf = await sharp(downloaded.buf).rotate().jpeg({ quality: 85 }).toBuffer();
+              // Strip EXIF and resize <=1024px before sending photo to AI (LGPD + cost optimization)
+              const cleanImgBuf = await optimizeImageForAiVision(downloaded.buf);
               const analysis = await analyzePlatePhoto(
                 aiConfig,
                 { mimeType: "image/jpeg", base64Data: cleanImgBuf.toString("base64") },
@@ -186,31 +184,31 @@ export async function POST(req: NextRequest) {
               );
               let totalKcal = 0;
               for (const item of analysis.items) {
-                const match = (await searchFoods({ query: item.searchTerm || item.name, limit: 1 }))[0];
-                const calc = match ? nutrientsForGrams(match, item.estimatedGrams) : null;
-                totalKcal += calc?.energyKcal ?? 0;
+                const resolved = await resolvePlateItemNutrition(item);
+                totalKcal += resolved.energyKcal;
                 await prisma.foodLogEntry.create({
                   data: {
                     patientId: user.id,
                     mealName: analysis.mealGuess || "Refeição (WhatsApp)",
-                    foodId: match?.id || null,
-                    customLabel: match ? null : item.name,
-                    grams: item.estimatedGrams,
-                    energyKcal: calc?.energyKcal ?? 0,
-                    proteinG: calc?.proteinG ?? 0,
-                    carbsG: calc?.carbsG ?? 0,
-                    fatG: calc?.fatG ?? 0,
-                    fiberG: calc?.fiberG ?? 0,
+                    foodId: resolved.foodId,
+                    customLabel: resolved.customLabel,
+                    grams: resolved.grams,
+                    energyKcal: resolved.energyKcal,
+                    proteinG: resolved.proteinG,
+                    carbsG: resolved.carbsG,
+                    fatG: resolved.fatG,
+                    fiberG: resolved.fiberG,
                     photoPath: downloaded.filePath,
                     source: FoodLogSource.AI_PHOTO,
                     confirmed: false,
+                    notes: resolved.notes,
                   },
                 });
               }
               await sendText(
                 config,
                 msg.from,
-                `Foto registrada no seu Diário Alimentar (~${Math.round(totalKcal)} kcal estimadas com base na TACO/IBGE). Confira e ajuste no app em /conta/diario.`,
+                `Foto registrada no seu Diário Alimentar (~${Math.round(totalKcal)} kcal estimadas). Confira e ajuste no app em /conta/diario.`,
               );
               continue;
             } catch {

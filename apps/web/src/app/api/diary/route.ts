@@ -1,8 +1,26 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedApiUser } from "@/lib/session";
+import { learnFromUserDiaryFeedback } from "@/lib/ai-food-evolution";
 import { FoodLogSource, prisma } from "@apnutri/db";
 import { nutrientsForGrams } from "@apnutri/nutrition";
 import { z } from "zod";
+
+const UpdateLogSchema = z.object({
+  id: z.string().min(1),
+  mealName: z.string().min(1).max(80).optional(),
+  foodId: z.string().optional().nullable(),
+  measureId: z.string().optional().nullable(),
+  customLabel: z.string().max(120).optional().nullable(),
+  quantity: z.number().positive().max(100).optional(),
+  grams: z.number().positive().max(3000).optional(),
+  energyKcal: z.number().min(0).max(5000).optional(),
+  proteinG: z.number().min(0).max(500).optional(),
+  carbsG: z.number().min(0).max(500).optional(),
+  fatG: z.number().min(0).max(500).optional(),
+  fiberG: z.number().min(0).max(200).optional(),
+  confirmed: z.boolean().optional(),
+  notes: z.string().max(300).optional().nullable(),
+});
 
 const LogSchema = z.object({
   type: z.enum(["food", "hydration"]).default("food"),
@@ -109,6 +127,128 @@ export async function POST(req: NextRequest) {
   });
 
   return NextResponse.json({ entry }, { status: 201 });
+}
+
+export async function PATCH(req: NextRequest) {
+  const auth = await getAuthenticatedApiUser();
+  if (!auth) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
+
+  const parsed = UpdateLogSchema.safeParse(await req.json());
+  if (!parsed.success) {
+    return NextResponse.json({ error: "Dados inválidos", details: parsed.error.flatten() }, { status: 400 });
+  }
+
+  const d = parsed.data;
+  const existing = await prisma.foodLogEntry.findFirst({
+    where: { id: d.id, patientId: auth.user.id },
+    include: { food: { include: { measures: true } }, measure: true },
+  });
+  if (!existing) {
+    return NextResponse.json({ error: "Registro não encontrado" }, { status: 404 });
+  }
+
+  const previousFoodId = existing.foodId;
+  const previousLabel = existing.customLabel || existing.food?.name || null;
+
+  let nextFoodId = d.foodId !== undefined ? d.foodId : existing.foodId;
+  let nextMeasureId = d.measureId !== undefined ? d.measureId : existing.measureId;
+  const nextQuantity = d.quantity ?? existing.quantity;
+  let nextGrams = d.grams ?? existing.grams;
+  let nextCustomLabel = d.customLabel !== undefined ? d.customLabel : existing.customLabel;
+
+  let energyKcal = existing.energyKcal;
+  let proteinG = existing.proteinG;
+  let carbsG = existing.carbsG;
+  let fatG = existing.fatG;
+  let fiberG = existing.fiberG;
+
+  const hasManualMacros =
+    d.energyKcal !== undefined ||
+    d.proteinG !== undefined ||
+    d.carbsG !== undefined ||
+    d.fatG !== undefined ||
+    d.fiberG !== undefined;
+
+  if (d.foodId && d.foodId !== existing.foodId) {
+    const newFood = await prisma.food.findUnique({
+      where: { id: d.foodId },
+      include: { measures: true },
+    });
+    if (!newFood) {
+      return NextResponse.json({ error: "Alimento selecionado não encontrado" }, { status: 404 });
+    }
+    nextFoodId = newFood.id;
+    nextCustomLabel = null;
+    if (d.measureId) {
+      const m = newFood.measures.find((x) => x.id === d.measureId);
+      if (m) nextGrams = Math.round(m.grams * nextQuantity * 10) / 10;
+    } else if (d.grams === undefined) {
+      nextMeasureId = null;
+    }
+    const calc = nutrientsForGrams(newFood, nextGrams);
+    energyKcal = calc.energyKcal;
+    proteinG = calc.proteinG;
+    carbsG = calc.carbsG;
+    fatG = calc.fatG;
+    fiberG = calc.fiberG;
+  } else if (hasManualMacros) {
+    energyKcal = d.energyKcal ?? existing.energyKcal;
+    proteinG = d.proteinG ?? existing.proteinG;
+    carbsG = d.carbsG ?? existing.carbsG;
+    fatG = d.fatG ?? existing.fatG;
+    fiberG = d.fiberG ?? existing.fiberG;
+  } else if (d.grams !== undefined && d.grams !== existing.grams) {
+    if (existing.food) {
+      const calc = nutrientsForGrams(existing.food, nextGrams);
+      energyKcal = calc.energyKcal;
+      proteinG = calc.proteinG;
+      carbsG = calc.carbsG;
+      fatG = calc.fatG;
+      fiberG = calc.fiberG;
+    } else if (existing.grams > 0) {
+      const ratio = nextGrams / existing.grams;
+      const r1 = (v: number) => Math.round(v * ratio * 10) / 10;
+      energyKcal = r1(existing.energyKcal);
+      proteinG = r1(existing.proteinG);
+      carbsG = r1(existing.carbsG);
+      fatG = r1(existing.fatG);
+      fiberG = r1(existing.fiberG);
+    }
+  }
+
+  const updated = await prisma.foodLogEntry.update({
+    where: { id: existing.id },
+    data: {
+      ...(d.mealName !== undefined ? { mealName: d.mealName.trim() } : {}),
+      foodId: nextFoodId,
+      measureId: nextMeasureId,
+      customLabel: nextCustomLabel,
+      quantity: nextQuantity,
+      grams: nextGrams,
+      energyKcal,
+      proteinG,
+      carbsG,
+      fatG,
+      fiberG,
+      confirmed: d.confirmed ?? true,
+      ...(d.notes !== undefined ? { notes: d.notes } : {}),
+    },
+    include: { food: true, measure: true },
+  });
+
+  const feedback = await learnFromUserDiaryFeedback({
+    previousFoodId,
+    previousLabel,
+    nextFoodId,
+    grams: nextGrams,
+    energyKcal: hasManualMacros ? energyKcal : undefined,
+    proteinG: hasManualMacros ? proteinG : undefined,
+    carbsG: hasManualMacros ? carbsG : undefined,
+    fatG: hasManualMacros ? fatG : undefined,
+    fiberG: hasManualMacros ? fiberG : undefined,
+  }).catch(() => ({ aliasLearned: false, catalogRefined: false }));
+
+  return NextResponse.json({ entry: updated, feedback });
 }
 
 export async function DELETE(req: NextRequest) {

@@ -1,10 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
-import sharp from "sharp";
 import { getAuthenticatedApiUser } from "@/lib/session";
 import { AI_MEAL_PLAN_REQUIRED_MESSAGE, hasAssignedMealPlan } from "@/lib/ai-access";
+import { optimizeImageForAiVision, resolvePlateItemNutrition } from "@/lib/ai-food-evolution";
 import { analyzePlatePhoto, getAiConfigFromEnv } from "@apnutri/ai";
-import { FoodLogSource, prisma, searchFoods } from "@apnutri/db";
-import { nutrientsForGrams } from "@apnutri/nutrition";
+import { FoodLogSource, prisma } from "@apnutri/db";
 import { saveUpload } from "@/lib/uploads";
 import { rateLimit } from "@/lib/rate-limit";
 
@@ -71,9 +70,9 @@ export async function POST(req: NextRequest) {
     });
   }
 
-  // Strip EXIF/GPS metadata BEFORE sending to external AI provider (LGPD)
+  // Strip EXIF/GPS metadata and resize <=1024px BEFORE sending to external AI provider (LGPD + Gemini cost efficiency)
   const rawBuf = Buffer.from(await file.arrayBuffer());
-  const strippedBuf = await sharp(rawBuf).rotate().jpeg({ quality: 85 }).toBuffer();
+  const strippedBuf = await optimizeImageForAiVision(rawBuf);
 
   const analysis = await analyzePlatePhoto(
     config,
@@ -82,28 +81,38 @@ export async function POST(req: NextRequest) {
   );
 
   const created = [];
+  let totalKcal = 0;
+  let aiEstimatedCount = 0;
+
   for (const item of analysis.items) {
-    const matches = await searchFoods({ query: item.searchTerm || item.name, limit: 1 });
-    const food = matches[0];
-    const calc = food ? nutrientsForGrams(food, item.estimatedGrams) : null;
+    const resolved = await resolvePlateItemNutrition(item);
+    totalKcal += resolved.energyKcal;
+    if (
+      resolved.resolution === "AI_ESTIMATED_NEW" ||
+      resolved.resolution === "AI_ESTIMATED_EPHEMERAL" ||
+      resolved.resolution === "CATALOG_AI_EVOLUTIONARY"
+    ) {
+      aiEstimatedCount++;
+    }
+
     const entry = await prisma.foodLogEntry.create({
       data: {
         patientId: auth.user.id,
         ...(loggedAt ? { loggedAt } : {}),
         mealName: mealName || analysis.mealGuess || "Refeição",
-        foodId: food?.id || null,
-        customLabel: food ? null : item.name,
+        foodId: resolved.foodId,
+        customLabel: resolved.customLabel,
         quantity: 1,
-        grams: item.estimatedGrams,
-        energyKcal: calc?.energyKcal ?? 0,
-        proteinG: calc?.proteinG ?? 0,
-        carbsG: calc?.carbsG ?? 0,
-        fatG: calc?.fatG ?? 0,
-        fiberG: calc?.fiberG ?? 0,
+        grams: resolved.grams,
+        energyKcal: resolved.energyKcal,
+        proteinG: resolved.proteinG,
+        carbsG: resolved.carbsG,
+        fatG: resolved.fatG,
+        fiberG: resolved.fiberG,
         photoPath,
         source: FoodLogSource.AI_PHOTO,
         confirmed: false,
-        notes: item.notes || `Estimativa IA (${item.confidence})`,
+        notes: resolved.notes,
       },
       include: { food: true },
     });
@@ -115,6 +124,8 @@ export async function POST(req: NextRequest) {
     descriptionUsed: Boolean(description),
     photoPath,
     summaryNote: analysis.summaryNote,
+    totalKcal: Math.round(totalKcal),
+    aiEstimatedCount,
     entries: created,
   });
 }

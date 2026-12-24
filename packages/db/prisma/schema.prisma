@@ -71,6 +71,7 @@ enum FoodSource {
   OFF
   USDA
   CUSTOM
+  AI_ESTIMATED
 }
 
 enum MeasurementSource {
@@ -522,6 +523,8 @@ model Food {
   imageSource         String?
   verified            Boolean                @default(true)
   active              Boolean                @default(true)
+  aiUsageCount        Int                    @default(0)
+  aiConfidence        String?
   createdById         String?
   measures            HouseholdMeasure[]
   aliases             FoodAlias[]
@@ -537,6 +540,7 @@ model Food {
   @@index([category])
   @@index([priority])
   @@index([substitutionGroupId])
+  @@index([source, verified, active])
   @@index([active, priority(sort: Desc), name], map: "Food_active_priority_name_idx")
 }
 

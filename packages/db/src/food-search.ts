@@ -11,6 +11,99 @@ export interface FoodSearchOptions {
   includeRemote?: boolean;
 }
 
+const PT_FOOD_STOPWORDS = new Set([
+  "a",
+  "ao",
+  "aos",
+  "as",
+  "com",
+  "da",
+  "das",
+  "de",
+  "do",
+  "dos",
+  "e",
+  "em",
+  "na",
+  "nas",
+  "no",
+  "nos",
+  "o",
+  "os",
+  "ou",
+  "para",
+  "por",
+  "sem",
+  "um",
+  "uma",
+  "tipo",
+  "caseiro",
+  "caseira",
+  "natural",
+  "fresco",
+  "fresca",
+  "tradicional",
+]);
+
+/**
+ * Extracts normalized, meaningful search tokens from Portuguese food descriptions
+ * so queries like "peito de frango grelhado" match TACO rows like "frango peito sem pele grelhado".
+ */
+export function tokenizeFoodQuery(raw: string): string[] {
+  const norm = normalizeSearch(raw || "");
+  if (!norm) return [];
+  const all = norm.split(" ").filter((t) => t.length >= 2);
+  const filtered = all.filter((t) => !PT_FOOD_STOPWORDS.has(t));
+  return Array.from(new Set(filtered.length > 0 ? filtered : all));
+}
+
+/**
+ * Computes a relevance score in [0, 1] between a query and a candidate food's name/aliases
+ * to avoid false-positive matches (e.g., matching "bolo de cenoura" to "cenoura crua").
+ */
+export function scoreFoodMatchRelevance(
+  rawQuery: string,
+  candidateName: string,
+  aliases: string[] = [],
+): number {
+  const qNorm = normalizeSearch(rawQuery || "");
+  const cNorm = normalizeSearch(candidateName || "");
+  const aliasNorms = aliases.map((a) => normalizeSearch(a)).filter(Boolean);
+
+  if (!qNorm || !cNorm) return 0;
+  if (cNorm === qNorm || aliasNorms.includes(qNorm)) return 1;
+  if (cNorm.includes(qNorm) || aliasNorms.some((a) => a.includes(qNorm))) return 0.92;
+
+  const qTokens = tokenizeFoodQuery(qNorm);
+  if (qTokens.length === 0) return 0;
+
+  const evaluateAgainst = (target: string): number => {
+    const cTokens = tokenizeFoodQuery(target);
+    if (cTokens.length === 0) return 0;
+
+    let matchedQuery = 0;
+    for (const qt of qTokens) {
+      const hit = cTokens.some(
+        (ct) => ct === qt || (qt.length >= 4 && ct.startsWith(qt)) || (ct.length >= 4 && qt.startsWith(ct)),
+      );
+      if (hit) matchedQuery++;
+    }
+    if (matchedQuery === 0) return 0;
+
+    const queryRecall = matchedQuery / qTokens.length;
+    const candidatePrecision = matchedQuery / Math.max(cTokens.length, qTokens.length);
+    // Require first/head noun alignment or high recall to prevent matching "bolo de cenoura" -> "cenoura"
+    const headBonus = cTokens[0] === qTokens[0] || cTokens.includes(qTokens[0]) ? 0.12 : 0;
+    return Math.min(0.95, queryRecall * 0.72 + candidatePrecision * 0.16 + headBonus);
+  };
+
+  let best = evaluateAgainst(cNorm);
+  for (const alias of aliasNorms) {
+    best = Math.max(best, evaluateAgainst(alias));
+  }
+  return Math.round(best * 100) / 100;
+}
+
 export async function searchFoods(opts: FoodSearchOptions) {
   const limit = Math.min(60, Math.max(1, opts.limit ?? 20));
   const offset = Math.max(0, Math.floor(opts.offset ?? 0));
@@ -81,7 +174,60 @@ export async function searchFoods(opts: FoodSearchOptions) {
   `);
 
   const ids = ranked.map((r) => r.id);
-  if (ids.length === 0) return [];
+  if (ids.length === 0) {
+    const tokens = tokenizeFoodQuery(q).slice(0, 6);
+    if (tokens.length === 0) return [];
+
+    // Token-based fallback for reordered Portuguese names (e.g. "peito de frango grelhado" -> "frango peito sem pele grelhado")
+    const tokenHitsSql = tokens.map(
+      (t) => Prisma.sql`CASE WHEN f."searchName" LIKE ${`%${t}%`} THEN 1 ELSE 0 END`,
+    );
+    const aliasTokenHitsSql = tokens.map(
+      (t) => Prisma.sql`CASE WHEN a.term LIKE ${`%${t}%`} THEN 1 ELSE 0 END`,
+    );
+    const minMatched = tokens.length <= 2 ? tokens.length : Math.max(2, Math.ceil(tokens.length * 0.6));
+
+    const tokenRanked = await prisma.$queryRaw<Array<{ id: string; score: number }>>(Prisma.sql`
+      WITH food_hits AS (
+        SELECT f.id,
+          (${Prisma.join(tokenHitsSql, " + ")}) AS hits
+        FROM "Food" f
+        WHERE f.active = true
+          ${sourceSql}
+          ${catSql}
+        UNION ALL
+        SELECT a."foodId" AS id,
+          (${Prisma.join(aliasTokenHitsSql, " + ")}) AS hits
+        FROM "FoodAlias" a
+      ),
+      agg AS (
+        SELECT id, MAX(hits) AS hits
+        FROM food_hits
+        GROUP BY id
+        HAVING MAX(hits) >= ${minMatched}
+      )
+      SELECT f.id,
+        (agg.hits * 30.0 + (f.priority * 0.2) + CASE WHEN f.verified THEN 10 ELSE 0 END) AS score
+      FROM agg
+      JOIN "Food" f ON f.id = agg.id
+      WHERE f.active = true
+        ${sourceSql}
+        ${catSql}
+      ORDER BY score DESC, f.priority DESC, f.name ASC
+      LIMIT ${limit}
+      OFFSET ${offset}
+    `);
+
+    const fallbackIds = tokenRanked.map((r) => r.id);
+    if (fallbackIds.length === 0) return [];
+
+    const fallbackFoods = await prisma.food.findMany({
+      where: { id: { in: fallbackIds } },
+      include: { measures: { orderBy: [{ isDefault: "desc" }, { grams: "asc" }] }, substitutionGroup: true },
+    });
+    const fallbackById = new Map(fallbackFoods.map((f) => [f.id, f]));
+    return fallbackIds.map((id) => fallbackById.get(id)).filter((f): f is NonNullable<typeof f> => Boolean(f));
+  }
 
   const foods = await prisma.food.findMany({
     where: { id: { in: ids } },
