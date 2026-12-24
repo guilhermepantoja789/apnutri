@@ -99,16 +99,27 @@ function formatFriendlyDate(iso: string): string {
   });
 }
 
+interface AiQuotaInfo {
+  limit: number;
+  used: number;
+  remaining: number;
+  resetsAt: string;
+  timezone?: string;
+}
+
 export function PatientDiaryClient({
   targets,
   hasAssignedMealPlan = false,
+  initialAiQuota = null,
 }: {
   targets: { kcal: number; proteinG: number; carbsG: number; fatG: number; waterMl: number };
   hasAssignedMealPlan?: boolean;
+  initialAiQuota?: AiQuotaInfo | null;
 }) {
   const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [entries, setEntries] = useState<DiaryEntry[]>([]);
   const [waterMl, setWaterMl] = useState(0);
+  const [aiQuota, setAiQuota] = useState<AiQuotaInfo | null>(initialAiQuota);
   const [mealName, setMealName] = useState("Almoço");
   const [isRecall24h, setIsRecall24h] = useState(false);
 
@@ -150,6 +161,7 @@ export function PatientDiaryClient({
     const data = await res.json();
     setEntries(data.entries || []);
     setWaterMl(data.waterMl || 0);
+    if (data.aiQuota) setAiQuota(data.aiQuota);
   }, [date]);
 
   useEffect(() => {
@@ -329,6 +341,9 @@ export function PatientDiaryClient({
       }
       const res = await fetch("/api/diary/analyze-photo", { method: "POST", body: fd });
       const data = await res.json();
+      if (data.quota) {
+        setAiQuota(data.quota);
+      }
       if (!res.ok) {
         setMsg(data.error || "Erro ao analisar foto.");
       } else {
@@ -721,10 +736,23 @@ export function PatientDiaryClient({
               vibrateLight(10);
               setPhotoSheetOpen(true);
             }}
-            className="btn btn-ghost btn-sm min-w-0 !px-2 sm:!px-3.5"
+            className={`btn btn-ghost btn-sm min-w-0 !px-2 sm:!px-3.5 ${
+              aiQuota && aiQuota.remaining <= 0 ? "opacity-75" : ""
+            }`}
+            title={
+              aiQuota
+                ? `${aiQuota.remaining} de ${aiQuota.limit} análises de IA disponíveis hoje`
+                : "Registrar refeição por Foto IA"
+            }
           >
             <Camera className="h-4 w-4 shrink-0" />
-            <span className="truncate">{busy ? "Lendo…" : "Foto IA"}</span>
+            <span className="truncate">
+              {busy
+                ? "Lendo…"
+                : aiQuota
+                  ? `Foto IA (${aiQuota.remaining}/${aiQuota.limit})`
+                  : "Foto IA"}
+            </span>
           </button>
         ) : (
           <button
@@ -1079,6 +1107,44 @@ export function PatientDiaryClient({
         description="Envie a foto do prato e, se quiser, descreva a receita ou quantidades para aumentar a precisão da IA."
       >
         <form onSubmit={handleAnalyzePlateSubmit} className="space-y-4">
+          {aiQuota && (
+            <div
+              className={`rounded-xl border px-3 py-2.5 text-xs ${
+                aiQuota.remaining > 0
+                  ? "border-[color-mix(in_oklab,var(--brand)_22%,transparent)] bg-[color-mix(in_oklab,var(--brand)_6%,var(--surface))] text-[var(--ink)]"
+                  : "border-amber-200 bg-amber-50 text-amber-950"
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-semibold">
+                  {aiQuota.remaining > 0
+                    ? `Uso diário de IA: ${aiQuota.remaining} de ${aiQuota.limit} análise(s) restante(s) hoje`
+                    : aiQuota.limit <= 0
+                      ? "Análise de fotos por IA temporariamente desativada pela clínica"
+                      : `Limite diário atingido (${aiQuota.used}/${aiQuota.limit} hoje)`}
+                </span>
+                <span className="text-[11px] tabular-nums opacity-80">Renova amanhã</span>
+              </div>
+              {aiQuota.remaining <= 0 && (
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-[11px] leading-relaxed">
+                    Você ainda pode registrar sua refeição normalmente buscando o alimento ou lendo o código de barras.
+                  </p>
+                  <button
+                    type="button"
+                    className="btn btn-outline btn-sm shrink-0 bg-white"
+                    onClick={() => {
+                      setPhotoSheetOpen(false);
+                      setAddSheetOpen(true);
+                    }}
+                  >
+                    <Search className="h-3.5 w-3.5" />
+                    Buscar alimento
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
           <div>
             <p className="mb-2 text-[11px] font-bold uppercase tracking-wider text-[var(--muted)]">Refeição</p>
             <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-6">
@@ -1224,7 +1290,11 @@ export function PatientDiaryClient({
             <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={closePhotoSheet}>
               Cancelar
             </button>
-            <button type="submit" className="btn btn-primary btn-sm" disabled={!selectedPhoto || busy}>
+            <button
+              type="submit"
+              className="btn btn-primary btn-sm"
+              disabled={!selectedPhoto || busy || Boolean(aiQuota && aiQuota.remaining <= 0)}
+            >
               <Sparkles className="h-3.5 w-3.5" />
               {busy ? "Analisando prato…" : "Analisar com IA"}
             </button>

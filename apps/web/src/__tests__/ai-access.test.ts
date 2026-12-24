@@ -36,6 +36,7 @@ vi.mock("@apnutri/db", async () => {
       mealPlan: { findFirst: mockFindFirst },
       foodLogEntry: { create: mockFoodLogCreate },
     },
+    Channel: { WEB: "WEB", WHATSAPP: "WHATSAPP" },
     FoodLogSource: { AI_PHOTO: "AI_PHOTO" },
     FoodSource: { AI_ESTIMATED: "AI_ESTIMATED", TACO: "TACO" },
     normalizeSearch: actualImport.normalizeSearch,
@@ -57,6 +58,7 @@ vi.mock("@/lib/rate-limit", () => ({
 
 vi.mock("@/lib/uploads", () => ({
   saveUpload: mockSaveUpload,
+  deleteUploadFile: vi.fn(),
 }));
 
 vi.mock("@apnutri/ai", async () => {

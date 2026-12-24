@@ -12,10 +12,16 @@ import {
 import { analyzePlatePhoto, getAiConfigFromEnv } from "@apnutri/ai";
 import { AI_MEAL_PLAN_REQUIRED_MESSAGE, hasAssignedMealPlan } from "@/lib/ai-access";
 import { optimizeImageForAiVision, resolvePlateItemNutrition } from "@/lib/ai-food-evolution";
+import {
+  buildDailyLimitReachedMessage,
+  releasePlateAiQuotaSlot,
+  reservePlateAiQuotaSlot,
+} from "@/lib/ai-plate-quota";
 import { handleTurn } from "@/lib/engine";
 import {
   AppointmentStatus,
   assertSafeUrl,
+  Channel,
   FoodLogSource,
   isSlotAvailable,
   PaymentStatus,
@@ -174,6 +180,15 @@ export async function POST(req: NextRequest) {
               await sendText(config, msg.from, AI_MEAL_PLAN_REQUIRED_MESSAGE);
               continue;
             }
+            const reservation = await reservePlateAiQuotaSlot({
+              userId: user.id,
+              channel: Channel.WHATSAPP,
+              model: aiConfig.model,
+            });
+            if (!reservation.allowed) {
+              await sendText(config, msg.from, buildDailyLimitReachedMessage(reservation.quota));
+              continue;
+            }
             try {
               // Strip EXIF and resize <=1024px before sending photo to AI (LGPD + cost optimization)
               const cleanImgBuf = await optimizeImageForAiVision(downloaded.buf);
@@ -208,10 +223,11 @@ export async function POST(req: NextRequest) {
               await sendText(
                 config,
                 msg.from,
-                `Foto registrada no seu Diário Alimentar (~${Math.round(totalKcal)} kcal estimadas). Confira e ajuste no app em /conta/diario.`,
+                `Foto registrada no seu Diário Alimentar (~${Math.round(totalKcal)} kcal estimadas). Restam ${reservation.quota.remaining}/${reservation.quota.limit} análises IA hoje. Confira e ajuste no app em /conta/diario.`,
               );
               continue;
             } catch {
+              await releasePlateAiQuotaSlot(reservation.reservationId);
               /* fallback below */
             }
           }

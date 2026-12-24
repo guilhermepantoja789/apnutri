@@ -173,6 +173,7 @@ model User {
   communityPosts          CommunityPost[]
   communityReactions      CommunityReaction[]
   consentRecords          ConsentRecord[]
+  aiUsageLogs             AiUsageLog[]
 
   @@unique([email])
   @@index([role])
@@ -1032,4 +1033,17 @@ model AuditLog {
   @@index([userId, createdAt])
   @@index([userId, createdAt(sort: Desc)], map: "AuditLog_userId_createdAt_desc_idx")
   @@index([entity, entityId])
+}
+
+model AiUsageLog {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  feature   String
+  channel   Channel  @default(WEB)
+  model     String?
+  createdAt DateTime @default(now())
+
+  @@index([userId, feature, createdAt])
+  @@index([feature, createdAt])
 }

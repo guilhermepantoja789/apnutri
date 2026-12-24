@@ -5,14 +5,33 @@ import { prisma } from "@apnutri/db";
 import { requireAdmin } from "@/lib/session";
 import { DEFAULT_GEMINI_MODEL, getAiConfigFromEnv } from "@apnutri/ai";
 import { getConfigFromEnv } from "@apnutri/whatsapp";
-import { deleteWebhookEndpoint } from "@/app/admin/actions";
+import { deleteWebhookEndpoint, saveAiPlateDailyLimit } from "@/app/admin/actions";
+import {
+  AI_PLATE_FEATURE,
+  getEffectivePlateAiDailyLimit,
+  getTimezoneDayBounds,
+  MAX_AI_PLATE_DAILY_LIMIT,
+  MIN_AI_PLATE_DAILY_LIMIT,
+} from "@/lib/ai-plate-quota";
 import { AddWebhookButton, IntegrationTestButtons } from "./ui";
 
 export const dynamic = "force-dynamic";
 
 export default async function AdminIntegracoesPage() {
   await requireAdmin();
-  const endpoints = await prisma.webhookEndpoint.findMany({ orderBy: { createdAt: "desc" } });
+  const dayBounds = getTimezoneDayBounds(new Date());
+  const [endpoints, aiPlateDailyLimit, aiPlateUsedToday] = await Promise.all([
+    prisma.webhookEndpoint.findMany({ orderBy: { createdAt: "desc" } }),
+    getEffectivePlateAiDailyLimit(),
+    prisma.aiUsageLog
+      .count({
+        where: {
+          feature: AI_PLATE_FEATURE,
+          createdAt: { gte: dayBounds.start, lt: dayBounds.end },
+        },
+      })
+      .catch(() => 0),
+  ]);
 
   const ai = getAiConfigFromEnv();
   const wa = getConfigFromEnv();
@@ -45,6 +64,36 @@ export default async function AdminIntegracoesPage() {
                 ? "Chave ativa no servidor · Envio 100% anonimizado (LGPD)."
                 : "Defina AI_API_KEY ou GEMINI_API_KEY no arquivo .env para gerar planos, receitas e analisar fotos."}
             </p>
+            <form
+              action={saveAiPlateDailyLimit}
+              className="mt-2 flex flex-wrap items-end gap-2 border-t border-[color-mix(in_oklab,var(--ink)_8%,transparent)] pt-3"
+            >
+              <div className="min-w-0 flex-1">
+                <label
+                  htmlFor="ai-plate-daily-limit"
+                  className="block text-[11px] font-semibold text-[var(--ink)]"
+                >
+                  Limite diário de Foto IA por paciente
+                </label>
+                <p className="text-[11px] text-[var(--muted)]">
+                  Hoje na clínica: <strong>{aiPlateUsedToday}</strong> análise(s) · 0 desativa análise por foto.
+                </p>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <input
+                  id="ai-plate-daily-limit"
+                  name="aiPlateDailyLimit"
+                  type="number"
+                  min={MIN_AI_PLATE_DAILY_LIMIT}
+                  max={MAX_AI_PLATE_DAILY_LIMIT}
+                  defaultValue={aiPlateDailyLimit}
+                  className="input !w-20 !min-h-[36px] !py-1 text-center text-sm font-semibold tabular-nums"
+                />
+                <button type="submit" className="btn btn-outline btn-sm">
+                  Salvar
+                </button>
+              </div>
+            </form>
           </div>
 
           <div className="card p-5 space-y-2.5">

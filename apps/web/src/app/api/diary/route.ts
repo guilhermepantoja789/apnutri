@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedApiUser } from "@/lib/session";
 import { learnFromUserDiaryFeedback } from "@/lib/ai-food-evolution";
+import { getPlateAiQuotaStatus } from "@/lib/ai-plate-quota";
 import { deletePatientFoodLogs } from "@/lib/diary-deletion";
 import { FoodLogSource, prisma } from "@apnutri/db";
 import { nutrientsForGrams } from "@apnutri/nutrition";
@@ -47,7 +48,7 @@ export async function GET(req: NextRequest) {
   start.setHours(0, 0, 0, 0);
   const end = new Date(start.getTime() + 86400_000);
 
-  const [entries, hydrations] = await Promise.all([
+  const [entries, hydrations, aiQuota] = await Promise.all([
     prisma.foodLogEntry.findMany({
       where: { patientId: auth.user.id, loggedAt: { gte: start, lt: end } },
       include: { food: true, measure: true },
@@ -57,10 +58,11 @@ export async function GET(req: NextRequest) {
       where: { patientId: auth.user.id, loggedAt: { gte: start, lt: end } },
       orderBy: { loggedAt: "asc" },
     }),
+    getPlateAiQuotaStatus(auth.user.id).catch(() => null),
   ]);
 
   const waterMl = hydrations.reduce((acc, h) => acc + h.amountMl, 0);
-  return NextResponse.json({ entries, hydrations, waterMl });
+  return NextResponse.json({ entries, hydrations, waterMl, aiQuota });
 }
 
 export async function POST(req: NextRequest) {
