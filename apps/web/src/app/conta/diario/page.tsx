@@ -1,16 +1,20 @@
 import { PatientShell } from "@/components/patient-shell";
 import { requirePatient } from "@/lib/session";
 import { activeMealPlanWhere } from "@/lib/meal-plans";
+import { getPlateAiQuotaStatus } from "@/lib/ai-plate-quota";
 import { prisma } from "@apnutri/db";
 import { PatientDiaryClient } from "./ui";
 
 export default async function DiarioPage() {
   const session = await requirePatient();
-  const plan = await prisma.mealPlan.findFirst({
-    where: activeMealPlanWhere(session.user.id),
-    orderBy: [{ publishedAt: "desc" }, { updatedAt: "desc" }],
-    select: { targetKcal: true, targetProteinG: true, targetCarbsG: true, targetFatG: true, waterMl: true },
-  });
+  const [plan, aiQuota] = await Promise.all([
+    prisma.mealPlan.findFirst({
+      where: activeMealPlanWhere(session.user.id),
+      orderBy: [{ publishedAt: "desc" }, { updatedAt: "desc" }],
+      select: { targetKcal: true, targetProteinG: true, targetCarbsG: true, targetFatG: true, waterMl: true },
+    }),
+    getPlateAiQuotaStatus(session.user.id).catch(() => null),
+  ]);
 
   return (
     <PatientShell>
@@ -23,6 +27,7 @@ export default async function DiarioPage() {
         </div>
         <PatientDiaryClient
           hasAssignedMealPlan={Boolean(plan)}
+          initialAiQuota={aiQuota}
           targets={{
             kcal: plan?.targetKcal || 1900,
             proteinG: plan?.targetProteinG || 130,

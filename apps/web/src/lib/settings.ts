@@ -61,6 +61,12 @@ export type LgpdSettings = {
   policyUpdatedAt?: string;
 };
 
+export type IntegrationsSettings = {
+  googleCalendarConnected: boolean;
+  whatsappConnected: boolean;
+  aiPlateDailyLimit?: number;
+};
+
 export const getSettings = cache(async () => {
   const fallback = {
     branding: {
@@ -111,7 +117,7 @@ export const getSettings = cache(async () => {
       termsCustomText: "",
       policyUpdatedAt: "",
     } satisfies LgpdSettings,
-    integrations: { googleCalendarConnected: false, whatsappConnected: false },
+    integrations: { googleCalendarConnected: false, whatsappConnected: false } as IntegrationsSettings,
   };
   try {
     const { value } = await cacheGetOrSet(SETTINGS_CACHE_KEY, 120, async () => {
@@ -123,7 +129,10 @@ export const getSettings = cache(async () => {
         pix: row.pix as PixSettings,
         marketing: row.marketing as MarketingSettings,
         lgpd: { ...fallback.lgpd, ...((row.lgpd as Partial<LgpdSettings> | null) || {}) },
-        integrations: row.integrations as { googleCalendarConnected: boolean; whatsappConnected: boolean },
+        integrations: {
+          ...fallback.integrations,
+          ...((row.integrations as Partial<IntegrationsSettings> | null) || {}),
+        },
       };
     });
     return value;

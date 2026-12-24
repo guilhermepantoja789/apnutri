@@ -12,6 +12,7 @@ import {
   PaymentStatus,
   prisma,
 } from "@apnutri/db";
+import { deletePatientFoodLogs } from "@/lib/diary-deletion";
 import { MEAL_SLOT_MAP, type MealSlotKey } from "@/lib/dish-feed";
 import { normalizeBrazilRegion } from "@apnutri/nutrition";
 import { requirePatient } from "@/lib/session";
@@ -379,7 +380,7 @@ export async function addFeedComment(formData: FormData) {
 
 export async function logRecommendedDishToDiary(
   postId: string,
-): Promise<{ ok: boolean; message: string }> {
+): Promise<{ ok: boolean; message: string; entryId?: string }> {
   try {
     const session = await requirePatient();
     const post = await prisma.feedPost.findFirst({
@@ -408,7 +409,7 @@ export async function logRecommendedDishToDiary(
         : null;
     const mealName = slotMeta?.diaryMealName || "Refeição";
 
-    await prisma.foodLogEntry.create({
+    const created = await prisma.foodLogEntry.create({
       data: {
         patientId: session.user.id,
         loggedAt: new Date(),
@@ -426,15 +427,46 @@ export async function logRecommendedDishToDiary(
         confirmed: true,
         notes: "Registrado do Cardápio de Recomendações",
       },
+      select: { id: true },
     });
 
     revalidatePath("/conta");
     revalidatePath("/conta/diario");
     revalidatePath("/conta/feed");
-    return { ok: true, message: `"${post.title}" registrado em ${mealName}!` };
+    return {
+      ok: true,
+      message: `"${post.title}" registrado em ${mealName}!`,
+      entryId: created.id,
+    };
   } catch (err) {
     console.error("[logRecommendedDishToDiary]", err);
     return { ok: false, message: "Não foi possível registrar no diário agora." };
+  }
+}
+
+export async function removeDiaryEntries(
+  entryIds: string[],
+): Promise<{ ok: boolean; deletedCount: number; message: string }> {
+  try {
+    const session = await requirePatient();
+    const result = await deletePatientFoodLogs(session.user.id, { ids: entryIds });
+    if (result.deletedCount === 0) {
+      return { ok: false, deletedCount: 0, message: "Registro não encontrado ou já excluído." };
+    }
+    revalidatePath("/conta");
+    revalidatePath("/conta/diario");
+    revalidatePath("/conta/feed");
+    return {
+      ok: true,
+      deletedCount: result.deletedCount,
+      message:
+        result.deletedCount === 1
+          ? "Registro removido do diário."
+          : `${result.deletedCount} registros removidos do diário.`,
+    };
+  } catch (err) {
+    console.error("[removeDiaryEntries]", err);
+    return { ok: false, deletedCount: 0, message: "Não foi possível excluir o registro agora." };
   }
 }
 

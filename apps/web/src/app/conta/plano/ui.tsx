@@ -84,6 +84,7 @@ export function PatientPlanViewer({
   const [tab, setTab] = useState<"meals" | "shopping" | "recipes">("meals");
   const [checkedShop, setCheckedShop] = useState<Record<string, boolean>>({});
   const [doneMeals, setDoneMeals] = useState<Record<string, boolean>>({});
+  const [loggedMealEntryIds, setLoggedMealEntryIds] = useState<Record<string, string[]>>({});
   const [doneRecipeSteps, setDoneRecipeSteps] = useState<Record<string, boolean>>({});
   const [subItem, setSubItem] = useState<ViewerPlan["meals"][number]["items"][number] | null>(null);
   const [wakeLock, setWakeLock] = useState<WakeLockSentinel | null>(null);
@@ -140,8 +141,9 @@ export function PatientPlanViewer({
     setLoggingMealId(meal.id);
     vibrateLight([18, 36, 18]);
     try {
+      const createdIds: string[] = [];
       for (const it of meal.items) {
-        await fetch("/api/diary", {
+        const res = await fetch("/api/diary", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -154,9 +156,46 @@ export function PatientPlanViewer({
             source: "PLAN",
           }),
         });
+        if (res.ok) {
+          const data = await res.json().catch(() => null);
+          if (data?.entry?.id) createdIds.push(data.entry.id);
+        }
       }
+      setLoggedMealEntryIds((prev) => ({ ...prev, [meal.id]: createdIds }));
       setDoneMeals((prev) => ({ ...prev, [meal.id]: true }));
-      setToast(`"${meal.name}" registrada no Diário de hoje!`);
+      setToast(`"${meal.name}" registrada no Diário de hoje! Toque novamente para desfazer.`);
+    } finally {
+      setLoggingMealId(null);
+    }
+  }
+
+  async function undoMealDone(meal: ViewerPlan["meals"][number]) {
+    if (loggingMealId) return;
+    const ids = loggedMealEntryIds[meal.id] || [];
+    setLoggingMealId(meal.id);
+    vibrateLight(12);
+    try {
+      const todayIso = new Date().toISOString().slice(0, 10);
+      const query =
+        ids.length > 0
+          ? `ids=${encodeURIComponent(ids.join(","))}`
+          : `mealName=${encodeURIComponent(meal.name)}&date=${encodeURIComponent(todayIso)}`;
+      const res = await fetch(`/api/diary?${query}`, { method: "DELETE" });
+      if (!res.ok) {
+        setToast("Não foi possível desfazer o registro desta refeição.");
+        return;
+      }
+      setDoneMeals((prev) => {
+        const next = { ...prev };
+        delete next[meal.id];
+        return next;
+      });
+      setLoggedMealEntryIds((prev) => {
+        const next = { ...prev };
+        delete next[meal.id];
+        return next;
+      });
+      setToast(`Registro de "${meal.name}" excluído do Diário.`);
     } finally {
       setLoggingMealId(null);
     }
@@ -365,16 +404,25 @@ export function PatientPlanViewer({
                       </div>
                       <button
                         type="button"
-                        disabled={isDone || isLogging}
-                        onClick={() => logMealDone(meal)}
+                        disabled={isLogging}
+                        onClick={() => (isDone ? undoMealDone(meal) : logMealDone(meal))}
+                        title={isDone ? "Toque para excluir este registro do Diário" : "Registrar esta refeição no Diário"}
                         className={`btn btn-sm shrink-0 ${
                           isDone
-                            ? "border border-emerald-200 bg-emerald-50 text-emerald-800"
+                            ? "border border-emerald-200 bg-emerald-50 text-emerald-800 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700"
                             : "btn-ghost"
                         }`}
                       >
-                        <Check className="h-3.5 w-3.5" />
-                        <span>{isDone ? "Feita" : isLogging ? "Salvando…" : "Marcar feita"}</span>
+                        {isDone ? <RotateCcw className="h-3.5 w-3.5" /> : <Check className="h-3.5 w-3.5" />}
+                        <span>
+                          {isLogging
+                            ? isDone
+                              ? "Removendo…"
+                              : "Salvando…"
+                            : isDone
+                              ? "Feita · Desfazer"
+                              : "Marcar feita"}
+                        </span>
                       </button>
                     </div>
 

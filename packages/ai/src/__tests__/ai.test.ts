@@ -6,6 +6,8 @@ import {
   groundAndScaleDraft,
   MAX_PLATE_DESCRIPTION_LEN,
   parseBiaReport,
+  PlateAnalysisSchema,
+  sanitizeEstimatedPer100g,
   stripPii,
   validateAiBaseUrl,
   type CandidateFood,
@@ -210,5 +212,48 @@ describe("@apnutri/ai grounding & LGPD PII stripping", () => {
     const huge = "arroz ".repeat(200);
     const capped = buildPlateAnalysisPrompts(huge);
     expect(capped.safeDescription.length).toBeLessThanOrEqual(MAX_PLATE_DESCRIPTION_LEN);
+  });
+
+  it("validates single-shot estimatedPer100g and applies Atwater safeguard against zeroed calories (APN-16)", () => {
+    const prompts = buildPlateAnalysisPrompts();
+    expect(prompts.systemPrompt).toContain("estimatedPer100g");
+    expect(prompts.systemPrompt).toContain("alternateSearchTerms");
+
+    const parsed = PlateAnalysisSchema.parse({
+      mealGuess: "Almoço",
+      items: [
+        {
+          name: "Tapioca com queijo coalho",
+          searchTerm: "tapioca queijo coalho",
+          alternateSearchTerms: ["goma de tapioca", "queijo coalho"],
+          category: "Preparações e receitas",
+          estimatedGrams: 130,
+          estimatedPer100g: { energyKcal: 265, proteinG: 9.5, carbsG: 36, fatG: 9.2, fiberG: 0.8 },
+          confidence: "high",
+        },
+      ],
+    });
+    expect(parsed.items[0].estimatedPer100g?.energyKcal).toBe(265);
+    expect(parsed.items[0].alternateSearchTerms).toHaveLength(2);
+
+    // Atwater safeguard when model returns 0 kcal with positive macros
+    const atwater = sanitizeEstimatedPer100g({
+      energyKcal: 0,
+      proteinG: 20,
+      carbsG: 30,
+      fatG: 10,
+      fiberG: 3,
+    });
+    expect(atwater?.energyKcal).toBe(290); // 20*4 + 30*4 + 10*9
+
+    // Legitimate zero-kcal item (water/plain coffee) stays 0
+    const water = sanitizeEstimatedPer100g({
+      energyKcal: 0,
+      proteinG: 0,
+      carbsG: 0,
+      fatG: 0,
+      fiberG: 0,
+    });
+    expect(water?.energyKcal).toBe(0);
   });
 });

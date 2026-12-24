@@ -71,6 +71,7 @@ enum FoodSource {
   OFF
   USDA
   CUSTOM
+  AI_ESTIMATED
 }
 
 enum MeasurementSource {
@@ -172,6 +173,7 @@ model User {
   communityPosts          CommunityPost[]
   communityReactions      CommunityReaction[]
   consentRecords          ConsentRecord[]
+  aiUsageLogs             AiUsageLog[]
 
   @@unique([email])
   @@index([role])
@@ -522,6 +524,8 @@ model Food {
   imageSource         String?
   verified            Boolean                @default(true)
   active              Boolean                @default(true)
+  aiUsageCount        Int                    @default(0)
+  aiConfidence        String?
   createdById         String?
   measures            HouseholdMeasure[]
   aliases             FoodAlias[]
@@ -537,6 +541,7 @@ model Food {
   @@index([category])
   @@index([priority])
   @@index([substitutionGroupId])
+  @@index([source, verified, active])
   @@index([active, priority(sort: Desc), name], map: "Food_active_priority_name_idx")
 }
 
@@ -1028,4 +1033,17 @@ model AuditLog {
   @@index([userId, createdAt])
   @@index([userId, createdAt(sort: Desc)], map: "AuditLog_userId_createdAt_desc_idx")
   @@index([entity, entityId])
+}
+
+model AiUsageLog {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  feature   String
+  channel   Channel  @default(WEB)
+  model     String?
+  createdAt DateTime @default(now())
+
+  @@index([userId, feature, createdAt])
+  @@index([feature, createdAt])
 }

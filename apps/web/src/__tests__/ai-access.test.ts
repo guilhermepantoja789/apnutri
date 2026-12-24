@@ -24,14 +24,27 @@ const {
   mockNutrientsForGrams: vi.fn(),
 }));
 
-vi.mock("@apnutri/db", () => ({
-  prisma: {
-    mealPlan: { findFirst: mockFindFirst },
-    foodLogEntry: { create: mockFoodLogCreate },
-  },
-  FoodLogSource: { AI_PHOTO: "AI_PHOTO" },
-  searchFoods: mockSearchFoods,
-}));
+vi.mock("@apnutri/db", async () => {
+  const actualSearch = await vi.importActual<typeof import("../../../../packages/db/src/food-search")>(
+    "../../../../packages/db/src/food-search",
+  );
+  const actualImport = await vi.importActual<typeof import("../../../../packages/db/src/importers/import-foods")>(
+    "../../../../packages/db/src/importers/import-foods",
+  );
+  return {
+    prisma: {
+      mealPlan: { findFirst: mockFindFirst },
+      foodLogEntry: { create: mockFoodLogCreate },
+    },
+    Channel: { WEB: "WEB", WHATSAPP: "WHATSAPP" },
+    FoodLogSource: { AI_PHOTO: "AI_PHOTO" },
+    FoodSource: { AI_ESTIMATED: "AI_ESTIMATED", TACO: "TACO" },
+    normalizeSearch: actualImport.normalizeSearch,
+    tokenizeFoodQuery: actualSearch.tokenizeFoodQuery,
+    scoreFoodMatchRelevance: actualSearch.scoreFoodMatchRelevance,
+    searchFoods: mockSearchFoods,
+  };
+});
 
 vi.mock("@/lib/session", () => ({
   getAuthenticatedApiUser: mockGetAuthenticatedApiUser,
@@ -45,12 +58,19 @@ vi.mock("@/lib/rate-limit", () => ({
 
 vi.mock("@/lib/uploads", () => ({
   saveUpload: mockSaveUpload,
+  deleteUploadFile: vi.fn(),
 }));
 
-vi.mock("@apnutri/ai", () => ({
-  getAiConfigFromEnv: mockGetAiConfigFromEnv,
-  analyzePlatePhoto: mockAnalyzePlatePhoto,
-}));
+vi.mock("@apnutri/ai", async () => {
+  const actual = await vi.importActual<typeof import("../../../../packages/ai/src/index")>(
+    "../../../../packages/ai/src/index",
+  );
+  return {
+    ...actual,
+    getAiConfigFromEnv: mockGetAiConfigFromEnv,
+    analyzePlatePhoto: mockAnalyzePlatePhoto,
+  };
+});
 
 vi.mock("@apnutri/nutrition", () => ({
   nutrientsForGrams: mockNutrientsForGrams,
@@ -241,6 +261,69 @@ describe("AI access guard (assigned meal plan)", () => {
         data: expect.objectContaining({
           customLabel: "Panqueca de banana com 2 ovos e aveia",
           notes: "Panqueca de banana com 2 ovos e aveia",
+        }),
+      }),
+    );
+  });
+
+  it("uses AI estimatedPer100g fallback so /api/diary/analyze-photo never logs 0 kcal when catalog misses (APN-16)", async () => {
+    mockGetAuthenticatedApiUser.mockResolvedValueOnce({ user: { id: "user_with_plan", role: "PATIENT" } });
+    mockFindFirst.mockResolvedValueOnce({ id: "plan_1" });
+    mockSaveUpload.mockResolvedValueOnce("/api/files/meals/plate3.webp");
+    mockGetAiConfigFromEnv.mockReturnValueOnce({
+      provider: "gemini",
+      apiKey: "test-key",
+      model: "gemini-2.5-flash",
+    });
+    mockAnalyzePlatePhoto.mockResolvedValueOnce({
+      mealGuess: "Lanche da tarde",
+      summaryNote: "Tapioca com queijo coalho.",
+      items: [
+        {
+          name: "Tapioca com queijo coalho",
+          searchTerm: "tapioca queijo coalho",
+          estimatedGrams: 120,
+          estimatedPer100g: { energyKcal: 265, proteinG: 9.5, carbsG: 36, fatG: 9.2, fiberG: 0.8 },
+          confidence: "high",
+        },
+      ],
+    });
+    mockSearchFoods.mockResolvedValue([]);
+    mockNutrientsForGrams.mockImplementation((food, grams) => ({
+      grams,
+      energyKcal: Math.round(((food.energyKcal * grams) / 100) * 10) / 10,
+      proteinG: Math.round(((food.proteinG * grams) / 100) * 10) / 10,
+      carbsG: Math.round(((food.carbsG * grams) / 100) * 10) / 10,
+      fatG: Math.round(((food.fatG * grams) / 100) * 10) / 10,
+      fiberG: Math.round(((food.fiberG * grams) / 100) * 10) / 10,
+    }));
+    mockFoodLogCreate.mockResolvedValueOnce({ id: "log_ai_est", energyKcal: 318 });
+
+    const tinyJpeg = await sharp({
+      create: { width: 4, height: 4, channels: 3, background: { r: 220, g: 190, b: 140 } },
+    })
+      .jpeg()
+      .toBuffer();
+
+    const formData = new FormData();
+    formData.append("file", new File([new Uint8Array(tinyJpeg)], "tapioca.jpg", { type: "image/jpeg" }));
+    const req = new NextRequest("http://localhost/api/diary/analyze-photo", {
+      method: "POST",
+      body: formData,
+    });
+
+    const res = await analyzePhotoPost(req);
+    const body = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(body.totalKcal).toBe(318);
+    expect(mockFoodLogCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          energyKcal: 318,
+          proteinG: 11.4,
+          carbsG: 43.2,
+          fatG: 11,
         }),
       }),
     );
