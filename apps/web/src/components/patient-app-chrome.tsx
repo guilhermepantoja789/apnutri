@@ -16,6 +16,7 @@ import {
   ClipboardList,
   CheckCircle2,
   Newspaper,
+  ShoppingBag,
   Users,
   QrCode,
   ShieldCheck,
@@ -60,6 +61,7 @@ const ROUTE_META: Array<{ match: string; exact?: boolean; title: string; isRootT
   { match: "/conta/pagamentos", title: "Pagamentos Pix" },
   { match: "/conta/feed", title: "Cardápio & Feed" },
   { match: "/conta/comunidade", title: "Comunidade" },
+  { match: "/conta/vitrine", title: "Vitrine & Indicações" },
   { match: "/conta/dados", title: "Meus Dados & LGPD" },
 ];
 
@@ -105,6 +107,7 @@ const DESKTOP_GROUPS: Array<{ title: string; items: MenuEntry[] }> = [
     items: [
       { href: "/conta/feed", label: "Cardápio & Feed", icon: Newspaper },
       { href: "/conta/comunidade", label: "Comunidade", icon: Users },
+      { href: "/conta/vitrine", label: "Vitrine & Indicações", icon: ShoppingBag },
       { href: "/conta/dados", label: "Dados & Privacidade", icon: ShieldCheck },
     ],
   },
@@ -120,6 +123,7 @@ const SHEET_QUICK_TILES: MenuEntry[] = [
 const SHEET_MORE_LIST: MenuEntry[] = [
   { href: "/conta/feed", label: "Cardápio & Feed", sub: "Pratos recomendados, dicas e receitas", icon: Newspaper },
   { href: "/conta/comunidade", label: "Comunidade & Desafios", sub: "Check-ins e conquistas", icon: Users },
+  { href: "/conta/vitrine", label: "Vitrine & Indicações", sub: "Suplementos, medicamentos e produtos", icon: ShoppingBag },
   { href: "/conta/anamnese", label: "Anamnese", sub: "Questionário de saúde", icon: ClipboardList },
   { href: "/conta/acompanhamento", label: "Acompanhamento", sub: "Formulários pós-consulta", icon: CheckCircle2, badge: "followup" },
   { href: "/conta/espera", label: "Lista de Espera", sub: "Avisos de novas vagas", icon: Clock3 },
