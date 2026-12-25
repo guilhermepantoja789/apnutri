@@ -560,6 +560,35 @@ export async function toggleCommunityReaction(formData: FormData) {
   revalidatePath("/conta/comunidade");
 }
 
+export async function toggleRecommendationBookmark(formData: FormData) {
+  const session = await requirePatient();
+  const itemId = String(formData.get("itemId") || "").trim();
+  if (!itemId) return { saved: false };
+
+  const item = await prisma.recommendationItem.findFirst({
+    where: { id: itemId, published: true, archived: false },
+    select: { id: true },
+  });
+  if (!item) return { saved: false };
+
+  const existing = await prisma.recommendationBookmark.findUnique({
+    where: { itemId_userId: { itemId, userId: session.user.id } },
+  });
+  let saved = false;
+  if (existing) {
+    await prisma.recommendationBookmark.delete({ where: { id: existing.id } });
+    saved = false;
+  } else {
+    await prisma.recommendationBookmark.create({ data: { itemId, userId: session.user.id } });
+    saved = true;
+  }
+
+  revalidatePath("/conta/vitrine");
+  revalidatePath("/conta/comunidade");
+  revalidatePath("/conta");
+  return { saved };
+}
+
 export async function exportMyData() {
   const session = await requirePatient();
   const data = await prisma.user.findUnique({

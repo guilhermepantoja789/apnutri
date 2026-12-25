@@ -14,6 +14,7 @@ export const PREGENERATED_VARIANT_PROFILES: ReadonlyArray<{
 export const OPTIMIZABLE_IMAGE_FOLDERS: ReadonlySet<string> = new Set([
   "foods",
   "feed",
+  "vitrine",
   "meals",
   "brand",
   "community",
@@ -28,7 +29,7 @@ export const RASTER_IMAGE_EXTS: ReadonlySet<string> = new Set([
 ]);
 
 const OPTIMIZABLE_API_FILE_RE =
-  /^\/api\/files\/(foods|feed|meals|brand|community|chat-media)\/([a-f0-9]{24}\.(?:png|jpe?g|webp))(?:\?.*)?$/i;
+  /^\/api\/files\/(foods|feed|vitrine|meals|brand|community|chat-media)\/([a-f0-9]{24}\.(?:png|jpe?g|webp))(?:\?.*)?$/i;
 
 /**
  * Snaps a requested width to the nearest safe whitelist preset to avoid
@@ -102,6 +103,7 @@ export function getCacheControlForFolder(folder: string): string {
       return "public, max-age=86400, stale-while-revalidate=604800";
     case "foods":
     case "feed":
+    case "vitrine":
     case "community":
       // Random 24-hex filenames are content-addressed/immutable once uploaded
       return "private, max-age=604800, immutable";

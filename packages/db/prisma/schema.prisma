@@ -126,6 +126,15 @@ enum ChallengeKind {
   CUSTOM
 }
 
+enum RecommendationCategory {
+  SUPPLEMENT
+  MEDICATION
+  PHYTOTHERAPIC
+  FOOD_PRODUCT
+  ACCESSORY
+  OTHER
+}
+
 model User {
   id               String    @id
   name             String
@@ -172,6 +181,8 @@ model User {
   challengeParticipations ChallengeParticipation[]
   communityPosts          CommunityPost[]
   communityReactions      CommunityReaction[]
+  recommendationItems     RecommendationItem[]
+  recommendationBookmarks RecommendationBookmark[]
   consentRecords          ConsentRecord[]
   aiUsageLogs             AiUsageLog[]
 
@@ -871,6 +882,48 @@ model CommunityReaction {
   createdAt DateTime      @default(now())
 
   @@unique([postId, userId])
+}
+
+model RecommendationItem {
+  id            String                   @id @default(cuid())
+  authorId      String
+  author        User                     @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  title         String
+  brand         String?
+  category      RecommendationCategory   @default(SUPPLEMENT)
+  subtitle      String?
+  description   String
+  dosageNote    String?
+  timingLabel   String?
+  cautionNote   String?
+  coverPath     String?
+  externalUrl   String?
+  externalLabel String?
+  couponCode    String?
+  priceHint     String?
+  tags          String[]                 @default([])
+  featured      Boolean                  @default(false)
+  published     Boolean                  @default(true)
+  archived      Boolean                  @default(false)
+  sortOrder     Int                      @default(0)
+  bookmarks     RecommendationBookmark[]
+  createdAt     DateTime                 @default(now())
+  updatedAt     DateTime                 @updatedAt
+
+  @@index([published, archived, featured(sort: Desc), sortOrder, createdAt(sort: Desc)], map: "RecommendationItem_vitrine_active_idx")
+  @@index([category, published, archived])
+}
+
+model RecommendationBookmark {
+  id        String             @id @default(cuid())
+  itemId    String
+  item      RecommendationItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime           @default(now())
+
+  @@unique([itemId, userId])
+  @@index([userId, createdAt(sort: Desc)])
 }
 
 model WebhookEndpoint {

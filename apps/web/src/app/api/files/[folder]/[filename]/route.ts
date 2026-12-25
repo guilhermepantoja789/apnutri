@@ -37,7 +37,7 @@ const MIME_BY_EXT: Record<string, string> = {
 };
 
 const ATTACHMENT_EXT = new Set(["pdf", "csv"]);
-const NON_CLINICAL_AUDIT_EXEMPT_FOLDERS = new Set(["foods", "feed", "community", "brand"]);
+const NON_CLINICAL_AUDIT_EXEMPT_FOLDERS = new Set(["foods", "feed", "vitrine", "community", "brand"]);
 
 function createFileWebStream(
   filePath: string,
@@ -187,6 +187,13 @@ async function patientOwnsFile(userId: string, folder: string, filename: string)
       }),
     ]);
     return Boolean(post || loggedDish);
+  }
+  if (folder === "vitrine") {
+    const item = await prisma.recommendationItem.findFirst({
+      where: { coverPath: { in: candidates }, published: true, archived: false },
+      select: { id: true },
+    });
+    return Boolean(item);
   }
   return false;
 }

@@ -16,6 +16,9 @@ import {
   ChefHat,
   PlayCircle,
   Bell,
+  ShoppingBag,
+  Star,
+  Ticket,
 } from "lucide-react";
 import { PatientShell } from "@/components/patient-shell";
 import { EnablePush } from "@/components/enable-push";
@@ -30,6 +33,7 @@ import {
   getLocalDateKey,
   type MealSlotKey,
 } from "@/lib/dish-feed";
+import { RECOMMENDATION_CATEGORY_MAP, type RecommendationCategoryKey } from "@/lib/vitrine";
 import { prisma, formatWhen } from "@apnutri/db";
 
 const FEED_KIND_META: Record<string, { label: string; badgeClass: string; Icon: typeof Sparkles }> = {
@@ -62,6 +66,7 @@ export default async function ContaHome() {
     todayWater,
     latestPost,
     activeDishes,
+    vitrineHighlights,
     thread,
     pendingPixCount,
   ] = await Promise.all([
@@ -140,6 +145,21 @@ export default async function ContaHome() {
         },
         orderBy: [{ pinned: "desc" }, { createdAt: "desc" }],
         take: 60,
+      }),
+      prisma.recommendationItem.findMany({
+        where: { published: true, archived: false },
+        select: {
+          id: true,
+          title: true,
+          brand: true,
+          category: true,
+          coverPath: true,
+          couponCode: true,
+          priceHint: true,
+          featured: true,
+        },
+        orderBy: [{ featured: "desc" }, { sortOrder: "asc" }, { createdAt: "desc" }],
+        take: 8,
       }),
       prisma.directThread.findUnique({ where: { patientId: session.user.id } }),
       prisma.appointment.count({
@@ -445,6 +465,72 @@ export default async function ContaHome() {
                         {dish.proteinG != null || dish.carbsG != null || dish.fatG != null
                           ? `P ${dish.proteinG ?? 0}g · C ${dish.carbsG ?? 0}g · G ${dish.fatG ?? 0}g`
                           : dish.portionLabel || "Toque para ver ficha"}
+                      </p>
+                    </div>
+                  </Link>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        {/* Vitrine de Suplementos & Indicações Visual Showcase */}
+        {vitrineHighlights.length > 0 && (
+          <section className="space-y-2.5">
+            <div className="flex items-center justify-between gap-2 px-0.5">
+              <div className="flex min-w-0 items-center gap-1.5">
+                <ShoppingBag className="h-4 w-4 shrink-0 text-[var(--accent)]" />
+                <h2 className="font-heading truncate text-lg text-[var(--ink)]">Vitrine & indicações da nutri</h2>
+              </div>
+              <Link href="/conta/vitrine" className="shrink-0 text-xs font-semibold text-[var(--brand)] hover:underline">
+                Ver vitrine
+              </Link>
+            </div>
+            <div className="no-scrollbar flex gap-3 overflow-x-auto pb-1">
+              {vitrineHighlights.map((item) => {
+                const meta = RECOMMENDATION_CATEGORY_MAP[item.category as RecommendationCategoryKey];
+                return (
+                  <Link
+                    key={item.id}
+                    href={`/conta/vitrine?item=${item.id}`}
+                    className="card card-interactive w-52 shrink-0 overflow-hidden sm:w-56"
+                  >
+                    <div className="relative aspect-[4/3] w-full bg-[var(--paper)]">
+                      {item.coverPath ? (
+                        <OptimizedImage
+                          src={item.coverPath}
+                          alt={item.title}
+                          width={400}
+                          fit="cover"
+                          className="h-full w-full"
+                        />
+                      ) : (
+                        <div
+                          className={`flex h-full w-full items-center justify-center bg-gradient-to-br ${meta.gradientClass}`}
+                        >
+                          <ShoppingBag className="h-7 w-7 text-[var(--brand)]/70" />
+                        </div>
+                      )}
+                      <span className="glass-badge pointer-events-none absolute left-2 top-2 inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-semibold">
+                        {item.featured && <Star className="h-2.5 w-2.5 fill-amber-300 text-amber-300" />}
+                        {meta.shortLabel}
+                      </span>
+                      {item.couponCode && (
+                        <span className="glass-badge pointer-events-none absolute bottom-2 left-2 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold">
+                          <Ticket className="h-3 w-3 text-amber-300" />
+                          {item.couponCode}
+                        </span>
+                      )}
+                    </div>
+                    <div className="space-y-0.5 px-3 py-2.5">
+                      {item.brand && (
+                        <p className="truncate text-[10px] font-bold uppercase tracking-wider text-[var(--brand)]">
+                          {item.brand}
+                        </p>
+                      )}
+                      <p className="line-clamp-1 text-xs font-semibold text-[var(--ink)]">{item.title}</p>
+                      <p className="truncate text-[11px] text-[var(--muted)]">
+                        {item.priceHint || "Toque para ver orientação"}
                       </p>
                     </div>
                   </Link>
