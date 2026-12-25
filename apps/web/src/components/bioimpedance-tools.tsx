@@ -16,6 +16,7 @@ import {
   Wrench,
 } from "lucide-react";
 import { calculateBiaComposition, type BiologicalSex, type BiaScaleCompositionResult } from "@apnutri/nutrition";
+import { BiaCompositionPanel } from "@/components/bia-composition-panel";
 import {
   CHROME_BLE_ADV_FLAG_URL,
   inspectBleScaleDevice,
@@ -56,7 +57,7 @@ export interface BiaPatientContext {
 const ESTIMATION_METHOD_LABELS: Record<BiaScaleCompositionResult["estimationMethod"], string> = {
   DEVICE_DIRECT: "Bioimpedância direta da balança",
   BIA_IMPEDANCE: "BIA 50 kHz (Sun et al. / Janssen)",
-  BMI_FALLBACK: "Estimativa por IMC (Deurenberg)",
+  BMI_FALLBACK: "Estimativa antropométrica (sem impedância)",
   WEIGHT_ONLY: "Somente peso (sem impedância)",
 };
 
@@ -79,6 +80,7 @@ export function BioimpedanceTools({
   const [bleProgress, setBleProgress] = useState<BleReadProgress | null>(null);
   const [lastBleReading, setLastBleReading] = useState<BleScaleReading | null>(null);
   const [lastComposition, setLastComposition] = useState<BiaScaleCompositionResult | null>(null);
+  const [autoEstimateWithoutImpedance, setAutoEstimateWithoutImpedance] = useState(true);
 
   // Diagnostic mode state
   const [diagOpen, setDiagOpen] = useState(false);
@@ -186,7 +188,9 @@ export function BioimpedanceTools({
         onProgress: (p) => setBleProgress(p),
       });
       setLastBleReading(reading);
-      applyReadingToForm(reading, false);
+      const shouldFallback =
+        autoEstimateWithoutImpedance && Boolean(reading.heightCm ?? patientContext?.heightCm);
+      applyReadingToForm(reading, shouldFallback);
     } catch (err) {
       const message = err instanceof Error ? err.message : "Erro na leitura Bluetooth.";
       const isCancelled = /cancel|notfounderror|user cancelled/i.test(message);
@@ -400,6 +404,24 @@ export function BioimpedanceTools({
         </label>
       </div>
 
+      <label className="flex items-start gap-2 text-[11px] text-[var(--muted)] cursor-pointer select-none">
+        <input
+          type="checkbox"
+          className="mt-0.5 rounded border-[color-mix(in_oklab,var(--ink)_25%,transparent)] accent-[var(--brand)]"
+          checked={autoEstimateWithoutImpedance}
+          onChange={(e) => {
+            const next = e.target.checked;
+            setAutoEstimateWithoutImpedance(next);
+            if (lastBleReading && lastBleReading.impedanceOhm == null) {
+              applyReadingToForm(lastBleReading, next && Boolean(lastBleReading.heightCm ?? patientContext?.heightCm));
+            }
+          }}
+        />
+        <span>
+          Gerar estimativa completa de bioimpedância automaticamente (peso, altura, idade e sexo) quando a balança enviar apenas peso.
+        </span>
+      </label>
+
       {bleSupported === false && (
         <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50/70 p-2.5 text-xs text-amber-900">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
@@ -472,47 +494,56 @@ export function BioimpedanceTools({
             </div>
           </div>
 
-          <div className="grid grid-cols-3 gap-2 sm:grid-cols-5 text-xs">
-            <div className="rounded-lg bg-[var(--paper)]/70 p-2">
-              <p className="text-[10px] text-[var(--muted)]">Peso</p>
-              <p className="font-semibold tabular-nums">{lastComposition.weightKg} kg</p>
+          {lastComposition.indicators && lastComposition.indicators.length > 0 ? (
+            <BiaCompositionPanel
+              composition={lastComposition}
+              title="Estimativa de composição corporal"
+              compact
+            />
+          ) : (
+            <div className="grid grid-cols-3 gap-2 sm:grid-cols-5 text-xs">
+              <div className="rounded-lg bg-[var(--paper)]/70 p-2">
+                <p className="text-[10px] text-[var(--muted)]">Peso</p>
+                <p className="font-semibold tabular-nums">{lastComposition.weightKg} kg</p>
+              </div>
+              <div className="rounded-lg bg-[var(--paper)]/70 p-2">
+                <p className="text-[10px] text-[var(--muted)]">Impedância</p>
+                <p className="font-semibold tabular-nums">
+                  {lastComposition.resistanceOhm != null ? `${lastComposition.resistanceOhm} Ω` : "—"}
+                </p>
+              </div>
+              <div className="rounded-lg bg-[var(--paper)]/70 p-2">
+                <p className="text-[10px] text-[var(--muted)]">% Gordura</p>
+                <p className="font-semibold tabular-nums">
+                  {lastComposition.bodyFatPct != null ? `${lastComposition.bodyFatPct}%` : "—"}
+                </p>
+              </div>
+              <div className="rounded-lg bg-[var(--paper)]/70 p-2">
+                <p className="text-[10px] text-[var(--muted)]">MLG / MME</p>
+                <p className="font-semibold tabular-nums">
+                  {lastComposition.leanMassKg != null ? `${lastComposition.leanMassKg}` : "—"} /{" "}
+                  {lastComposition.skeletalMuscleKg != null ? `${lastComposition.skeletalMuscleKg} kg` : "—"}
+                </p>
+              </div>
+              <div className="rounded-lg bg-[var(--paper)]/70 p-2">
+                <p className="text-[10px] text-[var(--muted)]">Água / Visceral</p>
+                <p className="font-semibold tabular-nums">
+                  {lastComposition.totalBodyWaterL != null ? `${lastComposition.totalBodyWaterL} L` : "—"} ·{" "}
+                  {lastComposition.visceralFatLevel ?? "—"}
+                </p>
+              </div>
             </div>
-            <div className="rounded-lg bg-[var(--paper)]/70 p-2">
-              <p className="text-[10px] text-[var(--muted)]">Impedância</p>
-              <p className="font-semibold tabular-nums">
-                {lastComposition.resistanceOhm != null ? `${lastComposition.resistanceOhm} Ω` : "—"}
-              </p>
-            </div>
-            <div className="rounded-lg bg-[var(--paper)]/70 p-2">
-              <p className="text-[10px] text-[var(--muted)]">% Gordura</p>
-              <p className="font-semibold tabular-nums">
-                {lastComposition.bodyFatPct != null ? `${lastComposition.bodyFatPct}%` : "—"}
-              </p>
-            </div>
-            <div className="rounded-lg bg-[var(--paper)]/70 p-2">
-              <p className="text-[10px] text-[var(--muted)]">MLG / MME</p>
-              <p className="font-semibold tabular-nums">
-                {lastComposition.leanMassKg != null ? `${lastComposition.leanMassKg}` : "—"} /{" "}
-                {lastComposition.skeletalMuscleKg != null ? `${lastComposition.skeletalMuscleKg} kg` : "—"}
-              </p>
-            </div>
-            <div className="rounded-lg bg-[var(--paper)]/70 p-2">
-              <p className="text-[10px] text-[var(--muted)]">Água / Visceral</p>
-              <p className="font-semibold tabular-nums">
-                {lastComposition.totalBodyWaterL != null ? `${lastComposition.totalBodyWaterL} L` : "—"} ·{" "}
-                {lastComposition.visceralFatLevel ?? "—"}
-              </p>
-            </div>
-          </div>
+          )}
 
           {lastComposition.warnings.length > 0 && (
             <div className="space-y-1.5 rounded-lg border border-amber-200 bg-amber-50/70 p-2.5 text-[11px] text-amber-900">
               {lastComposition.warnings.map((w, idx) => (
                 <p key={idx}>{w}</p>
               ))}
-              {lastComposition.estimationMethod === "WEIGHT_ONLY" && (
-                <div className="flex flex-wrap gap-2 pt-1">
-                  {lastBleReading.impedanceOhm != null && patientContext?.heightCm && (
+              <div className="flex flex-wrap gap-2 pt-1">
+                {lastComposition.estimationMethod === "WEIGHT_ONLY" &&
+                  lastBleReading.impedanceOhm != null &&
+                  patientContext?.heightCm && (
                     <button
                       type="button"
                       className="btn btn-outline btn-sm !h-7 !text-[11px]"
@@ -521,17 +552,27 @@ export function BioimpedanceTools({
                       Recalcular BIA com altura atual ({patientContext.heightCm} cm)
                     </button>
                   )}
-                  {lastBleReading.impedanceOhm == null && patientContext?.heightCm && (
+                {lastComposition.estimationMethod === "WEIGHT_ONLY" &&
+                  lastBleReading.impedanceOhm == null &&
+                  patientContext?.heightCm && (
                     <button
                       type="button"
                       className="btn btn-outline btn-sm !h-7 !text-[11px]"
                       onClick={() => applyReadingToForm(lastBleReading, true)}
                     >
-                      Usar estimativa por IMC (Deurenberg)
+                      Gerar estimativa completa de bioimpedância
                     </button>
                   )}
-                </div>
-              )}
+                {lastComposition.estimationMethod === "BMI_FALLBACK" && (
+                  <button
+                    type="button"
+                    className="btn btn-outline btn-sm !h-7 !text-[11px]"
+                    onClick={() => applyReadingToForm(lastBleReading, false)}
+                  >
+                    Manter somente peso
+                  </button>
+                )}
+              </div>
             </div>
           )}
         </div>
@@ -587,7 +628,7 @@ export function BioimpedanceTools({
             </div>
 
             {diagReport && (
-              <div className="space-y-2 rounded-lg bg-[var(--paper)]/70 p-2.5 font-mono text-[11px]">
+              <div className="space-y-2 overflow-x-auto break-words rounded-lg bg-[var(--paper)]/70 p-2.5 font-mono text-[11px]">
                 <p>
                   <strong>Dispositivo:</strong> {diagReport.deviceName} · GATT:{" "}
                   {diagReport.connected ? "conectado" : "não conectado"} · Adv:{" "}
@@ -597,7 +638,7 @@ export function BioimpedanceTools({
                   <div className="space-y-1">
                     <p className="font-semibold">Serviços ({diagReport.services.length}):</p>
                     {diagReport.services.map((s) => (
-                      <div key={s.uuid} className="pl-2">
+                      <div key={s.uuid} className="pl-2 break-all">
                         <p>{s.uuid}</p>
                         {s.characteristics.map((c) => (
                           <p key={c.uuid} className="pl-3 text-[var(--muted)]">

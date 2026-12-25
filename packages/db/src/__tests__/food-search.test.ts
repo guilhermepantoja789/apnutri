@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { normalizeSearch, parseCsvRows } from "../importers/import-foods";
+import { scoreFoodMatchRelevance, tokenizeFoodQuery } from "../food-search";
 
 describe("Food Importer Utilities", () => {
   it("normalizes accents and punctuation for trigram search", () => {
@@ -13,5 +14,26 @@ describe("Food Importer Utilities", () => {
     expect(rows).toHaveLength(2);
     expect(rows[0].descricao).toBe("Arroz, integral, cozido");
     expect(rows[1].kcal).toBe("77.0");
+  });
+
+  it("tokenizes Portuguese food queries stripping stopwords and scores match relevance without false positives (APN-16)", () => {
+    expect(tokenizeFoodQuery("Peito de frango grelhado caseiro")).toEqual(["peito", "frango", "grelhado"]);
+
+    // Reordered TACO name should match with high relevance
+    const strongScore = scoreFoodMatchRelevance(
+      "peito de frango grelhado",
+      "Frango, peito, sem pele, grelhado",
+    );
+    expect(strongScore).toBeGreaterThanOrEqual(0.75);
+
+    // False positive: "bolo de cenoura com cobertura" must NOT strongly match "Cenoura, crua"
+    const falsePositiveScore = scoreFoodMatchRelevance(
+      "bolo de cenoura com cobertura",
+      "Cenoura, crua",
+    );
+    expect(falsePositiveScore).toBeLessThan(0.55);
+
+    // Alias exact match yields 1.0
+    expect(scoreFoodMatchRelevance("frango na airfryer", "Frango, peito, grelhado", ["frango na airfryer"])).toBe(1);
   });
 });

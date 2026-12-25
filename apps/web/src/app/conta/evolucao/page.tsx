@@ -2,8 +2,10 @@ import { Flame, Activity, HeartPulse, Target, Scale, CalendarCheck2 } from "luci
 import { PatientShell } from "@/components/patient-shell";
 import { SimpleLineChart } from "@/components/evolution-charts";
 import { ProgressRing } from "@/components/visual-rings";
+import { BiaCompositionPanel } from "@/components/bia-composition-panel";
 import { requirePatient } from "@/lib/session";
 import { prisma } from "@apnutri/db";
+import { deriveBiaCompositionSummary, type BiologicalSex } from "@apnutri/nutrition";
 
 export default async function EvolucaoPage() {
   const session = await requirePatient();
@@ -11,7 +13,7 @@ export default async function EvolucaoPage() {
   const thirtyDaysAgo = new Date(now.getTime() - 29 * 86400_000);
   thirtyDaysAgo.setHours(0, 0, 0, 0);
 
-  const [measurements, logs30d, goals] = await Promise.all([
+  const [measurements, logs30d, goals, patientUser] = await Promise.all([
     prisma.measurement.findMany({
       where: { patientId: session.user.id },
       orderBy: { recordedAt: "asc" },
@@ -24,6 +26,10 @@ export default async function EvolucaoPage() {
     prisma.goal.findMany({
       where: { patientId: session.user.id },
       orderBy: { createdAt: "desc" },
+    }),
+    prisma.user.findUnique({
+      where: { id: session.user.id },
+      select: { dateOfBirth: true, profile: { select: { biologicalSex: true } } },
     }),
   ]);
 
@@ -61,6 +67,28 @@ export default async function EvolucaoPage() {
   const uniqueActiveDays = dayCounts.size;
   const consistencyPct = Math.round((uniqueActiveDays / 30) * 100);
   const latest = measurements[measurements.length - 1];
+  const ageYears = patientUser?.dateOfBirth
+    ? Math.max(18, Math.floor((Date.now() - patientUser.dateOfBirth.getTime()) / (365.25 * 86400_000)))
+    : 30;
+  const biologicalSex: BiologicalSex = patientUser?.profile?.biologicalSex === "MALE" ? "MALE" : "FEMALE";
+  const latestBiaSummary =
+    latest?.weightKg && (latest.bodyFatPct != null || latest.resistanceOhm != null)
+      ? deriveBiaCompositionSummary({
+          weightKg: latest.weightKg,
+          heightCm: latest.heightCm,
+          ageYears,
+          sex: biologicalSex,
+          resistanceOhm: latest.resistanceOhm,
+          bodyFatPct: latest.bodyFatPct,
+          fatMassKg: latest.fatMassKg,
+          leanMassKg: latest.leanMassKg,
+          skeletalMuscleKg: latest.skeletalMuscleKg,
+          totalBodyWaterL: latest.totalBodyWaterL,
+          visceralFatLevel: latest.visceralFatLevel,
+          boneMassKg: latest.boneMassKg,
+          bmrDeviceKcal: latest.bmrDeviceKcal,
+        })
+      : null;
   const firstWeight = measurements.find((m) => m.weightKg != null)?.weightKg ?? null;
   const weightDelta =
     latest?.weightKg != null && firstWeight != null && measurements.length > 1
@@ -84,8 +112,8 @@ export default async function EvolucaoPage() {
             className="pointer-events-none absolute -right-12 -top-12 h-32 w-32 rounded-full bg-[var(--brand)]/10 blur-2xl"
           />
 
-          <div className="relative flex items-center justify-between gap-4">
-            <div className="space-y-1">
+          <div className="relative flex items-center justify-between gap-3 sm:gap-4">
+            <div className="min-w-0 flex-1 space-y-1">
               <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[var(--brand)]">
                 <Flame className="h-3.5 w-3.5" />
                 <span>Constância nos últimos 30 dias</span>
@@ -139,7 +167,7 @@ export default async function EvolucaoPage() {
                 );
               })}
             </div>
-            <div className="flex items-center justify-between text-[10px] text-[var(--muted)]">
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[10px] text-[var(--muted)]">
               <span className="inline-flex items-center gap-1">
                 <CalendarCheck2 className="h-3 w-3" /> 30 dias atrás
               </span>
@@ -201,6 +229,14 @@ export default async function EvolucaoPage() {
           </div>
         </div>
 
+        {/* Body Composition Breakdown (BIA) */}
+        {latestBiaSummary?.indicators && latestBiaSummary.indicators.length > 0 && (
+          <BiaCompositionPanel
+            composition={latestBiaSummary}
+            title="Análise de bioimpedância (última avaliação)"
+          />
+        )}
+
         {/* Smooth Evolution Charts */}
         <div className="grid gap-3.5 md:grid-cols-2">
           <SimpleLineChart title="Peso corporal" unit="kg" points={toPoints((m) => m.weightKg)} />
@@ -221,9 +257,11 @@ export default async function EvolucaoPage() {
             </div>
             <ul className="divide-y divide-[color-mix(in_oklab,var(--ink)_6%,transparent)] text-sm">
               {goals.map((g) => (
-                <li key={g.id} className="flex items-center justify-between gap-3 py-3 first:pt-0 last:pb-0">
-                  <span className="font-medium text-[var(--ink)]">{g.title}</span>
-                  <span className="shrink-0 rounded-full bg-[color-mix(in_oklab,var(--brand)_10%,var(--surface))] px-2.5 py-0.5 text-xs font-semibold text-[var(--brand)]">
+                <li key={g.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 py-3 first:pt-0 last:pb-0">
+                  <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere] font-medium leading-snug text-[var(--ink)]">
+                    {g.title}
+                  </span>
+                  <span className="max-w-full break-words rounded-full bg-[color-mix(in_oklab,var(--brand)_10%,var(--surface))] px-2.5 py-0.5 text-xs font-semibold text-[var(--brand)]">
                     {g.target || g.status}
                   </span>
                 </li>

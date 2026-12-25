@@ -1,38 +1,98 @@
 import Link from "next/link";
-import { Trophy, Users, Check, HeartHandshake, ChefHat, ChevronRight } from "lucide-react";
+import { Trophy, Users, Check, ChefHat, ChevronRight, ShoppingBag, Star, Ticket } from "lucide-react";
 import { PatientShell } from "@/components/patient-shell";
-import { CHALLENGE_KIND_LABELS, getInitials } from "@/lib/admin-labels";
+import { OptimizedImage } from "@/components/optimized-image";
+import { CHALLENGE_KIND_LABELS } from "@/lib/admin-labels";
+import { RECOMMENDATION_CATEGORY_MAP, type RecommendationCategoryKey } from "@/lib/vitrine";
 import { requirePatient } from "@/lib/session";
 import { prisma } from "@apnutri/db";
-import { checkInChallenge, joinChallenge, toggleCommunityReaction } from "@/app/conta/actions";
-import { CommunityOptInForm, ShareAchievementButton } from "./ui";
+import { checkInChallenge, joinChallenge } from "@/app/conta/actions";
+import {
+  CommunityOptInForm,
+  CommunityWall,
+  ShareAchievementButton,
+  type SerializedCommunityPost,
+} from "./ui";
+
+const INITIAL_POSTS_LIMIT = 20;
 
 export default async function ComunidadePage() {
   const session = await requirePatient();
-  const [profile, challenges, posts] = await Promise.all([
-    prisma.patientProfile.findUnique({ where: { userId: session.user.id } }),
+  const [profile, challenges, rawPosts, vitrinePreview] = await Promise.all([
+    prisma.patientProfile.findUnique({
+      where: { userId: session.user.id },
+      select: { communityOptIn: true, communityAlias: true },
+    }),
     prisma.challenge.findMany({
       where: { active: true },
-      include: { participations: true },
+      select: {
+        id: true,
+        title: true,
+        description: true,
+        kind: true,
+        targetValue: true,
+        unit: true,
+        _count: { select: { participations: true } },
+        participations: {
+          where: { patientId: session.user.id },
+          select: { id: true, progress: true, streakDays: true },
+          take: 1,
+        },
+      },
       orderBy: { createdAt: "desc" },
     }),
     prisma.communityPost.findMany({
       where: { hidden: false },
-      include: {
+      select: {
+        id: true,
+        body: true,
+        photoPath: true,
+        createdAt: true,
         patient: {
           select: {
-            id: true,
             name: true,
-            profile: { select: { communityAlias: true, communityOptIn: true } },
+            profile: { select: { communityAlias: true } },
           },
         },
-        challenge: true,
-        reactions: true,
+        _count: { select: { reactions: true } },
+        reactions: {
+          where: { userId: session.user.id },
+          select: { id: true },
+        },
       },
-      orderBy: { createdAt: "desc" },
-      take: 30,
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      take: INITIAL_POSTS_LIMIT + 1,
+    }),
+    prisma.recommendationItem.findMany({
+      where: { published: true, archived: false },
+      select: {
+        id: true,
+        title: true,
+        brand: true,
+        category: true,
+        coverPath: true,
+        couponCode: true,
+        priceHint: true,
+        featured: true,
+      },
+      orderBy: [{ featured: "desc" }, { sortOrder: "asc" }, { createdAt: "desc" }],
+      take: 6,
     }),
   ]);
+
+  const hasMore = rawPosts.length > INITIAL_POSTS_LIMIT;
+  const pagePosts = hasMore ? rawPosts.slice(0, INITIAL_POSTS_LIMIT) : rawPosts;
+  const initialNextCursor = hasMore ? pagePosts[pagePosts.length - 1]?.id ?? null : null;
+
+  const serializedPosts: SerializedCommunityPost[] = pagePosts.map((p) => ({
+    id: p.id,
+    body: p.body,
+    photoPath: p.photoPath || null,
+    createdAtLabel: p.createdAt.toLocaleDateString("pt-BR"),
+    alias: p.patient.profile?.communityAlias || p.patient.name.split(" ")[0],
+    reacted: p.reactions.length > 0,
+    reactionsCount: p._count.reactions,
+  }));
 
   const optIn = Boolean(profile?.communityOptIn);
 
@@ -46,26 +106,113 @@ export default async function ComunidadePage() {
           </p>
         </div>
 
-        {/* Visual cross-link to Daily Dish Menu & Feed */}
-        <Link
-          href="/conta/feed"
-          className="card card-interactive flex items-center justify-between gap-3 bg-gradient-to-r from-[color-mix(in_oklab,var(--brand)_10%,var(--surface))] to-[var(--surface)] p-4"
-        >
-          <div className="flex min-w-0 items-center gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--brand)] text-white shadow-xs">
-              <ChefHat className="h-5 w-5" />
+        {/* Visual cross-links to Daily Dish Menu & Supplements Showcase */}
+        <div className="grid gap-3 md:grid-cols-2">
+          <Link
+            href="/conta/feed"
+            className="card card-interactive flex items-center justify-between gap-3 bg-gradient-to-r from-[color-mix(in_oklab,var(--brand)_10%,var(--surface))] to-[var(--surface)] p-4"
+          >
+            <div className="flex min-w-0 items-center gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--brand)] text-white shadow-xs">
+                <ChefHat className="h-5 w-5" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="font-heading break-words text-lg leading-tight text-[var(--ink)]">
+                  Cardápio & Feed de Pratos
+                </p>
+                <p className="line-clamp-2 text-xs leading-snug text-[var(--muted)]">
+                  Sugestões visuais para cada refeição com ficha nutricional
+                </p>
+              </div>
             </div>
-            <div className="min-w-0">
-              <p className="font-heading text-lg leading-tight text-[var(--ink)]">
-                Cardápio & Feed de Pratos de Hoje
-              </p>
-              <p className="truncate text-xs text-[var(--muted)]">
-                Veja sugestões visuais para cada refeição com ficha nutricional completa
-              </p>
+            <ChevronRight className="h-5 w-5 shrink-0 text-[var(--brand)]" />
+          </Link>
+
+          <Link
+            href="/conta/vitrine"
+            className="card card-interactive flex items-center justify-between gap-3 bg-gradient-to-r from-[color-mix(in_oklab,var(--accent)_12%,var(--surface))] to-[var(--surface)] p-4"
+          >
+            <div className="flex min-w-0 items-center gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--accent)] text-white shadow-xs">
+                <ShoppingBag className="h-5 w-5" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="font-heading break-words text-lg leading-tight text-[var(--ink)]">
+                  Vitrine & Indicações
+                </p>
+                <p className="line-clamp-2 text-xs leading-snug text-[var(--muted)]">
+                  Suplementos, medicamentos e produtos selecionados pela nutri
+                </p>
+              </div>
             </div>
-          </div>
-          <ChevronRight className="h-5 w-5 shrink-0 text-[var(--brand)]" />
-        </Link>
+            <ChevronRight className="h-5 w-5 shrink-0 text-[var(--accent)]" />
+          </Link>
+        </div>
+
+        {/* Visual Vitrine Preview Strip inside Comunidade */}
+        {vitrinePreview.length > 0 && (
+          <section className="space-y-2.5">
+            <div className="flex items-center justify-between gap-2 px-0.5">
+              <p className="text-xs font-bold uppercase tracking-wider text-[var(--muted)]">
+                Indicações da nutricionista
+              </p>
+              <Link href="/conta/vitrine" className="shrink-0 text-xs font-semibold text-[var(--brand)] hover:underline">
+                Abrir vitrine
+              </Link>
+            </div>
+            <div className="no-scrollbar flex gap-3 overflow-x-auto pb-1">
+              {vitrinePreview.map((item) => {
+                const meta = RECOMMENDATION_CATEGORY_MAP[item.category as RecommendationCategoryKey];
+                return (
+                  <Link
+                    key={item.id}
+                    href={`/conta/vitrine?item=${item.id}`}
+                    className="card card-interactive w-48 shrink-0 overflow-hidden sm:w-52"
+                  >
+                    <div className="relative aspect-[4/3] w-full bg-[var(--paper)]">
+                      {item.coverPath ? (
+                        <OptimizedImage
+                          src={item.coverPath}
+                          alt={item.title}
+                          width={400}
+                          fit="cover"
+                          className="h-full w-full"
+                        />
+                      ) : (
+                        <div
+                          className={`flex h-full w-full items-center justify-center bg-gradient-to-br ${meta.gradientClass}`}
+                        >
+                          <ShoppingBag className="h-7 w-7 text-[var(--brand)]/70" />
+                        </div>
+                      )}
+                      <span className="glass-badge pointer-events-none absolute left-2 top-2 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold">
+                        {item.featured && <Star className="h-2.5 w-2.5 fill-amber-300 text-amber-300" />}
+                        {meta.shortLabel}
+                      </span>
+                      {item.couponCode && (
+                        <span className="glass-badge pointer-events-none absolute bottom-2 left-2 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold">
+                          <Ticket className="h-2.5 w-2.5 text-amber-300" />
+                          {item.couponCode}
+                        </span>
+                      )}
+                    </div>
+                    <div className="space-y-0.5 px-3 py-2.5">
+                      {item.brand && (
+                        <p className="truncate text-[10px] font-bold uppercase tracking-wider text-[var(--brand)]">
+                          {item.brand}
+                        </p>
+                      )}
+                      <p className="line-clamp-1 text-xs font-semibold text-[var(--ink)]">{item.title}</p>
+                      <p className="truncate text-[11px] text-[var(--muted)]">
+                        {item.priceHint || "Toque para ver detalhes"}
+                      </p>
+                    </div>
+                  </Link>
+                );
+              })}
+            </div>
+          </section>
+        )}
 
         {/* Active challenges */}
         {challenges.length > 0 && (
@@ -73,29 +220,33 @@ export default async function ComunidadePage() {
             <p className="text-xs font-bold uppercase tracking-wider text-[var(--muted)]">Desafios ativos</p>
             <div className="grid gap-3.5 md:grid-cols-2">
               {challenges.map((c) => {
-                const mine = c.participations.find((p) => p.patientId === session.user.id);
+                const mine = c.participations[0];
                 const pct = mine ? Math.min(100, Math.round((mine.progress / Math.max(1, c.targetValue)) * 100)) : 0;
                 return (
                   <div key={c.id} className="card p-4 sm:p-5 space-y-3">
                     <div className="flex items-start justify-between gap-2">
-                      <div className="flex items-center gap-2.5">
+                      <div className="flex min-w-0 flex-1 items-center gap-2.5">
                         <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[color-mix(in_oklab,var(--accent)_14%,transparent)] text-[var(--accent)]">
                           <Trophy className="h-5 w-5" />
                         </div>
-                        <div>
+                        <div className="min-w-0 flex-1">
                           <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--accent)]">
                             {CHALLENGE_KIND_LABELS[c.kind] || c.kind}
                           </p>
-                          <h2 className="font-heading text-lg leading-snug text-[var(--ink)]">{c.title}</h2>
+                          <h2 className="font-heading break-words [overflow-wrap:anywhere] text-lg leading-snug text-[var(--ink)]">
+                            {c.title}
+                          </h2>
                         </div>
                       </div>
                       <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--paper)] px-2.5 py-1 text-[11px] font-medium text-[var(--muted)]">
                         <Users className="h-3 w-3" />
-                        {c.participations.length}
+                        {c._count.participations}
                       </span>
                     </div>
 
-                    <p className="text-xs leading-relaxed text-[var(--muted)]">{c.description}</p>
+                    <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-xs leading-relaxed text-[var(--muted)]">
+                      {c.description}
+                    </p>
 
                     {mine ? (
                       <div className="space-y-2.5 pt-1">
@@ -145,39 +296,10 @@ export default async function ComunidadePage() {
             <CommunityOptInForm defaultAlias={profile?.communityAlias || ""} />
           )}
 
-          <div className="space-y-3 pt-1">
-            {posts.map((p) => {
-              const reacted = p.reactions.some((r) => r.userId === session.user.id);
-              const alias = p.patient.profile?.communityAlias || p.patient.name.split(" ")[0];
-              return (
-                <div
-                  key={p.id}
-                  className="rounded-2xl border border-[color-mix(in_oklab,var(--ink)_8%,transparent)] bg-white p-4 space-y-2.5"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[color-mix(in_oklab,var(--brand)_12%,transparent)] text-[11px] font-bold text-[var(--brand)]">
-                        {getInitials(alias)}
-                      </span>
-                      <strong className="text-xs text-[var(--ink)]">{alias}</strong>
-                    </div>
-                    <span className="text-[11px] text-[var(--muted)]">{p.createdAt.toLocaleDateString("pt-BR")}</span>
-                  </div>
-                  <p className="text-sm leading-relaxed text-[var(--ink)]">{p.body}</p>
-                  <form action={toggleCommunityReaction}>
-                    <input type="hidden" name="postId" value={p.id} />
-                    <button type="submit" className={`btn btn-sm ${reacted ? "btn-primary" : "btn-ghost"}`}>
-                      <HeartHandshake className="h-3.5 w-3.5" />
-                      <span>Apoiar ({p.reactions.length})</span>
-                    </button>
-                  </form>
-                </div>
-              );
-            })}
-            {posts.length === 0 && (
-              <p className="py-4 text-center text-sm text-[var(--muted)]">Seja o primeiro a compartilhar uma conquista!</p>
-            )}
-          </div>
+          <CommunityWall
+            initialPosts={serializedPosts}
+            initialNextCursor={initialNextCursor}
+          />
         </section>
       </div>
     </PatientShell>

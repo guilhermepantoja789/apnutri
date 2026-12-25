@@ -6,7 +6,7 @@
 }
 
 :80 {
-	encode gzip zstd
+	encode zstd gzip
 
 	request_body {
 		max_size 15MB
@@ -30,6 +30,9 @@
 	@health path /api/health
 	header @health Cache-Control "no-store"
 
+	@nextStatic path /_next/static/*
+	header @nextStatic Cache-Control "public, max-age=31536000, immutable"
+
 	# Only public brand assets (clinic logo) may be served statically.
 	# All clinical uploads (plans, BIA reports, meals, proofs, chat audio/media) are served via authenticated /api/files.
 	handle_path /uploads/brand/* {
@@ -45,5 +48,9 @@
 
 	reverse_proxy app:3000 {
 		flush_interval -1
+		transport http {
+			keepalive 90s
+			keepalive_idle_conns 32
+		}
 	}
 }

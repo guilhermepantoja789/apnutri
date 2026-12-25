@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useState, useTransition } from "react";
 import {
   Bell,
   Bookmark,
@@ -18,6 +18,7 @@ import {
   Pin,
   PlayCircle,
   PlusCircle,
+  RotateCcw,
   SendHorizontal,
   Sparkles,
   Sun,
@@ -28,6 +29,7 @@ import {
 import {
   addFeedComment,
   logRecommendedDishToDiary,
+  removeDiaryEntries,
   toggleFeedBookmark,
   toggleFeedReaction,
 } from "@/app/conta/actions";
@@ -177,22 +179,25 @@ export function FeedCommentsToggle({
       {open && (
         <div className="space-y-2 pt-1">
           {comments.map((c) => (
-            <div key={c.id} className="rounded-2xl bg-[var(--paper)]/75 px-3.5 py-2.5 text-xs leading-relaxed">
+            <div
+              key={c.id}
+              className="rounded-2xl bg-[var(--paper)]/75 px-3.5 py-2.5 text-xs leading-relaxed break-words [overflow-wrap:anywhere]"
+            >
               <strong className="text-[var(--ink)]">{c.authorLabel}</strong>{" "}
-              <span className="text-[var(--ink)]/85">{c.body}</span>
+              <span className="whitespace-pre-wrap text-[var(--ink)]/85">{c.body}</span>
             </div>
           ))}
           <form action={addFeedComment} className="flex items-center gap-2 pt-1">
             <input type="hidden" name="postId" value={postId} />
             <input
-              className="input !min-h-[42px] !rounded-full !bg-[var(--paper)]/70 !px-4"
+              className="input !min-h-[42px] min-w-0 flex-1 !rounded-full !bg-[var(--paper)]/70 !px-3.5 sm:!px-4"
               name="body"
               placeholder="Escreva um comentário ou dúvida…"
               required
             />
             <button
               type="submit"
-              className="btn-icon shrink-0 bg-[var(--brand)] text-white"
+              className="btn-icon !h-10 !w-10 shrink-0 bg-[var(--brand)] text-white sm:!h-11 sm:!w-11"
               aria-label="Enviar comentário"
             >
               <SendHorizontal className="h-4 w-4" />
@@ -323,19 +328,33 @@ function DishHeroVisual({
   );
 }
 
+const GENERAL_PAGE_STEP = 12;
+
 export function PatientFeedHub({
-  posts,
+  posts: initialPosts,
+  initialNextCursor = null,
   todayDateKey,
   currentMealSlot,
   initialSlot,
   initialDishId,
 }: {
   posts: SerializedFeedPost[];
+  initialNextCursor?: string | null;
   todayDateKey: string;
   currentMealSlot: MealSlotKey;
   initialSlot?: MealSlotKey;
   initialDishId?: string;
 }) {
+  const [posts, setPosts] = useState<SerializedFeedPost[]>(initialPosts);
+  const [nextCursor, setNextCursor] = useState<string | null>(initialNextCursor);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [visibleCount, setVisibleCount] = useState(GENERAL_PAGE_STEP);
+
+  useEffect(() => {
+    setPosts(initialPosts);
+    setNextCursor(initialNextCursor);
+  }, [initialPosts, initialNextCursor]);
+
   const dishPosts = useMemo(() => posts.filter((p) => p.kind === "DISH"), [posts]);
   const generalPosts = useMemo(() => posts.filter((p) => p.kind !== "DISH"), [posts]);
   const dailyMenu = useMemo(
@@ -358,7 +377,13 @@ export function PatientFeedHub({
     return null;
   });
   const [generalFilter, setGeneralFilter] = useState<GeneralFilter>("ALL");
-  const [diaryToast, setDiaryToast] = useState<{ ok: boolean; text: string } | null>(null);
+  const [diaryToast, setDiaryToast] = useState<{
+    ok: boolean;
+    text: string;
+    undoEntryId?: string;
+    dishId?: string;
+  } | null>(null);
+  const [loggedEntryByDish, setLoggedEntryByDish] = useState<Record<string, string>>({});
   const [loggingDishId, setLoggingDishId] = useState<string | null>(null);
   const [, startTransition] = useTransition();
 
@@ -398,13 +423,73 @@ export function PatientFeedHub({
     return generalPosts.filter((p) => p.kind === generalFilter);
   }, [generalPosts, posts, generalFilter]);
 
+  const renderedGeneralPosts = useMemo(
+    () => visibleGeneralPosts.slice(0, visibleCount),
+    [visibleGeneralPosts, visibleCount],
+  );
+  const hasMoreClientItems = visibleGeneralPosts.length > renderedGeneralPosts.length;
+  const canLoadMoreFeed = hasMoreClientItems || Boolean(nextCursor);
+
+  async function handleLoadMorePosts() {
+    if (hasMoreClientItems) {
+      setVisibleCount((prev) => prev + GENERAL_PAGE_STEP);
+      return;
+    }
+    if (!nextCursor || loadingMore) return;
+    setLoadingMore(true);
+    try {
+      const res = await fetch(`/api/feed?cursor=${encodeURIComponent(nextCursor)}&limit=20`);
+      if (!res.ok) return;
+      const data = await res.json();
+      const incoming: SerializedFeedPost[] = data.posts || [];
+      setPosts((prev) => {
+        const seen = new Set(prev.map((item) => item.id));
+        return [...prev, ...incoming.filter((item) => !seen.has(item.id))];
+      });
+      setNextCursor(data.nextCursor ?? null);
+      setVisibleCount((prev) => prev + GENERAL_PAGE_STEP);
+    } finally {
+      setLoadingMore(false);
+    }
+  }
+
   function handleLogDishToDiary(dish: SerializedFeedPost) {
+    const existingEntryId = loggedEntryByDish[dish.id];
+    if (existingEntryId) {
+      handleUndoDishLog(existingEntryId, dish.id);
+      return;
+    }
     vibrateLight(10);
     setLoggingDishId(dish.id);
     setDiaryToast(null);
     startTransition(async () => {
       const res = await logRecommendedDishToDiary(dish.id);
       setLoggingDishId(null);
+      if (res.ok && res.entryId) {
+        setLoggedEntryByDish((prev) => ({ ...prev, [dish.id]: res.entryId! }));
+      }
+      setDiaryToast({
+        ok: res.ok,
+        text: res.message,
+        undoEntryId: res.entryId,
+        dishId: dish.id,
+      });
+    });
+  }
+
+  function handleUndoDishLog(entryId: string, dishId?: string) {
+    vibrateLight(10);
+    if (dishId) setLoggingDishId(dishId);
+    startTransition(async () => {
+      const res = await removeDiaryEntries([entryId]);
+      if (dishId) setLoggingDishId(null);
+      if (res.ok && dishId) {
+        setLoggedEntryByDish((prev) => {
+          const next = { ...prev };
+          delete next[dishId];
+          return next;
+        });
+      }
       setDiaryToast({ ok: res.ok, text: res.message });
     });
   }
@@ -428,20 +513,36 @@ export function PatientFeedHub({
       {diaryToast && (
         <div
           role="status"
-          className={`flex flex-wrap items-center justify-between gap-2 rounded-2xl border px-4 py-3 text-xs font-semibold ${
+          className={`flex flex-wrap items-center justify-between gap-2 rounded-2xl border px-3.5 py-3 text-xs font-semibold sm:px-4 ${
             diaryToast.ok
               ? "border-emerald-200 bg-emerald-50 text-emerald-900"
               : "border-rose-200 bg-rose-50 text-rose-900"
           }`}
         >
-          <span className="inline-flex items-center gap-1.5">
-            {diaryToast.ok ? <Check className="h-4 w-4 text-emerald-600" /> : <Info className="h-4 w-4" />}
-            {diaryToast.text}
+          <span className="inline-flex min-w-0 flex-1 items-start gap-1.5 break-words [overflow-wrap:anywhere] leading-relaxed">
+            {diaryToast.ok ? (
+              <Check className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+            ) : (
+              <Info className="mt-0.5 h-4 w-4 shrink-0" />
+            )}
+            <span>{diaryToast.text}</span>
           </span>
           {diaryToast.ok && (
-            <Link href="/conta/diario" className="underline hover:opacity-80">
-              Abrir meu diário
-            </Link>
+            <div className="flex shrink-0 items-center gap-3">
+              {diaryToast.undoEntryId && (
+                <button
+                  type="button"
+                  onClick={() => handleUndoDishLog(diaryToast.undoEntryId!, diaryToast.dishId)}
+                  className="inline-flex items-center gap-1 font-bold text-rose-700 underline hover:opacity-80"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  Desfazer
+                </button>
+              )}
+              <Link href="/conta/diario" className="underline hover:opacity-80">
+                Abrir meu diário
+              </Link>
+            </div>
           )}
         </div>
       )}
@@ -582,7 +683,7 @@ export function PatientFeedHub({
                               </button>
                             )}
                           </div>
-                          <h3 className="font-heading text-xl leading-snug text-[var(--ink)]">
+                          <h3 className="font-heading break-words [overflow-wrap:anywhere] text-xl leading-snug text-[var(--ink)]">
                             {dish.title}
                           </h3>
                           {dish.proteinG != null || dish.carbsG != null || dish.fatG != null ? (
@@ -594,7 +695,7 @@ export function PatientFeedHub({
                           ) : null}
                         </div>
 
-                        <div className="flex items-center gap-2 pt-1">
+                        <div className="flex flex-wrap items-center gap-2 pt-1">
                           <button
                             type="button"
                             onClick={() => setSelectedDishId(dish.id)}
@@ -606,15 +707,25 @@ export function PatientFeedHub({
                             type="button"
                             disabled={loggingDishId === dish.id}
                             onClick={() => handleLogDishToDiary(dish)}
-                            className="btn btn-outline btn-sm"
-                            title="Registrar no diário de hoje"
+                            className={`btn btn-sm ${
+                              loggedEntryByDish[dish.id]
+                                ? "border border-emerald-200 bg-emerald-50 text-emerald-800 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700"
+                                : "btn-outline"
+                            }`}
+                            title={
+                              loggedEntryByDish[dish.id]
+                                ? "Toque para excluir este registro do diário"
+                                : "Registrar no diário de hoje"
+                            }
                           >
                             {loggingDishId === dish.id ? (
                               <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : loggedEntryByDish[dish.id] ? (
+                              <RotateCcw className="h-3.5 w-3.5" />
                             ) : (
                               <PlusCircle className="h-3.5 w-3.5" />
                             )}
-                            Diário
+                            {loggedEntryByDish[dish.id] ? "Desfazer" : "Diário"}
                           </button>
                         </div>
                       </div>
@@ -655,7 +766,7 @@ export function PatientFeedHub({
                               </span>
                             )}
                           </div>
-                          <h3 className="font-heading text-2xl sm:text-3xl leading-tight text-[var(--ink)]">
+                          <h3 className="font-heading break-words [overflow-wrap:anywhere] text-2xl sm:text-3xl leading-tight text-[var(--ink)]">
                             {dish.title}
                           </h3>
                           {dish.authorName && (
@@ -727,25 +838,27 @@ export function PatientFeedHub({
                       )}
 
                       {/* Clinical tip / description */}
-                      <p className="line-clamp-3 whitespace-pre-wrap text-sm leading-relaxed text-[var(--ink)]/90">
+                      <p className="line-clamp-3 whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-sm leading-relaxed text-[var(--ink)]/90">
                         {dish.bodyMd}
                       </p>
 
                       {/* Ingredient visual strip preview */}
                       {dish.ingredients.length > 0 && (
-                        <div className="flex items-center justify-between gap-3 rounded-2xl bg-[var(--paper)]/55 px-3.5 py-2.5">
-                          <div className="flex items-center gap-3 min-w-0">
-                            <FoodCollageStrip
-                              items={dish.ingredients.map((i) => ({
-                                id: i.id,
-                                name: i.label,
-                                imagePath: i.foodImagePath,
-                                category: i.foodCategory,
-                              }))}
-                              max={4}
-                              size="xs"
-                            />
-                            <p className="truncate text-xs font-medium text-[var(--ink)]">
+                        <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl bg-[var(--paper)]/55 px-3 py-2.5 sm:gap-3 sm:px-3.5">
+                          <div className="flex min-w-0 flex-1 items-center gap-2.5 sm:gap-3">
+                            <div className="shrink-0">
+                              <FoodCollageStrip
+                                items={dish.ingredients.map((i) => ({
+                                  id: i.id,
+                                  name: i.label,
+                                  imagePath: i.foodImagePath,
+                                  category: i.foodCategory,
+                                }))}
+                                max={4}
+                                size="xs"
+                              />
+                            </div>
+                            <p className="min-w-0 flex-1 truncate text-xs font-medium text-[var(--ink)]">
                               {dish.ingredients.length} ingrediente(s) com cálculo nutricional
                             </p>
                           </div>
@@ -777,14 +890,20 @@ export function PatientFeedHub({
                           type="button"
                           disabled={loggingDishId === dish.id}
                           onClick={() => handleLogDishToDiary(dish)}
-                          className="btn btn-outline btn-sm"
+                          className={`btn btn-sm ${
+                            loggedEntryByDish[dish.id]
+                              ? "border border-emerald-200 bg-emerald-50 text-emerald-800 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700"
+                              : "btn-outline"
+                          }`}
                         >
                           {loggingDishId === dish.id ? (
                             <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : loggedEntryByDish[dish.id] ? (
+                            <RotateCcw className="h-3.5 w-3.5" />
                           ) : (
                             <PlusCircle className="h-3.5 w-3.5" />
                           )}
-                          Registrar no diário
+                          {loggedEntryByDish[dish.id] ? "Registrado · Desfazer" : "Registrar no diário"}
                         </button>
 
                         <div className="flex items-center gap-1.5 sm:ml-auto">
@@ -849,7 +968,7 @@ export function PatientFeedHub({
                             compact
                           />
                           <div className="space-y-2 p-3.5">
-                            <h4 className="font-heading line-clamp-2 text-lg leading-snug text-[var(--ink)]">
+                            <h4 className="font-heading line-clamp-2 break-words [overflow-wrap:anywhere] text-lg leading-snug text-[var(--ink)]">
                               {alt.title}
                             </h4>
                             <div className="flex flex-wrap items-center gap-2 text-[11px] font-medium text-[var(--muted)] tabular-nums">
@@ -958,6 +1077,7 @@ export function PatientFeedHub({
                   onClick={() => {
                     vibrateLight(8);
                     setGeneralFilter(f.id);
+                    setVisibleCount(GENERAL_PAGE_STEP);
                   }}
                   className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-semibold transition active:scale-95 ${
                     active
@@ -995,7 +1115,7 @@ export function PatientFeedHub({
             </div>
           ) : (
             <div className="space-y-4">
-              {visibleGeneralPosts.map((p, idx) => {
+              {renderedGeneralPosts.map((p, idx) => {
                 const cfg = KIND_CONFIG[p.kind] || KIND_CONFIG.TIP;
                 const KindIcon = cfg.Icon;
                 const isDish = p.kind === "DISH";
@@ -1015,39 +1135,41 @@ export function PatientFeedHub({
                           caption={p.title}
                           className="h-full w-full"
                         />
-                        <div className="pointer-events-none absolute inset-x-0 top-0 flex items-center justify-between gap-2 p-3.5">
-                          <span className="glass-badge inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-semibold uppercase tracking-wide">
-                            {p.pinned && <Pin className="h-3 w-3" />}
-                            <KindIcon className="h-3 w-3" />
-                            {slotMeta ? slotMeta.label : cfg.label}
+                        <div className="pointer-events-none absolute inset-x-0 top-0 flex flex-wrap items-center justify-between gap-2 p-3 sm:p-3.5">
+                          <span className="glass-badge inline-flex max-w-full items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-semibold uppercase tracking-wide">
+                            {p.pinned && <Pin className="h-3 w-3 shrink-0" />}
+                            <KindIcon className="h-3 w-3 shrink-0" />
+                            <span className="truncate">{slotMeta ? slotMeta.label : cfg.label}</span>
                           </span>
-                          <span className="glass-badge rounded-full px-2.5 py-1 text-[11px] font-medium">
+                          <span className="glass-badge shrink-0 rounded-full px-2.5 py-1 text-[11px] font-medium">
                             {p.createdAtLabel}
                           </span>
                         </div>
                       </div>
                     ) : (
                       <div
-                        className={`bg-gradient-to-r ${cfg.stripClass} border-b border-[color-mix(in_oklab,var(--ink)_6%,transparent)] px-4 py-3 sm:px-6`}
+                        className={`bg-gradient-to-r ${cfg.stripClass} border-b border-[color-mix(in_oklab,var(--ink)_6%,transparent)] px-3.5 py-3 sm:px-6`}
                       >
-                        <div className="flex items-center justify-between gap-2 text-xs">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                           <span
-                            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-semibold uppercase tracking-wide ${cfg.pillClass}`}
+                            className={`inline-flex max-w-full items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-semibold uppercase tracking-wide ${cfg.pillClass}`}
                           >
-                            {p.pinned && <Pin className="h-3 w-3" />}
-                            <KindIcon className="h-3 w-3" />
-                            {slotMeta ? slotMeta.label : cfg.label}
+                            {p.pinned && <Pin className="h-3 w-3 shrink-0" />}
+                            <KindIcon className="h-3 w-3 shrink-0" />
+                            <span className="truncate">{slotMeta ? slotMeta.label : cfg.label}</span>
                           </span>
-                          <span className="text-[var(--muted)]">{p.createdAtLabel}</span>
+                          <span className="shrink-0 text-[var(--muted)]">{p.createdAtLabel}</span>
                         </div>
                       </div>
                     )}
 
                     <div className="space-y-3.5 p-4 sm:p-6">
-                      <div>
-                        <h3 className="font-heading text-2xl leading-snug text-[var(--ink)]">{p.title}</h3>
+                      <div className="min-w-0">
+                        <h3 className="font-heading break-words [overflow-wrap:anywhere] text-2xl leading-snug text-[var(--ink)]">
+                          {p.title}
+                        </h3>
                         {p.authorName && (
-                          <p className="mt-0.5 text-xs text-[var(--muted)]">Por {p.authorName}</p>
+                          <p className="mt-0.5 break-words text-xs text-[var(--muted)]">Por {p.authorName}</p>
                         )}
                       </div>
 
@@ -1069,7 +1191,7 @@ export function PatientFeedHub({
                         </div>
                       )}
 
-                      <p className="whitespace-pre-wrap text-sm leading-relaxed text-[var(--ink)]/90">
+                      <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-sm leading-relaxed text-[var(--ink)]/90">
                         {p.bodyMd}
                       </p>
 
@@ -1085,7 +1207,7 @@ export function PatientFeedHub({
                         </a>
                       )}
 
-                      <div className="flex items-center gap-2 border-t border-[color-mix(in_oklab,var(--ink)_7%,transparent)] pt-3">
+                      <div className="flex flex-wrap items-center gap-2 border-t border-[color-mix(in_oklab,var(--ink)_7%,transparent)] pt-3">
                         <form action={toggleFeedReaction}>
                           <input type="hidden" name="postId" value={p.id} />
                           <button
@@ -1113,6 +1235,19 @@ export function PatientFeedHub({
                   </article>
                 );
               })}
+              {canLoadMoreFeed && (
+                <div className="flex justify-center pt-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleLoadMorePosts()}
+                    disabled={loadingMore}
+                    className="btn btn-ghost btn-sm"
+                  >
+                    {loadingMore && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                    <span>{loadingMore ? "Carregando…" : "Carregar mais publicações"}</span>
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </section>
@@ -1177,8 +1312,8 @@ export function PatientFeedHub({
             </div>
 
             {/* Complete Nutrition Facts Panel */}
-            <div className="space-y-3.5 rounded-2xl border border-[color-mix(in_oklab,var(--ink)_10%,transparent)] bg-[var(--paper)]/60 p-4">
-              <div className="flex items-baseline justify-between gap-2">
+            <div className="space-y-3.5 rounded-2xl border border-[color-mix(in_oklab,var(--ink)_10%,transparent)] bg-[var(--paper)]/60 p-3.5 sm:p-4">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
                 <h4 className="font-heading text-lg text-[var(--ink)]">Informação Nutricional</h4>
                 <span className="text-[11px] font-medium text-[var(--muted)]">
                   Por porção{selectedDish.totalGrams ? ` (${Math.round(selectedDish.totalGrams)}g)` : ""}
@@ -1264,7 +1399,7 @@ export function PatientFeedHub({
                 </h4>
                 <div className="divide-y divide-[color-mix(in_oklab,var(--ink)_7%,transparent)] rounded-2xl border border-[color-mix(in_oklab,var(--ink)_8%,transparent)] bg-[var(--surface)]">
                   {selectedDish.ingredients.map((ing) => (
-                    <div key={ing.id} className="flex items-center gap-3 px-3.5 py-2.5 text-xs">
+                    <div key={ing.id} className="flex items-start gap-2.5 px-3 py-2.5 text-xs sm:items-center sm:gap-3 sm:px-3.5">
                       <FoodThumbnail
                         src={ing.foodImagePath}
                         alt={ing.label}
@@ -1272,8 +1407,8 @@ export function PatientFeedHub({
                         size="xs"
                       />
                       <div className="min-w-0 flex-1">
-                        <p className="font-semibold text-[var(--ink)]">{ing.label}</p>
-                        <p className="text-[11px] text-[var(--muted)]">
+                        <p className="break-words font-semibold leading-snug text-[var(--ink)]">{ing.label}</p>
+                        <p className="mt-0.5 break-words text-[11px] leading-snug text-[var(--muted)]">
                           {ing.measureLabel
                             ? `${ing.quantity} × ${ing.measureLabel} (${Math.round(ing.grams)}g)`
                             : `${Math.round(ing.grams)}g`}
@@ -1294,7 +1429,7 @@ export function PatientFeedHub({
             {/* Preparation & Tip */}
             <div className="space-y-2">
               <h4 className="font-heading text-lg text-[var(--ink)]">Preparo & orientação da nutri</h4>
-              <p className="whitespace-pre-wrap text-sm leading-relaxed text-[var(--ink)]/90">
+              <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-sm leading-relaxed text-[var(--ink)]/90">
                 {selectedDish.bodyMd}
               </p>
             </div>
@@ -1330,14 +1465,22 @@ export function PatientFeedHub({
                 type="button"
                 disabled={loggingDishId === selectedDish.id}
                 onClick={() => handleLogDishToDiary(selectedDish)}
-                className="btn btn-primary btn-sm flex-1"
+                className={`btn btn-sm flex-1 ${
+                  loggedEntryByDish[selectedDish.id]
+                    ? "border border-emerald-200 bg-emerald-50 text-emerald-800 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700"
+                    : "btn-primary"
+                }`}
               >
                 {loggingDishId === selectedDish.id ? (
                   <Loader2 className="h-4 w-4 animate-spin" />
+                ) : loggedEntryByDish[selectedDish.id] ? (
+                  <RotateCcw className="h-4 w-4" />
                 ) : (
                   <PlusCircle className="h-4 w-4" />
                 )}
-                Registrar no diário de hoje
+                {loggedEntryByDish[selectedDish.id]
+                  ? "Registrado · Desfazer registro"
+                  : "Registrar no diário de hoje"}
               </button>
 
               <form action={toggleFeedReaction}>

@@ -3,6 +3,7 @@ import { getAuthenticatedApiUser } from "@/lib/session";
 import { isStaffRole } from "@/lib/admin-labels";
 import { normalizeSearch, prisma } from "@apnutri/db";
 import { deleteUploadFile } from "@/lib/uploads";
+import { invalidateFoodSearchCaches } from "@/lib/cache";
 import { z } from "zod";
 
 const UpdateFoodSchema = z.object({
@@ -17,6 +18,8 @@ const UpdateFoodSchema = z.object({
   fatG: z.number().nonnegative().optional(),
   fiberG: z.number().nonnegative().optional(),
   sodiumMg: z.number().nonnegative().optional().nullable(),
+  verified: z.boolean().optional(),
+  priority: z.number().int().min(1).max(200).optional(),
   active: z.boolean().optional(),
   measures: z
     .array(
@@ -84,6 +87,8 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ id: s
         ...(d.fatG !== undefined ? { fatG: d.fatG } : {}),
         ...(d.fiberG !== undefined ? { fiberG: d.fiberG } : {}),
         ...(d.sodiumMg !== undefined ? { sodiumMg: d.sodiumMg } : {}),
+        ...(d.verified !== undefined ? { verified: d.verified } : {}),
+        ...(d.priority !== undefined ? { priority: d.priority } : {}),
         ...(d.active !== undefined ? { active: d.active } : {}),
       },
     });
@@ -131,6 +136,7 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ id: s
     });
   });
 
+  await invalidateFoodSearchCaches();
   return NextResponse.json({ food: updated });
 }
 
@@ -152,10 +158,12 @@ export async function DELETE(_req: NextRequest, context: { params: Promise<{ id:
 
   if (itemCount > 0 || subCount > 0 || logCount > 0) {
     await prisma.food.update({ where: { id }, data: { active: false } });
+    await invalidateFoodSearchCaches();
     return NextResponse.json({ ok: true, softDeleted: true });
   }
 
   await prisma.food.delete({ where: { id } });
   await deleteUploadFile(existing.imagePath, "foods");
+  await invalidateFoodSearchCaches();
   return NextResponse.json({ ok: true, softDeleted: false });
 }

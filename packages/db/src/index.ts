@@ -1,4 +1,4 @@
-export { prisma } from "./client";
+export { prisma, buildPooledDatabaseUrl, getSlowQueryThresholdMs } from "./client";
 export * from "@prisma/client";
 export * from "./scheduling";
 export * from "./pix";

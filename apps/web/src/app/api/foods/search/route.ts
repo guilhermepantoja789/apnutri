@@ -1,7 +1,15 @@
+import { createHash } from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedApiUser } from "@/lib/session";
-import { FoodSource, searchFoods, searchOpenFoodFactsBrazil, searchUsdaFoodData } from "@apnutri/db";
+import {
+  FoodSource,
+  normalizeSearch,
+  searchFoods,
+  searchOpenFoodFactsBrazil,
+  searchUsdaFoodData,
+} from "@apnutri/db";
 import { rateLimit } from "@/lib/rate-limit";
+import { cacheGetOrSet, FOOD_SEARCH_CACHE_PREFIX } from "@/lib/cache";
 
 const VALID_SOURCES = new Set<string>(Object.values(FoodSource));
 
@@ -18,12 +26,21 @@ export async function GET(req: NextRequest) {
   const rawSource = url.searchParams.get("source") || "";
   const source = VALID_SOURCES.has(rawSource) ? (rawSource as FoodSource) : undefined;
   const category = url.searchParams.get("category")?.slice(0, 80) || undefined;
-  const limit = Number(url.searchParams.get("limit") || 20);
-  const offset = Number(url.searchParams.get("offset") || 0);
+  const limit = Math.min(60, Math.max(1, Number(url.searchParams.get("limit") || 20) || 20));
+  const offset = Math.max(0, Math.floor(Number(url.searchParams.get("offset") || 0) || 0));
   const includeRemote = url.searchParams.get("remote") === "1";
   const includeUsda = url.searchParams.get("usda") === "1";
 
-  const local = await searchFoods({ query: q, source, category, limit, offset });
+  const cacheSignature = createHash("sha1")
+    .update(`${normalizeSearch(q)}|${source || ""}|${category || ""}|${limit}|${offset}`)
+    .digest("hex");
+
+  const { value: local, hit } = await cacheGetOrSet(
+    `${FOOD_SEARCH_CACHE_PREFIX}${cacheSignature}`,
+    300,
+    () => searchFoods({ query: q, source, category, limit, offset }),
+  );
+
   const remote: unknown[] = [];
 
   if (includeRemote && q.trim().length >= 3) {
@@ -35,5 +52,8 @@ export async function GET(req: NextRequest) {
     remote.push(...usda);
   }
 
-  return NextResponse.json({ items: local, remote });
+  return NextResponse.json(
+    { items: local, remote },
+    { headers: { "X-Cache": hit ? "HIT" : "MISS" } },
+  );
 }

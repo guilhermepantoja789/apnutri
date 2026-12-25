@@ -84,6 +84,7 @@ export function PatientPlanViewer({
   const [tab, setTab] = useState<"meals" | "shopping" | "recipes">("meals");
   const [checkedShop, setCheckedShop] = useState<Record<string, boolean>>({});
   const [doneMeals, setDoneMeals] = useState<Record<string, boolean>>({});
+  const [loggedMealEntryIds, setLoggedMealEntryIds] = useState<Record<string, string[]>>({});
   const [doneRecipeSteps, setDoneRecipeSteps] = useState<Record<string, boolean>>({});
   const [subItem, setSubItem] = useState<ViewerPlan["meals"][number]["items"][number] | null>(null);
   const [wakeLock, setWakeLock] = useState<WakeLockSentinel | null>(null);
@@ -140,8 +141,9 @@ export function PatientPlanViewer({
     setLoggingMealId(meal.id);
     vibrateLight([18, 36, 18]);
     try {
+      const createdIds: string[] = [];
       for (const it of meal.items) {
-        await fetch("/api/diary", {
+        const res = await fetch("/api/diary", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -154,9 +156,46 @@ export function PatientPlanViewer({
             source: "PLAN",
           }),
         });
+        if (res.ok) {
+          const data = await res.json().catch(() => null);
+          if (data?.entry?.id) createdIds.push(data.entry.id);
+        }
       }
+      setLoggedMealEntryIds((prev) => ({ ...prev, [meal.id]: createdIds }));
       setDoneMeals((prev) => ({ ...prev, [meal.id]: true }));
-      setToast(`"${meal.name}" registrada no Diário de hoje!`);
+      setToast(`"${meal.name}" registrada no Diário de hoje! Toque novamente para desfazer.`);
+    } finally {
+      setLoggingMealId(null);
+    }
+  }
+
+  async function undoMealDone(meal: ViewerPlan["meals"][number]) {
+    if (loggingMealId) return;
+    const ids = loggedMealEntryIds[meal.id] || [];
+    setLoggingMealId(meal.id);
+    vibrateLight(12);
+    try {
+      const todayIso = new Date().toISOString().slice(0, 10);
+      const query =
+        ids.length > 0
+          ? `ids=${encodeURIComponent(ids.join(","))}`
+          : `mealName=${encodeURIComponent(meal.name)}&date=${encodeURIComponent(todayIso)}`;
+      const res = await fetch(`/api/diary?${query}`, { method: "DELETE" });
+      if (!res.ok) {
+        setToast("Não foi possível desfazer o registro desta refeição.");
+        return;
+      }
+      setDoneMeals((prev) => {
+        const next = { ...prev };
+        delete next[meal.id];
+        return next;
+      });
+      setLoggedMealEntryIds((prev) => {
+        const next = { ...prev };
+        delete next[meal.id];
+        return next;
+      });
+      setToast(`Registro de "${meal.name}" excluído do Diário.`);
     } finally {
       setLoggingMealId(null);
     }
@@ -205,9 +244,15 @@ export function PatientPlanViewer({
         />
 
         <div className="relative flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <h2 className="font-heading text-2xl leading-tight text-[var(--ink)]">{plan.title}</h2>
-            {plan.notes && <p className="mt-1 text-xs leading-relaxed text-[var(--muted)]">{plan.notes}</p>}
+          <div className="min-w-0 flex-1">
+            <h2 className="font-heading break-words [overflow-wrap:anywhere] text-2xl leading-tight text-[var(--ink)]">
+              {plan.title}
+            </h2>
+            {plan.notes && (
+              <p className="mt-1 whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-xs leading-relaxed text-[var(--muted)]">
+                {plan.notes}
+              </p>
+            )}
           </div>
           <PdfActionButton
             href={`/api/meal-plans/${plan.id}/pdf`}
@@ -263,10 +308,10 @@ export function PatientPlanViewer({
       {toast && (
         <div
           role="status"
-          className="animate-fade-in flex items-center justify-between gap-2 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-900"
+          className="animate-fade-in flex items-center justify-between gap-2 rounded-2xl border border-emerald-200 bg-emerald-50 px-3.5 py-3 text-xs font-semibold text-emerald-900 sm:px-4"
         >
-          <span>{toast}</span>
-          <button type="button" onClick={() => setToast("")} aria-label="Fechar aviso">
+          <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere] leading-relaxed">{toast}</span>
+          <button type="button" onClick={() => setToast("")} className="shrink-0" aria-label="Fechar aviso">
             <X className="h-4 w-4" />
           </button>
         </div>
@@ -287,8 +332,8 @@ export function PatientPlanViewer({
                 setTab("meals");
               }}
             >
-              <UtensilsCrossed className="h-3.5 w-3.5" />
-              <span>Refeições</span>
+              <UtensilsCrossed className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">Refeições</span>
             </button>
             <button
               type="button"
@@ -301,8 +346,8 @@ export function PatientPlanViewer({
                 setTab("shopping");
               }}
             >
-              <ShoppingCart className="h-3.5 w-3.5" />
-              <span>Compras</span>
+              <ShoppingCart className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">Compras</span>
             </button>
             <button
               type="button"
@@ -315,8 +360,8 @@ export function PatientPlanViewer({
                 setTab("recipes");
               }}
             >
-              <ChefHat className="h-3.5 w-3.5" />
-              <span>Receitas</span>
+              <ChefHat className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">Receitas</span>
             </button>
           </div>
 
@@ -333,12 +378,14 @@ export function PatientPlanViewer({
                 }));
                 return (
                   <article key={meal.id} className="card overflow-hidden">
-                    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[color-mix(in_oklab,var(--ink)_7%,transparent)] bg-[var(--paper)]/55 px-4 py-3.5">
-                      <div className="flex min-w-0 items-center gap-3">
-                        <FoodCollageStrip items={collageItems} max={3} size="xs" />
-                        <div className="min-w-0">
+                    <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[color-mix(in_oklab,var(--ink)_7%,transparent)] bg-[var(--paper)]/55 px-3.5 py-3 sm:gap-3 sm:px-4 sm:py-3.5">
+                      <div className="flex min-w-0 flex-1 items-center gap-2.5 sm:gap-3">
+                        <div className="shrink-0">
+                          <FoodCollageStrip items={collageItems} max={3} size="xs" />
+                        </div>
+                        <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <h3 className="font-heading truncate text-lg leading-tight text-[var(--ink)]">
+                            <h3 className="font-heading line-clamp-2 break-words text-lg leading-tight text-[var(--ink)]">
                               {meal.name}
                             </h3>
                             {meal.time && (
@@ -357,23 +404,32 @@ export function PatientPlanViewer({
                       </div>
                       <button
                         type="button"
-                        disabled={isDone || isLogging}
-                        onClick={() => logMealDone(meal)}
+                        disabled={isLogging}
+                        onClick={() => (isDone ? undoMealDone(meal) : logMealDone(meal))}
+                        title={isDone ? "Toque para excluir este registro do Diário" : "Registrar esta refeição no Diário"}
                         className={`btn btn-sm shrink-0 ${
                           isDone
-                            ? "border border-emerald-200 bg-emerald-50 text-emerald-800"
+                            ? "border border-emerald-200 bg-emerald-50 text-emerald-800 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700"
                             : "btn-ghost"
                         }`}
                       >
-                        <Check className="h-3.5 w-3.5" />
-                        <span>{isDone ? "Feita" : isLogging ? "Salvando…" : "Marcar feita"}</span>
+                        {isDone ? <RotateCcw className="h-3.5 w-3.5" /> : <Check className="h-3.5 w-3.5" />}
+                        <span>
+                          {isLogging
+                            ? isDone
+                              ? "Removendo…"
+                              : "Salvando…"
+                            : isDone
+                              ? "Feita · Desfazer"
+                              : "Marcar feita"}
+                        </span>
                       </button>
                     </div>
 
-                    <ul className="divide-y divide-[color-mix(in_oklab,var(--ink)_6%,transparent)] px-4">
+                    <ul className="divide-y divide-[color-mix(in_oklab,var(--ink)_6%,transparent)] px-3.5 sm:px-4">
                       {meal.items.map((it) => (
-                        <li key={it.id} className="flex items-center justify-between gap-3 py-3.5 text-sm">
-                          <div className="flex min-w-0 items-center gap-3.5">
+                        <li key={it.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 py-3.5 text-sm">
+                          <div className="flex min-w-0 flex-1 basis-[210px] items-start gap-3 sm:items-center sm:gap-3.5">
                             <FoodThumbnail
                               src={it.foodImagePath}
                               alt={it.foodName}
@@ -387,16 +443,20 @@ export function PatientPlanViewer({
                                   : `${Math.round(it.grams)}g`
                               }`}
                             />
-                            <div className="min-w-0">
-                              <p className="font-semibold text-[var(--ink)] leading-snug">{it.foodName}</p>
-                              <p className="mt-0.5 text-xs text-[var(--muted)]">
+                            <div className="min-w-0 flex-1">
+                              <p className="break-words [overflow-wrap:anywhere] font-semibold leading-snug text-[var(--ink)]">
+                                {it.foodName}
+                              </p>
+                              <p className="mt-0.5 break-words text-xs leading-snug text-[var(--muted)]">
                                 {it.measureLabel
                                   ? `${formatQuantityPtBr(it.quantity)} × ${it.measureLabel} (${Math.round(it.grams)}g)`
                                   : `${Math.round(it.grams)}g`}
                                 {typeof it.kcal === "number" && it.kcal > 0 ? ` · ${it.kcal} kcal` : ""}
                               </p>
                               {it.notes && (
-                                <p className="mt-0.5 text-[11px] italic text-[var(--muted)]">{it.notes}</p>
+                                <p className="mt-0.5 whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-[11px] italic leading-relaxed text-[var(--muted)]">
+                                  {it.notes}
+                                </p>
                               )}
                             </div>
                           </div>
@@ -407,7 +467,7 @@ export function PatientPlanViewer({
                                 vibrateLight(10);
                                 setSubItem(it);
                               }}
-                              className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[color-mix(in_oklab,var(--brand)_22%,transparent)] bg-[color-mix(in_oklab,var(--brand)_8%,transparent)] px-3 py-1.5 text-xs font-semibold text-[var(--brand)] transition active:scale-95"
+                              className="ml-auto inline-flex shrink-0 items-center gap-1 rounded-full border border-[color-mix(in_oklab,var(--brand)_22%,transparent)] bg-[color-mix(in_oklab,var(--brand)_8%,transparent)] px-3 py-1.5 text-xs font-semibold text-[var(--brand)] transition active:scale-95"
                             >
                               <ArrowLeftRight className="h-3 w-3" />
                               Trocas ({it.substitutions.length})
@@ -417,7 +477,7 @@ export function PatientPlanViewer({
                       ))}
                     </ul>
                     {meal.notes && (
-                      <div className="border-t border-[color-mix(in_oklab,var(--ink)_6%,transparent)] bg-[var(--paper)]/35 px-4 py-2.5 text-xs text-[var(--muted)]">
+                      <div className="border-t border-[color-mix(in_oklab,var(--ink)_6%,transparent)] bg-[var(--paper)]/35 px-3.5 py-2.5 whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-xs leading-relaxed text-[var(--muted)] sm:px-4">
                         {meal.notes}
                       </div>
                     )}
@@ -429,10 +489,10 @@ export function PatientPlanViewer({
 
           {tab === "shopping" && (
             <div className="card p-4 sm:p-5 space-y-4">
-              <div className="flex items-start justify-between gap-3">
-                <div>
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0 flex-1">
                   <h3 className="font-heading text-xl">Lista de compras (7 dias)</h3>
-                  <p className="text-xs text-[var(--muted)]">
+                  <p className="text-xs leading-snug text-[var(--muted)]">
                     Salva no aparelho — funciona no mercado mesmo sem sinal.
                   </p>
                 </div>
@@ -505,7 +565,7 @@ export function PatientPlanViewer({
                                 className={done ? "opacity-50 grayscale" : ""}
                               />
                               <span
-                                className={`truncate ${
+                                className={`line-clamp-2 break-words text-left leading-snug ${
                                   done ? "line-through text-[var(--muted)]" : "text-[var(--ink)] font-medium"
                                 }`}
                               >
@@ -527,14 +587,14 @@ export function PatientPlanViewer({
 
           {tab === "recipes" && (
             <div className="space-y-3.5">
-              <div className="card flex items-center justify-between gap-3 p-3.5">
-                <div className="flex items-center gap-2.5 min-w-0">
+              <div className="card flex flex-wrap items-center justify-between gap-3 p-3.5">
+                <div className="flex min-w-0 flex-1 items-center gap-2.5">
                   <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-600">
                     <Sun className="h-4 w-4" />
                   </div>
                   <div className="min-w-0">
                     <p className="text-xs font-semibold text-[var(--ink)]">Modo cozinha</p>
-                    <p className="truncate text-[11px] text-[var(--muted)]">
+                    <p className="text-[11px] leading-snug text-[var(--muted)]">
                       Mantém a tela acesa durante o preparo
                     </p>
                   </div>
@@ -555,12 +615,14 @@ export function PatientPlanViewer({
               ) : (
                 plan.recipes.map((r, i) => (
                   <article key={i} className="card overflow-hidden">
-                    <div className="flex items-start justify-between gap-3 border-b border-[color-mix(in_oklab,var(--ink)_7%,transparent)] bg-gradient-to-r from-[color-mix(in_oklab,var(--brand)_10%,var(--paper))] to-transparent px-4 py-3.5 sm:px-5">
-                      <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="flex flex-wrap items-start justify-between gap-2.5 border-b border-[color-mix(in_oklab,var(--ink)_7%,transparent)] bg-gradient-to-r from-[color-mix(in_oklab,var(--brand)_10%,var(--paper))] to-transparent px-3.5 py-3.5 sm:gap-3 sm:px-5">
+                      <div className="flex min-w-0 flex-1 items-center gap-2.5">
                         <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--surface)] text-[var(--brand)] shadow-2xs">
                           <ChefHat className="h-4 w-4" />
                         </span>
-                        <h3 className="font-heading text-xl leading-snug text-[var(--ink)]">{r.title}</h3>
+                        <h3 className="font-heading break-words [overflow-wrap:anywhere] text-xl leading-snug text-[var(--ink)]">
+                          {r.title}
+                        </h3>
                       </div>
                       <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--surface)] px-2.5 py-1 text-xs font-semibold text-[var(--ink)] shadow-2xs">
                         <Clock className="h-3 w-3 text-[var(--brand)]" />
@@ -568,7 +630,7 @@ export function PatientPlanViewer({
                       </span>
                     </div>
 
-                    <div className="p-4 sm:p-5 space-y-4">
+                    <div className="p-3.5 sm:p-5 space-y-4">
                       <div>
                         <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--muted)]">
                           Ingredientes
@@ -577,7 +639,7 @@ export function PatientPlanViewer({
                           {r.ingredients.map((ing, ii) => (
                             <span
                               key={ii}
-                              className="rounded-full border border-[color-mix(in_oklab,var(--ink)_8%,transparent)] bg-[var(--paper)]/75 px-3 py-1 text-xs font-medium text-[var(--ink)]"
+                              className="max-w-full break-words rounded-2xl border border-[color-mix(in_oklab,var(--ink)_8%,transparent)] bg-[var(--paper)]/75 px-3 py-1 text-xs font-medium leading-snug text-[var(--ink)]"
                             >
                               {ing}
                             </span>
@@ -613,7 +675,9 @@ export function PatientPlanViewer({
                                   >
                                     {checked ? <Check className="h-3 w-3" strokeWidth={3} /> : si + 1}
                                   </span>
-                                  <span className="leading-relaxed">{st}</span>
+                                  <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere] leading-relaxed">
+                                    {st}
+                                  </span>
                                 </button>
                               </li>
                             );
@@ -622,7 +686,7 @@ export function PatientPlanViewer({
                       </div>
 
                       {r.tip && (
-                        <div className="rounded-xl bg-[color-mix(in_oklab,var(--brand)_8%,transparent)] px-3.5 py-2.5 text-xs font-medium text-[var(--brand)]">
+                        <div className="rounded-xl bg-[color-mix(in_oklab,var(--brand)_8%,transparent)] px-3.5 py-2.5 break-words [overflow-wrap:anywhere] text-xs font-medium leading-relaxed text-[var(--brand)]">
                           Dica da nutri: {r.tip}
                         </div>
                       )}
@@ -635,8 +699,10 @@ export function PatientPlanViewer({
         </>
       ) : (
         plan.bodyMd && (
-          <article className="card p-5">
-            <pre className="whitespace-pre-wrap font-body text-sm leading-relaxed">{plan.bodyMd}</pre>
+          <article className="card p-4 sm:p-5">
+            <pre className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] font-body text-sm leading-relaxed">
+              {plan.bodyMd}
+            </pre>
           </article>
         )
       )}
@@ -671,9 +737,9 @@ export function PatientPlanViewer({
                   size="md"
                   zoomable
                 />
-                <div className="min-w-0">
-                  <p className="font-semibold text-[var(--ink)]">{s.foodName}</p>
-                  <p className="mt-0.5 text-xs text-[var(--muted)]">
+                <div className="min-w-0 flex-1">
+                  <p className="break-words font-semibold leading-snug text-[var(--ink)]">{s.foodName}</p>
+                  <p className="mt-0.5 break-words text-xs text-[var(--muted)]">
                     {s.measureLabel
                       ? `${formatQuantityPtBr(s.quantity)} × ${s.measureLabel} (${Math.round(s.grams)}g)`
                       : `${Math.round(s.grams)}g`}

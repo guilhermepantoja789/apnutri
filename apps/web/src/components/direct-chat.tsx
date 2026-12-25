@@ -1,9 +1,21 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Camera, Mic, Square, SendHorizontal, Check, CheckCheck, MessageCircle, Volume2 } from "lucide-react";
+import {
+  Camera,
+  Mic,
+  Square,
+  SendHorizontal,
+  Check,
+  CheckCheck,
+  MessageCircle,
+  Volume2,
+  Loader2,
+  ChevronUp,
+} from "lucide-react";
 import { compressImageFile, vibrateLight } from "@/lib/device";
 import { pickSupportedAudioMimeType, prepareUploadableAudioFile } from "@/lib/audio";
+import { OptimizedImage } from "@/components/optimized-image";
 
 interface DirectMsg {
   id: string;
@@ -40,7 +52,7 @@ function ChatAudioPlayer({ src, durationSec }: { src: string; durationSec?: numb
       preload="metadata"
       src={src}
       onError={() => setFailed(true)}
-      className="mb-1.5 h-10 w-56 max-w-full"
+      className="mb-1.5 h-10 w-full min-w-[180px] max-w-[260px]"
     />
   );
 }
@@ -55,6 +67,9 @@ export function DirectChat({
   fillHeight?: boolean;
 }) {
   const [messages, setMessages] = useState<DirectMsg[]>([]);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingOlder, setLoadingOlder] = useState(false);
   const [mode, setMode] = useState<"BOT" | "HUMAN">("HUMAN");
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
@@ -65,23 +80,111 @@ export function DirectChat({
   const chunksRef = useRef<Blob[]>([]);
   const recStartRef = useRef<number>(0);
   const scrollerRef = useRef<HTMLDivElement>(null);
+  const lastMessageIdRef = useRef<string | null>(null);
+  const shouldScrollToBottomRef = useRef(true);
 
-  const load = useCallback(async () => {
-    const q = patientId ? `?patientId=${encodeURIComponent(patientId)}` : "";
-    const res = await fetch(`/api/messages${q}`);
+  const buildQuery = useCallback(
+    (extra: Record<string, string | undefined> = {}) => {
+      const params = new URLSearchParams();
+      if (patientId) params.set("patientId", patientId);
+      for (const [k, v] of Object.entries(extra)) {
+        if (v) params.set(k, v);
+      }
+      const qs = params.toString();
+      return qs ? `?${qs}` : "";
+    },
+    [patientId],
+  );
+
+  const loadInitial = useCallback(async () => {
+    const res = await fetch(`/api/messages${buildQuery({ limit: "40" })}`);
     if (!res.ok) return;
     const data = await res.json();
-    setMessages(data.messages || []);
+    const list: DirectMsg[] = data.messages || [];
+    shouldScrollToBottomRef.current = true;
+    setMessages(list);
+    setNextCursor(data.nextCursor ?? null);
+    setHasMore(Boolean(data.hasMore));
+    lastMessageIdRef.current = list[list.length - 1]?.id ?? null;
     if (data.thread?.mode) setMode(data.thread.mode);
-  }, [patientId]);
+  }, [buildQuery]);
+
+  const pollNewMessages = useCallback(async () => {
+    if (typeof document !== "undefined" && document.hidden) return;
+    const lastId = lastMessageIdRef.current;
+    if (!lastId) {
+      await loadInitial();
+      return;
+    }
+    const res = await fetch(`/api/messages${buildQuery({ after: lastId, limit: "40" })}`);
+    if (!res.ok) return;
+    const data = await res.json();
+    const incoming: DirectMsg[] = data.messages || [];
+    if (data.thread?.mode) setMode(data.thread.mode);
+    if (incoming.length === 0) return;
+
+    shouldScrollToBottomRef.current = true;
+    setMessages((prev) => {
+      const existingIds = new Set(prev.map((m) => m.id));
+      const merged = [...prev];
+      for (const msg of incoming) {
+        if (!existingIds.has(msg.id)) merged.push(msg);
+      }
+      lastMessageIdRef.current = merged[merged.length - 1]?.id ?? lastId;
+      return merged;
+    });
+  }, [buildQuery, loadInitial]);
+
+  const loadOlder = useCallback(async () => {
+    if (!nextCursor || loadingOlder) return;
+    setLoadingOlder(true);
+    const scroller = scrollerRef.current;
+    const prevScrollHeight = scroller?.scrollHeight ?? 0;
+    try {
+      const res = await fetch(`/api/messages${buildQuery({ before: nextCursor, limit: "40" })}`);
+      if (!res.ok) return;
+      const data = await res.json();
+      const older: DirectMsg[] = data.messages || [];
+      shouldScrollToBottomRef.current = false;
+      setNextCursor(data.nextCursor ?? null);
+      setHasMore(Boolean(data.hasMore));
+      if (older.length > 0) {
+        setMessages((prev) => {
+          const existingIds = new Set(prev.map((m) => m.id));
+          const uniqueOlder = older.filter((m) => !existingIds.has(m.id));
+          return [...uniqueOlder, ...prev];
+        });
+        requestAnimationFrame(() => {
+          if (scroller) {
+            scroller.scrollTop = scroller.scrollHeight - prevScrollHeight;
+          }
+        });
+      }
+    } finally {
+      setLoadingOlder(false);
+    }
+  }, [buildQuery, loadingOlder, nextCursor]);
 
   useEffect(() => {
-    load();
-    const timer = setInterval(load, 6000);
-    return () => clearInterval(timer);
-  }, [load]);
+    lastMessageIdRef.current = null;
+    void loadInitial();
+    const timer = setInterval(() => {
+      void pollNewMessages();
+    }, 6000);
+    const onVisibility = () => {
+      if (!document.hidden) {
+        void pollNewMessages();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [loadInitial, pollNewMessages]);
 
   useEffect(() => {
+    if (!shouldScrollToBottomRef.current) return;
     const el = scrollerRef.current;
     if (!el) return;
     el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
@@ -100,9 +203,19 @@ export function DirectChat({
       });
       if (!res.ok) setError("Não foi possível enviar.");
       else {
+        const data = await res.json().catch(() => null);
         setText("");
         vibrateLight(12);
-        await load();
+        if (data?.message) {
+          shouldScrollToBottomRef.current = true;
+          setMessages((prev) => {
+            const next = prev.some((m) => m.id === data.message.id) ? prev : [...prev, data.message];
+            lastMessageIdRef.current = next[next.length - 1]?.id ?? lastMessageIdRef.current;
+            return next;
+          });
+        } else {
+          await pollNewMessages();
+        }
       }
     } finally {
       setSending(false);
@@ -123,9 +236,19 @@ export function DirectChat({
       if (text.trim()) fd.append("text", text.trim());
       const res = await fetch("/api/messages", { method: "POST", body: fd });
       if (res.ok) {
+        const data = await res.json().catch(() => null);
         setText("");
         vibrateLight(12);
-        await load();
+        if (data?.message) {
+          shouldScrollToBottomRef.current = true;
+          setMessages((prev) => {
+            const next = prev.some((m) => m.id === data.message.id) ? prev : [...prev, data.message];
+            lastMessageIdRef.current = next[next.length - 1]?.id ?? lastMessageIdRef.current;
+            return next;
+          });
+        } else {
+          await pollNewMessages();
+        }
       } else {
         setError("Erro ao enviar imagem.");
       }
@@ -182,7 +305,7 @@ export function DirectChat({
             setError(payload?.error || "Não foi possível enviar o áudio.");
           } else {
             vibrateLight(12);
-            await load();
+            await pollNewMessages();
           }
         } catch {
           setError("Erro ao processar ou enviar o áudio.");
@@ -210,17 +333,17 @@ export function DirectChat({
 
   return (
     <div
-      className={`card flex flex-col overflow-hidden ${
+      className={`card flex min-w-0 flex-col overflow-hidden ${
         fillHeight ? "min-h-0 flex-1" : "h-[min(68dvh,620px)] min-h-[380px]"
       }`}
     >
       {/* Header */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[color-mix(in_oklab,var(--ink)_7%,transparent)] bg-[var(--paper)]/45 px-4 py-3">
-        <div className="min-w-0">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[color-mix(in_oklab,var(--ink)_7%,transparent)] bg-[var(--paper)]/45 px-3.5 py-2.5 sm:px-4 sm:py-3">
+        <div className="min-w-0 flex-1">
           <p className="font-heading truncate text-base leading-tight text-[var(--ink)] sm:text-lg">
             {viewerRole === "ADMIN" ? "Conversa direta 1:1" : "Chat com a nutricionista"}
           </p>
-          <p className="text-[11px] text-[var(--muted)]">Texto, fotos de refeições e áudios curtos</p>
+          <p className="text-[11px] leading-snug text-[var(--muted)]">Texto, fotos de refeições e áudios curtos</p>
         </div>
         {viewerRole === "ADMIN" && (
           <div className="flex gap-1">
@@ -245,8 +368,21 @@ export function DirectChat({
       {/* Messages scroller */}
       <div
         ref={scrollerRef}
-        className="pwa-scroll flex flex-col gap-2.5 bg-[color-mix(in_oklab,var(--paper)_55%,transparent)] px-3.5 py-4 sm:px-4"
+        className="pwa-scroll flex flex-col gap-2.5 bg-[color-mix(in_oklab,var(--paper)_55%,transparent)] px-3 py-3.5 sm:px-4 sm:py-4"
       >
+        {hasMore && (
+          <div className="flex justify-center pb-1">
+            <button
+              type="button"
+              onClick={() => void loadOlder()}
+              disabled={loadingOlder}
+              className="btn btn-ghost btn-sm text-xs"
+            >
+              {loadingOlder ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ChevronUp className="h-3.5 w-3.5" />}
+              <span>{loadingOlder ? "Carregando…" : "Carregar mensagens anteriores"}</span>
+            </button>
+          </div>
+        )}
         {messages.length === 0 && (
           <div className="my-auto flex flex-col items-center justify-center py-8 text-center">
             <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-[color-mix(in_oklab,var(--brand)_12%,transparent)] text-[var(--brand)]">
@@ -261,16 +397,27 @@ export function DirectChat({
         {messages.map((m) => {
           const mine = m.senderRole === viewerRole;
           return (
-            <div key={m.id} className={`flex flex-col ${mine ? "items-end" : "items-start"}`}>
-              <div className={`max-w-[84%] px-3.5 py-2.5 text-sm leading-relaxed ${mine ? "chat-bubble-out" : "chat-bubble-in"}`}>
+            <div key={m.id} className={`flex min-w-0 flex-col ${mine ? "items-end" : "items-start"}`}>
+              <div
+                className={`min-w-0 max-w-[88%] px-3.5 py-2.5 text-sm leading-relaxed sm:max-w-[82%] ${
+                  mine ? "chat-bubble-out" : "chat-bubble-in"
+                }`}
+              >
                 {m.mediaPath && (m.type === "IMAGE" || m.type === "MEAL_PHOTO") && (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={m.mediaPath} alt="Foto enviada" className="mb-2 max-h-60 w-full rounded-xl object-cover" />
+                  <OptimizedImage
+                    src={m.mediaPath}
+                    alt="Foto enviada"
+                    width={400}
+                    fit="cover"
+                    zoomable
+                    caption={m.text || "Foto enviada no chat"}
+                    className="mb-2 aspect-[4/3] max-h-60 w-full min-w-[min(200px,100%)] rounded-xl bg-[var(--paper)]"
+                  />
                 )}
                 {m.mediaPath && m.type === "AUDIO" && (
                   <ChatAudioPlayer src={m.mediaPath} durationSec={m.mediaDurationSec} />
                 )}
-                {m.text && <p className="whitespace-pre-wrap break-words">{m.text}</p>}
+                {m.text && <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{m.text}</p>}
                 <div className="mt-1 flex items-center justify-end gap-1 text-[10px] text-[var(--muted)]">
                   <span>{new Date(m.createdAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</span>
                   {mine &&
@@ -295,10 +442,10 @@ export function DirectChat({
       {/* Docked Native Composer Bar */}
       <form
         onSubmit={sendText}
-        className="flex shrink-0 items-center gap-1.5 border-t border-[color-mix(in_oklab,var(--ink)_8%,transparent)] bg-[var(--surface)] px-2.5 py-2 sm:px-3"
+        className="flex shrink-0 items-center gap-1.5 border-t border-[color-mix(in_oklab,var(--ink)_8%,transparent)] bg-[var(--surface)] px-2 py-2 sm:px-3"
       >
         <label
-          className="btn-icon shrink-0 cursor-pointer text-[var(--muted)] hover:bg-[var(--paper)] hover:text-[var(--brand)]"
+          className="btn-icon !h-10 !w-10 shrink-0 cursor-pointer text-[var(--muted)] hover:bg-[var(--paper)] hover:text-[var(--brand)] sm:!h-11 sm:!w-11"
           title="Enviar foto"
           aria-label="Enviar foto"
         >
@@ -308,7 +455,7 @@ export function DirectChat({
 
         <button
           type="button"
-          className={`btn-icon shrink-0 ${
+          className={`btn-icon !h-10 !w-10 shrink-0 sm:!h-11 sm:!w-11 ${
             recording
               ? "animate-pulse bg-rose-600 text-white"
               : "text-[var(--muted)] hover:bg-[var(--paper)] hover:text-[var(--brand)]"
@@ -321,7 +468,7 @@ export function DirectChat({
         </button>
 
         <input
-          className="input !min-h-[42px] flex-1 !rounded-full !bg-[var(--paper)]/70 !px-4 !py-2"
+          className="input !min-h-[42px] min-w-0 flex-1 !rounded-full !bg-[var(--paper)]/70 !px-3.5 !py-2 sm:!px-4"
           value={text}
           onChange={(e) => setText(e.target.value)}
           placeholder={recording ? "Gravando áudio…" : "Escreva sua mensagem…"}
@@ -331,7 +478,7 @@ export function DirectChat({
         <button
           type="submit"
           disabled={sending || !text.trim()}
-          className="btn-icon shrink-0 bg-[var(--brand)] text-white shadow-sm disabled:opacity-40"
+          className="btn-icon !h-10 !w-10 shrink-0 bg-[var(--brand)] text-white shadow-sm disabled:opacity-40 sm:!h-11 sm:!w-11"
           aria-label="Enviar mensagem"
         >
           <SendHorizontal className="h-4 w-4" />

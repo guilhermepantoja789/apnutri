@@ -6,6 +6,42 @@ export const MAX_VALID_IMPEDANCE_OHM = 1200;
 
 export type BiaEstimationMethod = "DEVICE_DIRECT" | "BIA_IMPEDANCE" | "BMI_FALLBACK" | "WEIGHT_ONLY";
 
+export type BiaIndicatorStatus = "low" | "normal" | "high" | "very_high";
+
+export type BiaIndicatorPolarity = "lower_better" | "higher_better" | "balanced";
+
+export type BiaBodyType =
+  | "Magro"
+  | "Magro musculoso"
+  | "Padrão"
+  | "Padrão musculoso"
+  | "Atlético"
+  | "Obeso oculto"
+  | "Sobrepeso"
+  | "Sobrepeso musculoso"
+  | "Obeso";
+
+export interface BiaMetricIndicator {
+  key:
+    | "bmi"
+    | "bodyFatPct"
+    | "skeletalMusclePct"
+    | "bodyWaterPct"
+    | "proteinPct"
+    | "subcutaneousFatPct"
+    | "visceralFatLevel"
+    | "boneMassKg"
+    | "bmrKcal"
+    | "metabolicAgeYears";
+  label: string;
+  value: number;
+  unit: string;
+  status: BiaIndicatorStatus;
+  statusLabel: string;
+  polarity: BiaIndicatorPolarity;
+  referenceRange: string;
+}
+
 export interface BiaDeviceDirectMetrics {
   bodyFatPct?: number | null;
   fatMassKg?: number | null;
@@ -43,12 +79,32 @@ export interface BiaScaleCompositionResult {
   fatMassKg?: number;
   leanMassKg?: number;
   skeletalMuscleKg?: number;
+  skeletalMusclePct?: number;
   totalBodyWaterL?: number;
   bodyWaterPct?: number;
   boneMassKg?: number;
   visceralFatLevel?: number;
   bmrDeviceKcal?: number;
+  subcutaneousFatPct?: number;
+  proteinPct?: number;
+  proteinMassKg?: number;
+  idealWeightKg?: number;
+  weightControlKg?: number;
+  fatControlKg?: number;
+  metabolicAgeYears?: number;
+  bodyScore?: number;
+  bodyType?: BiaBodyType;
+  indicators?: BiaMetricIndicator[];
   warnings: string[];
+}
+
+export interface BiaSummaryDerivationInput extends BiaDeviceDirectMetrics {
+  weightKg?: number | null;
+  heightCm?: number | null;
+  ageYears?: number | null;
+  sex?: BiologicalSex | null;
+  resistanceOhm?: number | null;
+  allowBmiFallback?: boolean;
 }
 
 function round1(n: number): number {
@@ -68,16 +124,325 @@ export function isValidImpedanceOhm(impedanceOhm: number | null | undefined): im
   );
 }
 
+interface BodyFatBands {
+  low: number;
+  high: number;
+  veryHigh: number;
+}
+
+function getBodyFatBands(isMale: boolean, ageYears: number): BodyFatBands {
+  if (isMale) {
+    if (ageYears < 40) return { low: 10, high: 20, veryHigh: 25 };
+    if (ageYears < 60) return { low: 11, high: 22, veryHigh: 28 };
+    return { low: 13, high: 25, veryHigh: 30 };
+  }
+  if (ageYears < 40) return { low: 20, high: 30, veryHigh: 35 };
+  if (ageYears < 60) return { low: 22, high: 33, veryHigh: 39 };
+  return { low: 23, high: 35, veryHigh: 41 };
+}
+
+function getBoneBands(isMale: boolean, weightKg: number): { low: number; high: number } {
+  if (isMale) {
+    if (weightKg < 65) return { low: 2.3, high: 3.0 };
+    if (weightKg <= 95) return { low: 2.7, high: 3.7 };
+    return { low: 3.1, high: 4.3 };
+  }
+  if (weightKg < 50) return { low: 1.6, high: 2.3 };
+  if (weightKg <= 75) return { low: 2.0, high: 2.9 };
+  return { low: 2.5, high: 3.4 };
+}
+
+function classifyRange(
+  value: number,
+  low: number,
+  high: number,
+  veryHigh?: number,
+  opts?: { highLabel?: string },
+): { status: BiaIndicatorStatus; statusLabel: string } {
+  if (value < low) return { status: "low", statusLabel: "Baixo" };
+  if (value <= high) return { status: "normal", statusLabel: "Normal" };
+  if (veryHigh !== undefined && value > veryHigh) return { status: "very_high", statusLabel: "Muito alto" };
+  return { status: "high", statusLabel: opts?.highLabel ?? "Alto" };
+}
+
+function classifyBodyType(
+  bodyFatPct: number,
+  skeletalMusclePct: number,
+  bfBands: BodyFatBands,
+  smmLow: number,
+  smmHigh: number,
+): BiaBodyType {
+  const fatLevel = bodyFatPct < bfBands.low ? "low" : bodyFatPct <= bfBands.high ? "normal" : "high";
+  const muscleLevel = skeletalMusclePct < smmLow ? "low" : skeletalMusclePct <= smmHigh ? "normal" : "high";
+
+  if (fatLevel === "low") {
+    return muscleLevel === "high" ? "Magro musculoso" : "Magro";
+  }
+  if (fatLevel === "normal") {
+    if (muscleLevel === "low") return "Obeso oculto";
+    if (muscleLevel === "high") return "Atlético";
+    return bodyFatPct <= (bfBands.low + bfBands.high) / 2 && skeletalMusclePct >= (smmLow + smmHigh) / 2
+      ? "Padrão musculoso"
+      : "Padrão";
+  }
+  if (muscleLevel === "high") return "Sobrepeso musculoso";
+  if (muscleLevel === "low" || bodyFatPct > bfBands.veryHigh) return "Obeso";
+  return "Sobrepeso";
+}
+
+function enrichCompositionMetrics(params: {
+  weightKg: number;
+  heightCm?: number;
+  bmi?: number;
+  ageYears: number;
+  isMale: boolean;
+  bodyFatPct: number;
+  fatMassKg: number;
+  leanMassKg: number;
+  skeletalMuscleKg: number;
+  totalBodyWaterL: number;
+  bodyWaterPct: number;
+  boneMassKg: number;
+  visceralFatLevel: number;
+  bmrDeviceKcal: number;
+}): Pick<
+  BiaScaleCompositionResult,
+  | "skeletalMusclePct"
+  | "subcutaneousFatPct"
+  | "proteinPct"
+  | "proteinMassKg"
+  | "idealWeightKg"
+  | "weightControlKg"
+  | "fatControlKg"
+  | "metabolicAgeYears"
+  | "bodyScore"
+  | "bodyType"
+  | "indicators"
+> {
+  const {
+    weightKg,
+    heightCm,
+    bmi,
+    ageYears,
+    isMale,
+    bodyFatPct,
+    fatMassKg,
+    leanMassKg,
+    skeletalMuscleKg,
+    totalBodyWaterL,
+    bodyWaterPct,
+    boneMassKg,
+    visceralFatLevel,
+    bmrDeviceKcal,
+  } = params;
+
+  const bfBands = getBodyFatBands(isMale, ageYears);
+  const smmLow = isMale ? 38 : 30;
+  const smmHigh = isMale ? 48 : 40;
+  const waterLow = isMale ? 55 : 45;
+  const waterHigh = isMale ? 65 : 60;
+  const proteinLow = isMale ? 16 : 14;
+  const proteinHigh = isMale ? 20 : 18;
+  const subqLow = isMale ? 8.6 : 18.5;
+  const subqHigh = isMale ? 16.7 : 26.7;
+  const subqVeryHigh = isMale ? 20.7 : 30.8;
+  const boneBands = getBoneBands(isMale, weightKg);
+
+  const skeletalMusclePct = round1(clamp((skeletalMuscleKg / weightKg) * 100, 15, 75));
+
+  // Subcutaneous fat is total fat minus estimated visceral/internal fat share
+  const visceralShare = clamp(0.06 + visceralFatLevel * 0.008, 0.07, 0.24);
+  const subcutaneousFatPct = round1(clamp(bodyFatPct * (1 - visceralShare), 2, Math.max(2, bodyFatPct - 0.5)));
+
+  // 4-compartment solid residual: FFM = Water + Bone Mineral + Protein/Other solids
+  const rawProteinKg = leanMassKg - totalBodyWaterL - boneMassKg;
+  const rawProteinPct = (rawProteinKg / weightKg) * 100;
+  const proteinPct = round1(clamp(rawProteinPct, 10, 26));
+  const proteinMassKg = round1(weightKg * (proteinPct / 100));
+
+  // Standard WHO/OKOK ideal weight (BMI 22) and fat control
+  const heightM = heightCm ? heightCm / 100 : undefined;
+  const idealWeightKg = heightM ? round1(22 * heightM * heightM) : undefined;
+  const weightControlKg = idealWeightKg !== undefined ? round1(idealWeightKg - weightKg) : undefined;
+  const targetBodyFatPct = (bfBands.low + bfBands.high) / 2;
+  const fatControlKg = round1(weightKg * (targetBodyFatPct / 100) - fatMassKg);
+
+  // Metabolic age derived from BMR comparison vs expected Mifflin-St Jeor at healthy BMI + fat/visceral/muscle delta
+  const refWeight = idealWeightKg ?? weightKg;
+  const refHeight = heightCm ?? (isMale ? 175 : 163);
+  const expectedBmr = 10 * refWeight + 6.25 * refHeight - 5 * ageYears + (isMale ? 5 : -161);
+  const bmrGapYears = (expectedBmr - bmrDeviceKcal) / 35;
+  const fatGapYears =
+    bodyFatPct > bfBands.high
+      ? (bodyFatPct - bfBands.high) * 0.45
+      : bodyFatPct < bfBands.low
+        ? (bfBands.low - bodyFatPct) * 0.15
+        : -((bfBands.high - bodyFatPct) * 0.15);
+  const visceralYears = visceralFatLevel > 9 ? (visceralFatLevel - 9) * 0.65 : 0;
+  const muscleYears = skeletalMusclePct > smmHigh ? -Math.min(4, (skeletalMusclePct - smmHigh) * 0.4) : 0;
+  const metabolicAgeYears = Math.round(
+    clamp(ageYears + bmrGapYears + fatGapYears + visceralYears + muscleYears, Math.max(12, ageYears - 15), Math.min(90, ageYears + 20)),
+  );
+
+  // Composite body score (0–100) comparable to smart-scale / OKOK scoring
+  let score = 100;
+  if (bmi !== undefined) {
+    if (bmi < 18.5) score -= Math.min(20, (18.5 - bmi) * 4);
+    else if (bmi > 24.9) score -= Math.min(24, (bmi - 24.9) * 2.4);
+  }
+  if (bodyFatPct < bfBands.low) score -= Math.min(14, (bfBands.low - bodyFatPct) * 2.2);
+  else if (bodyFatPct > bfBands.high) score -= Math.min(32, (bodyFatPct - bfBands.high) * 1.9);
+
+  if (visceralFatLevel > 9) score -= Math.min(18, (visceralFatLevel - 9) * 2.2);
+  if (skeletalMusclePct < smmLow) score -= Math.min(15, (smmLow - skeletalMusclePct) * 1.6);
+  if (bodyWaterPct < waterLow) score -= Math.min(11, (waterLow - bodyWaterPct) * 1.1);
+  if (skeletalMusclePct > smmHigh && bodyFatPct >= bfBands.low && bodyFatPct <= bfBands.high) score += 3;
+  const bodyScore = Math.round(clamp(score, 35, 100));
+
+  const bodyType = classifyBodyType(bodyFatPct, skeletalMusclePct, bfBands, smmLow, smmHigh);
+
+  const indicators: BiaMetricIndicator[] = [];
+
+  if (bmi !== undefined) {
+    const bmiRange = ageYears >= 60 ? { low: 22, high: 27, veryHigh: 32 } : { low: 18.5, high: 24.9, veryHigh: 30 };
+    const cls = classifyRange(bmi, bmiRange.low, bmiRange.high, bmiRange.veryHigh);
+    indicators.push({
+      key: "bmi",
+      label: "IMC",
+      value: bmi,
+      unit: "kg/m²",
+      ...cls,
+      polarity: "balanced",
+      referenceRange: `${bmiRange.low}–${bmiRange.high}`,
+    });
+  }
+
+  indicators.push({
+    key: "bodyFatPct",
+    label: "Gordura corporal",
+    value: bodyFatPct,
+    unit: "%",
+    ...classifyRange(bodyFatPct, bfBands.low, bfBands.high, bfBands.veryHigh),
+    polarity: "balanced",
+    referenceRange: `${bfBands.low}–${bfBands.high}%`,
+  });
+
+  indicators.push({
+    key: "skeletalMusclePct",
+    label: "Massa muscular",
+    value: skeletalMusclePct,
+    unit: "%",
+    ...classifyRange(skeletalMusclePct, smmLow, smmHigh, undefined, { highLabel: "Excelente" }),
+    polarity: "higher_better",
+    referenceRange: `${smmLow}–${smmHigh}%`,
+  });
+
+  indicators.push({
+    key: "bodyWaterPct",
+    label: "Água corporal",
+    value: bodyWaterPct,
+    unit: "%",
+    ...classifyRange(bodyWaterPct, waterLow, waterHigh, undefined, { highLabel: "Elevada" }),
+    polarity: "higher_better",
+    referenceRange: `${waterLow}–${waterHigh}%`,
+  });
+
+  indicators.push({
+    key: "proteinPct",
+    label: "Proteína",
+    value: proteinPct,
+    unit: "%",
+    ...classifyRange(proteinPct, proteinLow, proteinHigh, undefined, { highLabel: "Excelente" }),
+    polarity: "higher_better",
+    referenceRange: `${proteinLow}–${proteinHigh}%`,
+  });
+
+  indicators.push({
+    key: "subcutaneousFatPct",
+    label: "Gordura subcutânea",
+    value: subcutaneousFatPct,
+    unit: "%",
+    ...classifyRange(subcutaneousFatPct, subqLow, subqHigh, subqVeryHigh),
+    polarity: "balanced",
+    referenceRange: `${subqLow}–${subqHigh}%`,
+  });
+
+  indicators.push({
+    key: "visceralFatLevel",
+    label: "Gordura visceral",
+    value: visceralFatLevel,
+    unit: "nível",
+    ...(visceralFatLevel <= 9
+      ? { status: "normal" as const, statusLabel: "Normal" }
+      : visceralFatLevel <= 14
+        ? { status: "high" as const, statusLabel: "Alto" }
+        : { status: "very_high" as const, statusLabel: "Muito alto" }),
+    polarity: "lower_better",
+    referenceRange: "1–9",
+  });
+
+  indicators.push({
+    key: "boneMassKg",
+    label: "Massa óssea",
+    value: boneMassKg,
+    unit: "kg",
+    ...classifyRange(boneMassKg, boneBands.low, boneBands.high, undefined, { highLabel: "Excelente" }),
+    polarity: "higher_better",
+    referenceRange: `${boneBands.low}–${boneBands.high} kg`,
+  });
+
+  const bmrExpectedLow = Math.round(expectedBmr * 0.9);
+  const bmrExpectedHigh = Math.round(expectedBmr * 1.15);
+  indicators.push({
+    key: "bmrKcal",
+    label: "Metabolismo basal",
+    value: bmrDeviceKcal,
+    unit: "kcal",
+    ...classifyRange(bmrDeviceKcal, bmrExpectedLow, bmrExpectedHigh, undefined, { highLabel: "Alto" }),
+    polarity: "higher_better",
+    referenceRange: `≥ ${bmrExpectedLow} kcal`,
+  });
+
+  indicators.push({
+    key: "metabolicAgeYears",
+    label: "Idade metabólica",
+    value: metabolicAgeYears,
+    unit: "anos",
+    ...(metabolicAgeYears <= ageYears
+      ? { status: "normal" as const, statusLabel: "Saudável" }
+      : metabolicAgeYears <= ageYears + 5
+        ? { status: "high" as const, statusLabel: "Acima" }
+        : { status: "very_high" as const, statusLabel: "Elevada" }),
+    polarity: "lower_better",
+    referenceRange: `≤ ${ageYears} anos`,
+  });
+
+  return {
+    skeletalMusclePct,
+    subcutaneousFatPct,
+    proteinPct,
+    proteinMassKg,
+    idealWeightKg,
+    weightControlKg,
+    fatControlKg,
+    metabolicAgeYears,
+    bodyScore,
+    bodyType,
+    indicators,
+  };
+}
+
 /**
  * Estimates full clinical body composition from foot-to-foot BIA scale readings
- * (such as B-Max BM-A15 / OKOK / Chipsea / Qingniu / standard BLE scales).
+ * (such as B-Max BM-A15 / OKOK / Chipsea / Qingniu / standard BLE scales) or anthropometric inputs.
  *
  * Clinical equations used when valid 50 kHz impedance (150–1200 Ω) + height/age/sex are present:
  * - Fat-Free Mass (FFM / MLG): Sun et al. (2003), Am J Clin Nutr (multi-component, sex-specific)
  * - Total Body Water (TBW, L): Sun et al. (2003), bounded for physiological consistency with FFM
  * - Skeletal Muscle Mass (SMM, kg): Janssen et al. (2000), J Appl Physiol
  * - Basal Metabolic Rate (BMR): Katch-McArdle (370 + 21.6 * FFM)
- * - Bone Mineral Mass & Visceral Fat Index: empirical BIA derivations calibrated to 1–30 clinical scale
+ * - Derived OKOK-compatible indicators: subcutaneous fat %, body protein %/kg, bone mass,
+ *   visceral fat index (1–30), ideal weight & control, metabolic age, body score (0–100) and 9-type somatotype.
  */
 export function calculateBiaComposition(input: BiaScaleCalculationInput): BiaScaleCompositionResult {
   const warnings: string[] = [];
@@ -111,7 +476,7 @@ export function calculateBiaComposition(input: BiaScaleCalculationInput): BiaSca
   const dm = input.deviceMetrics;
   const hasDeviceBodyFat = typeof dm?.bodyFatPct === "number" && Number.isFinite(dm.bodyFatPct) && dm.bodyFatPct >= 3 && dm.bodyFatPct <= 70;
 
-  // Case 1: Device directly reported Body Composition metrics (e.g. GATT 0x2A9C)
+  // Case 1: Device directly reported Body Composition metrics (e.g. GATT 0x2A9C or saved BIA record)
   if (hasDeviceBodyFat) {
     const bodyFatPct = round1(clamp(dm!.bodyFatPct!, 3, 70));
     const fatMassKg =
@@ -157,6 +522,23 @@ export function calculateBiaComposition(input: BiaScaleCalculationInput): BiaSca
         ? round1(dm.visceralFatLevel)
         : estimateVisceralFat(bmiInfo?.bmi ?? 22, bodyFatPct, ageYears, isMale);
 
+    const enriched = enrichCompositionMetrics({
+      weightKg,
+      heightCm,
+      bmi: bmiInfo?.bmi,
+      ageYears,
+      isMale,
+      bodyFatPct,
+      fatMassKg,
+      leanMassKg,
+      skeletalMuscleKg,
+      totalBodyWaterL,
+      bodyWaterPct,
+      boneMassKg,
+      visceralFatLevel,
+      bmrDeviceKcal,
+    });
+
     return {
       estimationMethod: "DEVICE_DIRECT",
       weightKg,
@@ -173,6 +555,7 @@ export function calculateBiaComposition(input: BiaScaleCalculationInput): BiaSca
       boneMassKg,
       visceralFatLevel,
       bmrDeviceKcal,
+      ...enriched,
       warnings,
     };
   }
@@ -210,6 +593,23 @@ export function calculateBiaComposition(input: BiaScaleCalculationInput): BiaSca
     // Katch-McArdle BMR from FFM
     const bmrDeviceKcal = Math.round(370 + 21.6 * leanMassKg);
 
+    const enriched = enrichCompositionMetrics({
+      weightKg,
+      heightCm,
+      bmi: bmiInfo?.bmi,
+      ageYears,
+      isMale,
+      bodyFatPct,
+      fatMassKg,
+      leanMassKg,
+      skeletalMuscleKg,
+      totalBodyWaterL,
+      bodyWaterPct,
+      boneMassKg,
+      visceralFatLevel,
+      bmrDeviceKcal,
+    });
+
     return {
       estimationMethod: "BIA_IMPEDANCE",
       weightKg,
@@ -226,6 +626,7 @@ export function calculateBiaComposition(input: BiaScaleCalculationInput): BiaSca
       boneMassKg,
       visceralFatLevel,
       bmrDeviceKcal,
+      ...enriched,
       warnings,
     };
   }
@@ -243,7 +644,7 @@ export function calculateBiaComposition(input: BiaScaleCalculationInput): BiaSca
     };
   }
 
-  // Case 3: Optional Deurenberg BMI fallback when explicitly requested without impedance
+  // Case 3: OKOK-style anthropometric estimation (Deurenberg + 4-compartment derivations) when opted in without impedance
   if (input.allowBmiFallback && heightCm && bmiInfo) {
     const rawBf = 1.2 * bmiInfo.bmi + 0.23 * ageYears - 10.8 * (isMale ? 1 : 0) - 5.4;
     const bodyFatPct = round1(clamp(rawBf, 4, 65));
@@ -256,7 +657,26 @@ export function calculateBiaComposition(input: BiaScaleCalculationInput): BiaSca
     const visceralFatLevel = estimateVisceralFat(bmiInfo.bmi, bodyFatPct, ageYears, isMale);
     const bmrDeviceKcal = Math.round(370 + 21.6 * leanMassKg);
 
-    warnings.push("Estimativa calculada por IMC (Deurenberg) sem impedância bioelétrica — menos precisa que BIA.");
+    const enriched = enrichCompositionMetrics({
+      weightKg,
+      heightCm,
+      bmi: bmiInfo.bmi,
+      ageYears,
+      isMale,
+      bodyFatPct,
+      fatMassKg,
+      leanMassKg,
+      skeletalMuscleKg,
+      totalBodyWaterL,
+      bodyWaterPct,
+      boneMassKg,
+      visceralFatLevel,
+      bmrDeviceKcal,
+    });
+
+    warnings.push(
+      "Estimativa calculada por antropometria (peso, altura, idade e sexo — Deurenberg) sem impedância bioelétrica.",
+    );
     return {
       estimationMethod: "BMI_FALLBACK",
       weightKg,
@@ -272,6 +692,7 @@ export function calculateBiaComposition(input: BiaScaleCalculationInput): BiaSca
       boneMassKg,
       visceralFatLevel,
       bmrDeviceKcal,
+      ...enriched,
       warnings,
     };
   }
@@ -283,14 +704,49 @@ export function calculateBiaComposition(input: BiaScaleCalculationInput): BiaSca
     );
   }
 
+  const heightM = heightCm ? heightCm / 100 : undefined;
+  const idealWeightKg = heightM ? round1(22 * heightM * heightM) : undefined;
+  const weightControlKg = idealWeightKg !== undefined ? round1(idealWeightKg - weightKg) : undefined;
+
   return {
     estimationMethod: "WEIGHT_ONLY",
     weightKg,
     heightCm,
     bmi: bmiInfo?.bmi,
     bmiClassification: bmiInfo?.classification,
+    idealWeightKg,
+    weightControlKg,
     warnings,
   };
+}
+
+/**
+ * Derives full OKOK-compatible bioimpedance indicators, body score, body type, metabolic age,
+ * protein %, subcutaneous fat %, and clinical ranges from any stored or in-progress measurement.
+ */
+export function deriveBiaCompositionSummary(input: BiaSummaryDerivationInput): BiaScaleCompositionResult | null {
+  if (typeof input.weightKg !== "number" || !Number.isFinite(input.weightKg) || input.weightKg < 5 || input.weightKg > 350) {
+    return null;
+  }
+
+  return calculateBiaComposition({
+    weightKg: input.weightKg,
+    heightCm: input.heightCm,
+    ageYears: input.ageYears,
+    sex: input.sex,
+    impedanceOhm: input.resistanceOhm,
+    deviceMetrics: {
+      bodyFatPct: input.bodyFatPct,
+      fatMassKg: input.fatMassKg,
+      leanMassKg: input.leanMassKg,
+      skeletalMuscleKg: input.skeletalMuscleKg,
+      totalBodyWaterL: input.totalBodyWaterL,
+      visceralFatLevel: input.visceralFatLevel,
+      boneMassKg: input.boneMassKg,
+      bmrDeviceKcal: input.bmrDeviceKcal,
+    },
+    allowBmiFallback: input.allowBmiFallback,
+  });
 }
 
 function estimateVisceralFat(bmi: number, bodyFatPct: number, ageYears: number, isMale: boolean): number {

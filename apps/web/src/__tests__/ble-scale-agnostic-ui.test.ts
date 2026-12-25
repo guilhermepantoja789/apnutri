@@ -104,6 +104,10 @@ describe("Model-agnostic Bluetooth scale UI & helpers (APN-5)", () => {
     const bioToolsSrc = fs.readFileSync(bioToolsPath, "utf8");
     expect(bioToolsSrc).not.toMatch(MODEL_SPECIFIC_PATTERN);
 
+    const biaPanelPath = path.resolve(__dirname, "../components/bia-composition-panel.tsx");
+    const biaPanelSrc = fs.readFileSync(biaPanelPath, "utf8");
+    expect(biaPanelSrc).not.toMatch(MODEL_SPECIFIC_PATTERN);
+
     const integracoesPath = path.resolve(__dirname, "../app/admin/integracoes/page.tsx");
     const integracoesSrc = fs.readFileSync(integracoesPath, "utf8");
     expect(integracoesSrc).not.toMatch(MODEL_SPECIFIC_PATTERN);

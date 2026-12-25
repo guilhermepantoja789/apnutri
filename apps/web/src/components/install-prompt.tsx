@@ -113,7 +113,7 @@ export function InstallPrompt({ name, logoUrl }: { name: string; logoUrl?: strin
       <div className={`hide-on-keyboard fixed inset-x-3 ${bottomOffsetClass} z-40 mx-auto max-w-md animate-sheet-up`}>
         <div className="card p-4 shadow-xl">
           <div className="flex items-start justify-between gap-3">
-            <div className="flex items-start gap-3">
+            <div className="flex min-w-0 flex-1 items-start gap-3">
               {logoUrl ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img src={logoUrl} alt="" className="h-10 w-10 shrink-0 rounded-xl object-cover shadow-sm" />
@@ -122,8 +122,8 @@ export function InstallPrompt({ name, logoUrl }: { name: string; logoUrl?: strin
                   <Smartphone className="h-5 w-5" />
                 </div>
               )}
-              <div className="text-xs leading-relaxed">
-                <p className="text-sm font-semibold text-[var(--ink)]">Instale o {name} no iPhone</p>
+              <div className="min-w-0 flex-1 text-xs leading-relaxed">
+                <p className="break-words text-sm font-semibold text-[var(--ink)]">Instale o {name} no iPhone</p>
                 <p className="mt-1 text-[var(--muted)]">
                   Toque em{" "}
                   <span className="inline-flex items-center gap-0.5 rounded bg-[var(--paper)] px-1.5 py-0.5 font-semibold text-[var(--ink)]">

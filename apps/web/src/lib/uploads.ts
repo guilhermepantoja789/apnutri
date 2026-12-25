@@ -2,9 +2,15 @@ import { mkdir, unlink, writeFile } from "fs/promises";
 import path from "path";
 import { randomBytes } from "crypto";
 import sharp from "sharp";
-import { deleteCachedImageVariants } from "./image-delivery";
+import {
+  deleteCachedImageVariants,
+  OPTIMIZABLE_IMAGE_FOLDERS,
+  pregenerateImageVariants,
+} from "./image-delivery";
 
 export const MAX_UPLOAD_BYTES = 12 * 1024 * 1024; // 12 MB
+export const DEFAULT_MAX_IMAGE_DIMENSION = 1920;
+export const DEFAULT_IMAGE_QUALITY = 80;
 
 export function uploadRoot() {
   return process.env.UPLOAD_DIR || path.join(process.cwd(), "uploads");
@@ -99,6 +105,7 @@ export function matchesMagicBytes(buf: Buffer, ext: string): boolean {
 export interface SaveUploadOptions {
   allowedExts?: ReadonlySet<string>;
   maxBytes?: number;
+  pregenerateVariants?: boolean;
   resize?: {
     width: number;
     height: number;
@@ -129,7 +136,26 @@ export async function saveUpload(file: File, folder: string, opts: SaveUploadOpt
   if (!ext || !ALLOWED_EXT.has(ext) || !allowed.has(ext)) {
     throw new Error("Tipo de arquivo não permitido");
   }
-  return saveBufferUpload(buf, ext, folder, opts);
+
+  const safeFolder = folder.replace(/[^a-zA-Z0-9_-]/g, "");
+  const isOptimizableRaster = OPTIMIZABLE_IMAGE_FOLDERS.has(safeFolder) && RASTER_STRIP_EXIF.has(ext);
+  const resolvedOpts: SaveUploadOptions = {
+    ...opts,
+    pregenerateVariants: opts.pregenerateVariants ?? isOptimizableRaster,
+    resize:
+      opts.resize ??
+      (isOptimizableRaster
+        ? {
+            width: DEFAULT_MAX_IMAGE_DIMENSION,
+            height: DEFAULT_MAX_IMAGE_DIMENSION,
+            fit: "inside",
+            format: "webp",
+            quality: DEFAULT_IMAGE_QUALITY,
+          }
+        : undefined),
+  };
+
+  return saveBufferUpload(buf, ext, folder, resolvedOpts);
 }
 
 export async function saveBufferUpload(
@@ -156,6 +182,7 @@ export async function saveBufferUpload(
   let outputBuf = buf;
   let outputExt = safeExt;
   // Strip EXIF/GPS metadata from raster images (LGPD privacy) while preserving orientation
+  // and enforcing a safe maximum resolution cap (1920px) to prevent RAM/storage bloat.
   if (RASTER_STRIP_EXIF.has(safeExt)) {
     try {
       let pipeline = sharp(buf, { failOn: "error" }).rotate();
@@ -164,14 +191,19 @@ export async function saveBufferUpload(
           fit: opts.resize.fit ?? "cover",
           withoutEnlargement: true,
         });
+      } else {
+        pipeline = pipeline.resize(DEFAULT_MAX_IMAGE_DIMENSION, DEFAULT_MAX_IMAGE_DIMENSION, {
+          fit: "inside",
+          withoutEnlargement: true,
+        });
       }
       const targetFormat = opts.resize?.format ?? (safeExt === "png" ? "png" : safeExt === "webp" ? "webp" : "jpeg");
-      const quality = opts.resize?.quality ?? 88;
+      const quality = opts.resize?.quality ?? DEFAULT_IMAGE_QUALITY;
       if (targetFormat === "png") {
-        outputBuf = await pipeline.png().toBuffer();
+        outputBuf = await pipeline.png({ compressionLevel: 8 }).toBuffer();
         outputExt = "png";
       } else if (targetFormat === "webp") {
-        outputBuf = await pipeline.webp({ quality }).toBuffer();
+        outputBuf = await pipeline.webp({ quality, effort: 4 }).toBuffer();
         outputExt = "webp";
       } else {
         outputBuf = await pipeline.jpeg({ quality, mozjpeg: true }).toBuffer();
@@ -185,11 +217,23 @@ export async function saveBufferUpload(
   const safeFolder = folder.replace(/[^a-zA-Z0-9_-]/g, "");
   if (!safeFolder) throw new Error("Diretório de upload inválido");
   const name = `${randomBytes(12).toString("hex")}.${outputExt}`;
-  const dir = path.join(uploadRoot(), safeFolder);
+  const root = path.resolve(uploadRoot());
+  const dir = path.join(root, safeFolder);
+  const fullPath = path.join(dir, name);
   await mkdir(dir, { recursive: true });
   // Public brand assets must be readable by Caddy (cap_drop: ALL); clinical uploads stay 0600
   const fileMode = safeFolder === "brand" ? 0o644 : 0o600;
-  await writeFile(path.join(dir, name), outputBuf, { mode: fileMode });
+  await writeFile(fullPath, outputBuf, { mode: fileMode });
+
+  if (opts.pregenerateVariants && OPTIMIZABLE_IMAGE_FOLDERS.has(safeFolder) && RASTER_STRIP_EXIF.has(outputExt)) {
+    await pregenerateImageVariants({
+      root,
+      folder: safeFolder,
+      filename: name,
+      ext: outputExt,
+      originalPath: fullPath,
+    }).catch(() => null);
+  }
 
   // Only brand assets remain publicly served; all clinical/user uploads go through authenticated /api/files
   if (safeFolder === "brand") {

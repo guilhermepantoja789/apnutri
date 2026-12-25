@@ -132,6 +132,7 @@ export default async function PacientePage({ params }: { params: Promise<{ id: s
             heightCm: m.heightCm,
             bmi: m.bmi,
             bodyFatPct: m.bodyFatPct,
+            fatMassKg: m.fatMassKg,
             leanMassKg: m.leanMassKg,
             skeletalMuscleKg: m.skeletalMuscleKg,
             totalBodyWaterL: m.totalBodyWaterL,

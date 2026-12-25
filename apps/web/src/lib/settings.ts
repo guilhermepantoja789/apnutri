@@ -1,5 +1,6 @@
 import { prisma } from "@apnutri/db";
 import { cache } from "react";
+import { cacheGetOrSet, SETTINGS_CACHE_KEY } from "./cache";
 
 export type Branding = {
   clinicName: string;
@@ -60,6 +61,12 @@ export type LgpdSettings = {
   policyUpdatedAt?: string;
 };
 
+export type IntegrationsSettings = {
+  googleCalendarConnected: boolean;
+  whatsappConnected: boolean;
+  aiPlateDailyLimit?: number;
+};
+
 export const getSettings = cache(async () => {
   const fallback = {
     branding: {
@@ -110,19 +117,25 @@ export const getSettings = cache(async () => {
       termsCustomText: "",
       policyUpdatedAt: "",
     } satisfies LgpdSettings,
-    integrations: { googleCalendarConnected: false, whatsappConnected: false },
+    integrations: { googleCalendarConnected: false, whatsappConnected: false } as IntegrationsSettings,
   };
   try {
-    const row = await prisma.siteSettings.findUnique({ where: { id: "default" } });
-    if (!row) return fallback;
-    return {
-      branding: row.branding as Branding,
-      content: { ...fallback.content, ...((row.content as Partial<SiteContent> | null) || {}) },
-      pix: row.pix as PixSettings,
-      marketing: row.marketing as MarketingSettings,
-      lgpd: { ...fallback.lgpd, ...((row.lgpd as Partial<LgpdSettings> | null) || {}) },
-      integrations: row.integrations as { googleCalendarConnected: boolean; whatsappConnected: boolean },
-    };
+    const { value } = await cacheGetOrSet(SETTINGS_CACHE_KEY, 120, async () => {
+      const row = await prisma.siteSettings.findUnique({ where: { id: "default" } });
+      if (!row) return fallback;
+      return {
+        branding: row.branding as Branding,
+        content: { ...fallback.content, ...((row.content as Partial<SiteContent> | null) || {}) },
+        pix: row.pix as PixSettings,
+        marketing: row.marketing as MarketingSettings,
+        lgpd: { ...fallback.lgpd, ...((row.lgpd as Partial<LgpdSettings> | null) || {}) },
+        integrations: {
+          ...fallback.integrations,
+          ...((row.integrations as Partial<IntegrationsSettings> | null) || {}),
+        },
+      };
+    });
+    return value;
   } catch {
     return fallback;
   }

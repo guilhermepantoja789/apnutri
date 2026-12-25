@@ -43,8 +43,8 @@ export default async function EsperaPage() {
               const meta = getStatusMeta(WAITLIST_STATUS_META, w.status);
               return (
                 <div key={w.id} className="card flex flex-wrap items-center justify-between gap-3 p-4">
-                  <div>
-                    <p className="font-semibold text-sm text-[var(--ink)]">{w.type.name}</p>
+                  <div className="min-w-0 flex-1">
+                    <p className="break-words font-semibold text-sm text-[var(--ink)]">{w.type.name}</p>
                     {w.offerExpiresAt && (
                       <p className="mt-0.5 text-xs text-[var(--muted)]">Oferta válida até {formatWhen(w.offerExpiresAt)}</p>
                     )}

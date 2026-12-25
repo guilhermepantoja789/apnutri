@@ -70,13 +70,13 @@ export default async function PagamentosPage({
         )}
 
         {current?.pixPayload ? (
-          <div className="card p-5 space-y-5">
-            <div className="flex flex-wrap items-start justify-between gap-2 border-b border-[color-mix(in_oklab,var(--ink)_7%,transparent)] pb-4">
-              <div>
-                <p className="font-heading text-xl text-[var(--ink)]">{current.type.name}</p>
+          <div className="card p-4 sm:p-5 space-y-5">
+            <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[color-mix(in_oklab,var(--ink)_7%,transparent)] pb-4">
+              <div className="min-w-0 flex-1">
+                <p className="font-heading break-words text-xl leading-snug text-[var(--ink)]">{current.type.name}</p>
                 <p className="text-xs text-[var(--muted)]">{formatWhen(current.start)}</p>
               </div>
-              <div className="text-right">
+              <div className="shrink-0 sm:text-right">
                 <p className="font-heading text-2xl text-[var(--brand)]">{formatBRL(current.type.priceCents)}</p>
                 {payMeta && <StatusBadge tone={payMeta.tone}>{payMeta.label}</StatusBadge>}
               </div>
@@ -114,7 +114,13 @@ export default async function PagamentosPage({
                   </summary>
                   <form action={uploadProof} className="mt-3 space-y-3" encType="multipart/form-data">
                     <input type="hidden" name="appointmentId" value={current.id} />
-                    <input className="input" type="file" name="proof" accept="image/*,application/pdf" required />
+                    <input
+                        className="input overflow-hidden text-xs file:mr-2.5 file:rounded-full file:border-0 file:bg-[var(--paper)] file:px-3 file:py-1 file:text-xs file:font-semibold file:text-[var(--ink)]"
+                        type="file"
+                        name="proof"
+                        accept="image/*,application/pdf"
+                        required
+                      />
                     <button type="submit" className="btn btn-outline w-full">
                       <Upload className="h-4 w-4" />
                       Substituir comprovante
@@ -168,7 +174,13 @@ export default async function PagamentosPage({
                           Aceita imagem (print) ou PDF do comprovante bancário.
                         </p>
                       </div>
-                      <input className="input" type="file" name="proof" accept="image/*,application/pdf" required />
+                      <input
+                        className="input overflow-hidden text-xs file:mr-2.5 file:rounded-full file:border-0 file:bg-[var(--paper)] file:px-3 file:py-1 file:text-xs file:font-semibold file:text-[var(--ink)]"
+                        type="file"
+                        name="proof"
+                        accept="image/*,application/pdf"
+                        required
+                      />
                       <button type="submit" className="btn btn-primary w-full">
                         <Upload className="h-4 w-4" />
                         Enviar comprovante e reservar horário

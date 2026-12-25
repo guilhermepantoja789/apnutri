@@ -11,7 +11,7 @@ declare global {
 
 declare const self: ServiceWorkerGlobalScope;
 
-const CACHEABLE_MEDIA_PREFIXES = ["/api/files/foods/", "/api/files/feed/", "/uploads/brand/"];
+const CACHEABLE_MEDIA_PREFIXES = ["/api/files/foods/", "/api/files/feed/", "/api/files/vitrine/", "/uploads/brand/"];
 
 function isCacheablePatientVisualAsset(pathname: string): boolean {
   return CACHEABLE_MEDIA_PREFIXES.some((prefix) => pathname.startsWith(prefix));
@@ -45,10 +45,19 @@ const serwist = new Serwist({
         url.pathname === "/conta/plano" ||
         url.pathname === "/conta/diario" ||
         url.pathname === "/conta/evolucao" ||
-        url.pathname === "/conta/feed",
+        url.pathname === "/conta/feed" ||
+        url.pathname === "/conta/vitrine",
       handler: new NetworkFirst({
         cacheName: "apnutri-patient-offline",
         networkTimeoutSeconds: 4,
+        plugins: [
+          new CacheableResponsePlugin({ statuses: [200] }),
+          new ExpirationPlugin({
+            maxEntries: 30,
+            maxAgeSeconds: 7 * 24 * 60 * 60,
+            purgeOnQuotaError: true,
+          }),
+        ],
       }),
     },
     ...defaultCache,
@@ -90,6 +99,8 @@ self.addEventListener("fetch", (event) => {
     request.destination === "audio" ||
     request.destination === "video" ||
     url.pathname.startsWith("/uploads/chat-audio/") ||
+    url.pathname.startsWith("/api/foods/search") ||
+    url.pathname.startsWith("/api/foods/substitutions") ||
     isPrivateApiFile ||
     (url.pathname.startsWith("/api/meal-plans/") && url.pathname.endsWith("/pdf"))
   ) {

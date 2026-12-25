@@ -87,7 +87,7 @@ export function ResponsiveDialog({
         aria-hidden="true"
       />
       <div
-        className={`relative z-10 flex w-full flex-col bg-[var(--surface)] shadow-2xl ${
+        className={`relative z-10 flex min-w-0 w-full flex-col overflow-hidden bg-[var(--surface)] shadow-2xl ${
           isDrawer
             ? `animate-sheet-up pb-safe max-h-[92dvh] rounded-t-[1.75rem] sm:h-dvh sm:max-h-dvh sm:rounded-none sm:border-l sm:border-[color-mix(in_oklab,var(--ink)_10%,transparent)] ${DRAWER_SIZE_CLASS[size]}`
             : `animate-sheet-up pb-safe max-h-[90dvh] rounded-t-[1.75rem] sm:rounded-3xl ${MODAL_SIZE_CLASS[size]}`
@@ -97,15 +97,22 @@ export function ResponsiveDialog({
           <div className="h-1.5 w-11 rounded-full bg-[color-mix(in_oklab,var(--ink)_15%,transparent)]" />
         </div>
 
-        <div className="flex shrink-0 items-start justify-between gap-3 border-b border-[color-mix(in_oklab,var(--ink)_8%,transparent)] px-5 py-4 sm:px-6">
-          <div className="min-w-0 space-y-0.5">
+        <div className="flex shrink-0 items-start justify-between gap-3 border-b border-[color-mix(in_oklab,var(--ink)_8%,transparent)] px-4 py-3.5 sm:px-6 sm:py-4">
+          <div className="min-w-0 flex-1 space-y-0.5">
             <div className="flex flex-wrap items-center gap-2">
-              <h2 id={titleId} className="font-heading text-xl leading-tight text-[var(--ink)] sm:text-2xl">
+              <h2
+                id={titleId}
+                className="font-heading break-words [overflow-wrap:anywhere] text-xl leading-tight text-[var(--ink)] sm:text-2xl"
+              >
                 {title}
               </h2>
               {headerBadge}
             </div>
-            {description && <p className="text-xs leading-relaxed text-[var(--muted)]">{description}</p>}
+            {description && (
+              <p className="break-words [overflow-wrap:anywhere] text-xs leading-relaxed text-[var(--muted)]">
+                {description}
+              </p>
+            )}
           </div>
           <button
             type="button"
@@ -117,10 +124,10 @@ export function ResponsiveDialog({
           </button>
         </div>
 
-        <div className={`pwa-scroll flex-1 px-5 py-5 sm:px-6 ${bodyClassName}`}>{children}</div>
+        <div className={`pwa-scroll min-w-0 flex-1 px-4 py-4 sm:px-6 sm:py-5 ${bodyClassName}`}>{children}</div>
 
         {footer && (
-          <div className="shrink-0 flex flex-wrap items-center justify-end gap-2 border-t border-[color-mix(in_oklab,var(--ink)_8%,transparent)] bg-[var(--surface)] px-5 py-3.5 sm:px-6">
+          <div className="shrink-0 flex flex-wrap items-center justify-end gap-2 border-t border-[color-mix(in_oklab,var(--ink)_8%,transparent)] bg-[var(--surface)] px-4 py-3 sm:px-6 sm:py-3.5">
             {footer}
           </div>
         )}

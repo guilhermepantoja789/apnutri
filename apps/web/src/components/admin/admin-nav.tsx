@@ -23,6 +23,7 @@ import {
   Apple,
   BookOpen,
   Newspaper,
+  ShoppingBag,
   Trophy,
   Workflow,
   Menu,
@@ -103,6 +104,7 @@ const NAV_GROUPS: NavGroup[] = [
       { href: "/admin/templates", label: "Templates", icon: BookOpen },
       { href: "/admin/feed", label: "Feed & Cardápio", icon: Newspaper },
       { href: "/admin/comunidade", label: "Comunidade", icon: Trophy },
+      { href: "/admin/vitrine", label: "Vitrine & Indicações", icon: ShoppingBag },
       { href: "/admin/fluxos", label: "Fluxos (Bot)", icon: Workflow, adminOnly: true },
     ],
   },
@@ -333,8 +335,8 @@ export function AdminNav({
       </header>
 
       {/* Scrollable Main Content */}
-      <main className="pwa-scroll min-w-0">
-        <div className="mx-auto max-w-6xl px-4 py-5 pb-8 sm:px-6 lg:px-10 lg:py-8">{children}</div>
+      <main className="pwa-scroll px-safe min-w-0">
+        <div className="mx-auto w-full min-w-0 max-w-6xl px-3.5 py-4 pb-10 sm:px-6 lg:px-10 lg:py-8">{children}</div>
       </main>
 
       {/* Mobile Native Admin Bottom Tab Bar — stays in flow so iOS keyboard focus never shifts inputs */}

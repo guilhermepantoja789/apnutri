@@ -10,6 +10,7 @@ import {
   calculateWhr,
   calculateWhtr,
   DEFAULT_BRAZIL_FOOD_REGION,
+  deriveBiaCompositionSummary,
   evaluateFoodForRegion,
   getRegionPromptGuidance,
   inferRegionFromLocation,
@@ -347,6 +348,88 @@ describe("B-Max BM-A15 Clinical BIA Composition Engine (Sun et al. / Janssen)", 
     expect(badImp.estimationMethod).toBe("WEIGHT_ONLY");
     expect(badImp.resistanceOhm).toBeUndefined();
     expect(badImp.warnings[0]).toContain("faixa fisiológica");
+  });
+
+  it("computes full OKOK-style derived BIA indicators, body score, body type, metabolic age and clinical bands (APN-12)", () => {
+    // 1. With 50 kHz impedance
+    const maleBia = calculateBiaComposition({
+      weightKg: 75,
+      heightCm: 178,
+      ageYears: 30,
+      sex: "MALE",
+      impedanceOhm: 500,
+    });
+    expect(maleBia.estimationMethod).toBe("BIA_IMPEDANCE");
+    expect(maleBia.skeletalMusclePct).toBeGreaterThan(35);
+    expect(maleBia.subcutaneousFatPct).toBeGreaterThan(5);
+    expect(maleBia.subcutaneousFatPct!).toBeLessThan(maleBia.bodyFatPct!);
+    expect(maleBia.proteinPct).toBeGreaterThanOrEqual(12);
+    expect(maleBia.proteinPct).toBeLessThanOrEqual(24);
+    expect(maleBia.proteinMassKg).toBeGreaterThan(8);
+    expect(maleBia.idealWeightKg).toBeCloseTo(69.7, 0);
+    expect(maleBia.weightControlKg).toBeCloseTo(-5.3, 0);
+    expect(maleBia.metabolicAgeYears).toBeGreaterThanOrEqual(15);
+    expect(maleBia.metabolicAgeYears).toBeLessThanOrEqual(50);
+    expect(maleBia.bodyScore).toBeGreaterThanOrEqual(50);
+    expect(maleBia.bodyScore).toBeLessThanOrEqual(100);
+    expect(maleBia.bodyType).toBeTruthy();
+    expect(maleBia.indicators?.length).toBe(10);
+    expect(maleBia.indicators?.map((i) => i.key)).toEqual([
+      "bmi",
+      "bodyFatPct",
+      "skeletalMusclePct",
+      "bodyWaterPct",
+      "proteinPct",
+      "subcutaneousFatPct",
+      "visceralFatLevel",
+      "boneMassKg",
+      "bmrKcal",
+      "metabolicAgeYears",
+    ]);
+
+    // 2. Anthropometric OKOK-style estimation when scale sends weight only (no impedance)
+    const femaleEst = calculateBiaComposition({
+      weightKg: 64,
+      heightCm: 165,
+      ageYears: 32,
+      sex: "FEMALE",
+      allowBmiFallback: true,
+    });
+    expect(femaleEst.estimationMethod).toBe("BMI_FALLBACK");
+    expect(femaleEst.bodyFatPct).toBeGreaterThan(22);
+    expect(femaleEst.subcutaneousFatPct).toBeGreaterThan(18);
+    expect(femaleEst.proteinPct).toBeGreaterThanOrEqual(12);
+    expect(femaleEst.idealWeightKg).toBeCloseTo(59.9, 0);
+    expect(femaleEst.bodyScore).toBeGreaterThanOrEqual(50);
+    expect(femaleEst.indicators?.length).toBe(10);
+
+    // 3. High-BMI case reflects elevated body fat, visceral risk, and lower body score
+    const highBmi = calculateBiaComposition({
+      weightKg: 112,
+      heightCm: 172,
+      ageYears: 45,
+      sex: "MALE",
+      allowBmiFallback: true,
+    });
+    expect(highBmi.bodyScore!).toBeLessThan(maleBia.bodyScore!);
+    expect(["Sobrepeso", "Obeso"]).toContain(highBmi.bodyType);
+    expect(highBmi.visceralFatLevel!).toBeGreaterThanOrEqual(10);
+    expect(highBmi.metabolicAgeYears!).toBeGreaterThan(45);
+
+    // 4. deriveBiaCompositionSummary enriches persisted measurements cleanly
+    const derived = deriveBiaCompositionSummary({
+      weightKg: 70,
+      heightCm: 175,
+      ageYears: 29,
+      sex: "MALE",
+      bodyFatPct: 16.5,
+      skeletalMuscleKg: 34.5,
+    });
+    expect(derived).not.toBeNull();
+    expect(derived?.estimationMethod).toBe("DEVICE_DIRECT");
+    expect(derived?.bodyScore).toBeGreaterThanOrEqual(80);
+    expect(["Atlético", "Padrão musculoso", "Padrão"]).toContain(derived?.bodyType);
+    expect(deriveBiaCompositionSummary({ weightKg: null })).toBeNull();
   });
 });
 

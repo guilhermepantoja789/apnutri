@@ -16,6 +16,7 @@ import {
   ClipboardList,
   CheckCircle2,
   Newspaper,
+  ShoppingBag,
   Users,
   QrCode,
   ShieldCheck,
@@ -60,6 +61,7 @@ const ROUTE_META: Array<{ match: string; exact?: boolean; title: string; isRootT
   { match: "/conta/pagamentos", title: "Pagamentos Pix" },
   { match: "/conta/feed", title: "Cardápio & Feed" },
   { match: "/conta/comunidade", title: "Comunidade" },
+  { match: "/conta/vitrine", title: "Vitrine & Indicações" },
   { match: "/conta/dados", title: "Meus Dados & LGPD" },
 ];
 
@@ -105,6 +107,7 @@ const DESKTOP_GROUPS: Array<{ title: string; items: MenuEntry[] }> = [
     items: [
       { href: "/conta/feed", label: "Cardápio & Feed", icon: Newspaper },
       { href: "/conta/comunidade", label: "Comunidade", icon: Users },
+      { href: "/conta/vitrine", label: "Vitrine & Indicações", icon: ShoppingBag },
       { href: "/conta/dados", label: "Dados & Privacidade", icon: ShieldCheck },
     ],
   },
@@ -120,6 +123,7 @@ const SHEET_QUICK_TILES: MenuEntry[] = [
 const SHEET_MORE_LIST: MenuEntry[] = [
   { href: "/conta/feed", label: "Cardápio & Feed", sub: "Pratos recomendados, dicas e receitas", icon: Newspaper },
   { href: "/conta/comunidade", label: "Comunidade & Desafios", sub: "Check-ins e conquistas", icon: Users },
+  { href: "/conta/vitrine", label: "Vitrine & Indicações", sub: "Suplementos, medicamentos e produtos", icon: ShoppingBag },
   { href: "/conta/anamnese", label: "Anamnese", sub: "Questionário de saúde", icon: ClipboardList },
   { href: "/conta/acompanhamento", label: "Acompanhamento", sub: "Formulários pós-consulta", icon: CheckCircle2, badge: "followup" },
   { href: "/conta/espera", label: "Lista de Espera", sub: "Avisos de novas vagas", icon: Clock3 },
@@ -369,14 +373,14 @@ export function PatientAppChrome({
 
       {/* Main Content Area */}
       {fullHeight ? (
-        <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-          <div className="mx-auto flex min-h-0 w-full max-w-5xl flex-1 flex-col px-3 py-3 sm:px-6 md:px-8 md:py-6">
+        <main className="px-safe flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+          <div className="mx-auto flex min-h-0 min-w-0 w-full max-w-5xl flex-1 flex-col px-3 py-2.5 sm:px-6 sm:py-3 md:px-8 md:py-6">
             {children}
           </div>
         </main>
       ) : (
-        <main className="pwa-scroll min-w-0">
-          <div className="mx-auto w-full max-w-5xl px-4 py-4 pb-8 sm:px-6 md:px-8 md:py-7">
+        <main className="pwa-scroll px-safe min-w-0">
+          <div className="mx-auto w-full min-w-0 max-w-5xl px-3.5 py-4 pb-10 sm:px-6 md:px-8 md:py-7">
             {children}
           </div>
         </main>
@@ -464,12 +468,12 @@ export function PatientAppChrome({
             </div>
 
             {/* Profile Header */}
-            <div className="flex items-center justify-between gap-3 border-b border-[color-mix(in_oklab,var(--ink)_7%,transparent)] px-5 pb-3.5 pt-2">
-              <div className="flex min-w-0 items-center gap-3">
+            <div className="flex items-center justify-between gap-3 border-b border-[color-mix(in_oklab,var(--ink)_7%,transparent)] px-4 pb-3.5 pt-2 sm:px-5">
+              <div className="flex min-w-0 flex-1 items-center gap-3">
                 <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[var(--brand)] text-sm font-bold text-white shadow-sm">
                   {getInitials(patientName)}
                 </div>
-                <div className="min-w-0">
+                <div className="min-w-0 flex-1">
                   <p className="truncate font-semibold text-sm text-[var(--ink)]">{patientName}</p>
                   <p className="truncate text-xs text-[var(--muted)]">{patientEmail}</p>
                 </div>
@@ -477,7 +481,7 @@ export function PatientAppChrome({
               <button
                 type="button"
                 onClick={() => setSheetOpen(false)}
-                className="btn-icon bg-[var(--paper)] text-[var(--muted)]"
+                className="btn-icon shrink-0 bg-[var(--paper)] text-[var(--muted)]"
                 aria-label="Fechar menu"
               >
                 <X className="h-5 w-5" />
@@ -485,7 +489,7 @@ export function PatientAppChrome({
             </div>
 
             {/* Scrollable sheet body */}
-            <div className="pwa-scroll px-5 py-4 space-y-5">
+            <div className="pwa-scroll px-4 py-4 pb-6 space-y-5 sm:px-5">
               {/* Quick 2x2 tiles */}
               <div className="grid grid-cols-2 gap-2.5">
                 {SHEET_QUICK_TILES.map((item) => {
@@ -500,25 +504,25 @@ export function PatientAppChrome({
                         vibrateLight(8);
                         setSheetOpen(false);
                       }}
-                      className={`card-interactive relative flex items-center gap-3 rounded-2xl border p-3.5 ${
+                      className={`card-interactive relative flex min-w-0 items-center gap-2.5 rounded-2xl border p-3 sm:gap-3 sm:p-3.5 ${
                         active
                           ? "border-[var(--brand)] bg-[color-mix(in_oklab,var(--brand)_10%,var(--surface))]"
                           : "border-[color-mix(in_oklab,var(--ink)_8%,transparent)] bg-[var(--paper)]/60"
                       }`}
                     >
                       <div
-                        className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
+                        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl sm:h-10 sm:w-10 ${
                           active ? "bg-[var(--brand)] text-white" : "bg-[var(--surface)] text-[var(--brand)] shadow-xs"
                         }`}
                       >
                         <Icon className="h-5 w-5" />
                       </div>
-                      <div className="min-w-0">
+                      <div className={`min-w-0 flex-1 ${count > 0 ? "pr-5" : ""}`}>
                         <p className="truncate text-sm font-semibold text-[var(--ink)]">{item.label}</p>
                         {item.sub && <p className="truncate text-[11px] text-[var(--muted)]">{item.sub}</p>}
                       </div>
                       {count > 0 && (
-                        <span className="absolute right-2.5 top-2.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-[var(--accent)] px-1.5 text-[10px] font-bold text-white">
+                        <span className="absolute right-2 top-2 flex h-5 min-w-5 items-center justify-center rounded-full bg-[var(--accent)] px-1.5 text-[10px] font-bold text-white">
                           {count}
                         </span>
                       )}

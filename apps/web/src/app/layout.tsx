@@ -112,7 +112,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
           <div
             role="status"
             aria-label="Ambiente de Homologação"
-            className="sticky top-0 z-50 border-b border-amber-500/40 bg-amber-400 px-3 py-1.5 text-center text-xs font-semibold tracking-wide text-amber-950"
+            className="sticky top-0 z-50 shrink-0 border-b border-amber-500/40 bg-amber-400 px-3 py-1.5 pt-[calc(0.375rem+env(safe-area-inset-top,0px))] text-center text-[11px] font-semibold leading-snug tracking-wide text-amber-950 sm:text-xs"
           >
             AMBIENTE DE HOMOLOGAÇÃO (STAGING) — DADOS SINTÉTICOS · NÃO É PRODUÇÃO
           </div>
