@@ -36,6 +36,7 @@ import { sanitizePixEmvText, timeStringToMinutes } from "@/lib/admin-labels";
 import type { ActionState } from "@/components/admin/form-controls";
 import { getSettings } from "@/lib/settings";
 import { invalidateSettingsCache } from "@/lib/cache";
+import { clampDailyLimit } from "@/lib/ai-plate-quota";
 import { deleteUploadFile } from "@/lib/uploads";
 import {
   DEFAULT_PRIVACY_PATH,
@@ -328,6 +329,25 @@ export async function saveSettingsSection(section: "branding" | "content" | "pix
     data: { [section]: payload as object },
   });
   await invalidateSettingsCache();
+}
+
+export async function saveAiPlateDailyLimit(formData: FormData) {
+  await admin();
+  await ensureSiteSettingsRow();
+  const limit = clampDailyLimit(formData.get("aiPlateDailyLimit"));
+  const current = await getSettings();
+  await prisma.siteSettings.update({
+    where: { id: "default" },
+    data: {
+      integrations: {
+        ...current.integrations,
+        aiPlateDailyLimit: limit,
+      },
+    },
+  });
+  await invalidateSettingsCache();
+  revalidatePath("/admin/integracoes");
+  revalidatePath("/conta/diario");
 }
 
 const ALLOWED_JSON_SECTIONS = new Set(["branding", "content", "pix", "marketing", "lgpd"]);

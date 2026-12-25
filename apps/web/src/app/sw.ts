@@ -11,7 +11,7 @@ declare global {
 
 declare const self: ServiceWorkerGlobalScope;
 
-const CACHEABLE_MEDIA_PREFIXES = ["/api/files/foods/", "/api/files/feed/", "/uploads/brand/"];
+const CACHEABLE_MEDIA_PREFIXES = ["/api/files/foods/", "/api/files/feed/", "/api/files/vitrine/", "/uploads/brand/"];
 
 function isCacheablePatientVisualAsset(pathname: string): boolean {
   return CACHEABLE_MEDIA_PREFIXES.some((prefix) => pathname.startsWith(prefix));
@@ -45,7 +45,8 @@ const serwist = new Serwist({
         url.pathname === "/conta/plano" ||
         url.pathname === "/conta/diario" ||
         url.pathname === "/conta/evolucao" ||
-        url.pathname === "/conta/feed",
+        url.pathname === "/conta/feed" ||
+        url.pathname === "/conta/vitrine",
       handler: new NetworkFirst({
         cacheName: "apnutri-patient-offline",
         networkTimeoutSeconds: 4,

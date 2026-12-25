@@ -48,6 +48,8 @@ interface FoodRow {
   sugarG?: number | null;
   imagePath?: string | null;
   imageSource?: string | null;
+  verified?: boolean;
+  aiUsageCount?: number;
   micronutrients?: Micronutrients | null;
   substitutionGroupId?: string | null;
   substitutionGroup?: { id: string; name: string; slug: string } | null;
@@ -88,6 +90,7 @@ const SOURCE_LABELS: Record<string, string> = {
   CUSTOM: "Próprios",
   OFF: "Open Food Facts",
   USDA: "USDA",
+  AI_ESTIMATED: "IA (Evolutiva)",
 };
 
 const MICRO_LABELS: Array<{ key: keyof Micronutrients; label: string; unit: string }> = [
@@ -122,6 +125,8 @@ export function FoodCatalogClient({
     OFF: number;
     USDA: number;
     CUSTOM: number;
+    AI_ESTIMATED?: number;
+    aiPending?: number;
   };
 }) {
   const [q, setQ] = useState("");
@@ -206,6 +211,7 @@ export function FoodCatalogClient({
     { key: "CUSTOM", count: stats.CUSTOM },
     { key: "OFF", count: stats.OFF },
     { key: "USDA", count: stats.USDA },
+    { key: "AI_ESTIMATED", count: stats.AI_ESTIMATED || 0 },
   ];
 
   return (
@@ -222,7 +228,8 @@ export function FoodCatalogClient({
           </nav>
           <h1 className="font-heading text-3xl tracking-tight sm:text-4xl">Base Nutricional</h1>
           <p className="text-sm text-[var(--muted)]">
-            {stats.total} alimentos ativos · {stats.withImage} com foto · busca rápida por nome, marca ou sinônimo.
+            {stats.total} alimentos ativos · {stats.withImage} com foto
+            {stats.aiPending ? ` · ${stats.aiPending} estimativa(s) IA pendente(s) de revisão` : ""} · busca rápida por nome, marca ou sinônimo.
           </p>
         </div>
 
@@ -425,7 +432,7 @@ export function FoodCatalogClient({
                     className="!rounded-none !border-x-0 !border-t-0"
                   />
                   <span className="absolute left-2.5 top-2.5 rounded-full border border-white/60 bg-white/90 px-2 py-0.5 text-[10px] font-bold text-[var(--ink)] backdrop-blur-xs">
-                    {f.source}
+                    {f.source === "AI_ESTIMATED" ? (f.verified ? "IA ✓" : "IA · Pendente") : f.source}
                   </span>
                   <span className="absolute right-2.5 top-2.5 rounded-full bg-black/65 px-2 py-0.5 text-[10px] font-semibold text-white backdrop-blur-xs">
                     {Math.round(f.energyKcal)} kcal
@@ -511,8 +518,12 @@ export function FoodCatalogClient({
                       </div>
                     </td>
                     <td className="px-3 py-2.5">
-                      <span className="rounded-full bg-[var(--paper)] px-2 py-0.5 text-[10px] font-semibold">
-                        {f.source}
+                      <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                        f.source === "AI_ESTIMATED" && !f.verified
+                          ? "bg-amber-100 text-amber-900"
+                          : "bg-[var(--paper)]"
+                      }`}>
+                        {f.source === "AI_ESTIMATED" ? (f.verified ? "IA ✓" : "IA · Pendente") : f.source}
                       </span>
                     </td>
                     <td className="px-3 py-2.5 text-xs text-[var(--muted)]">
@@ -579,6 +590,11 @@ export function FoodCatalogClient({
         onImageChanged={(updated) => {
           setSelectedFood(updated);
           setItems((prev) => prev.map((it) => (it.id === updated.id ? { ...it, ...updated } : it)));
+        }}
+        onApproved={(updated) => {
+          setSelectedFood(updated);
+          setItems((prev) => prev.map((it) => (it.id === updated.id ? { ...it, ...updated } : it)));
+          setStatus({ ok: true, text: `"${updated.name}" aprovado e promovido para a base verificada!` });
         }}
         onDeleted={handleFoodDeleted}
       />
@@ -1086,18 +1102,21 @@ function FoodDetailDrawer({
   onClose,
   onEdit,
   onImageChanged,
+  onApproved,
   onDeleted,
 }: {
   food: FoodRow | null;
   onClose: () => void;
   onEdit: (food: FoodRow) => void;
   onImageChanged: (food: FoodRow) => void;
+  onApproved: (food: FoodRow) => void;
   onDeleted: (id: string, softDeleted: boolean) => void;
 }) {
   const [detail, setDetail] = useState<FoodRow | null>(null);
   const [selectedGrams, setSelectedGrams] = useState<number>(100);
   const [subs, setSubs] = useState<SubstitutionSuggestion[]>([]);
   const [uploading, setUploading] = useState(false);
+  const [approving, setApproving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [err, setErr] = useState("");
 
@@ -1156,6 +1175,24 @@ function FoodDetailDrawer({
     }
   }
 
+  async function approveFood() {
+    if (!detail) return;
+    setApproving(true);
+    setErr("");
+    try {
+      const res = await fetch(`/api/foods/${detail.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ verified: true, priority: 90 }),
+      });
+      const data = await res.json();
+      if (!res.ok) setErr(data.error || "Erro ao aprovar alimento.");
+      else if (data.food) onApproved(data.food);
+    } finally {
+      setApproving(false);
+    }
+  }
+
   async function removeFood() {
     if (!detail || !confirm(`Desativar ou remover "${detail.name}"?`)) return;
     setDeleting(true);
@@ -1201,6 +1238,17 @@ function FoodDetailDrawer({
             <span>{deleting ? "Removendo…" : "Desativar"}</span>
           </button>
           <div className="flex items-center gap-2">
+            {active.source === "AI_ESTIMATED" && !active.verified && (
+              <button
+                type="button"
+                className="btn btn-sm border border-emerald-200 bg-emerald-50 text-emerald-900 hover:bg-emerald-100"
+                disabled={approving}
+                onClick={approveFood}
+              >
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                <span>{approving ? "Aprovando…" : "Aprovar na base"}</span>
+              </button>
+            )}
             <button type="button" className="btn btn-outline btn-sm" onClick={() => onEdit(active)}>
               <Pencil className="h-3.5 w-3.5" />
               <span>Editar</span>

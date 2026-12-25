@@ -1,4 +1,5 @@
-import { Trophy, MessageCircle } from "lucide-react";
+import Link from "next/link";
+import { Trophy, MessageCircle, ShoppingBag } from "lucide-react";
 import { AdminShell } from "@/components/admin-shell";
 import { EmptyState, PageHeader, SectionCard, StatusBadge } from "@/components/admin/ui";
 import { prisma } from "@apnutri/db";
@@ -33,7 +34,15 @@ export default async function AdminComunidadePage() {
         title="Comunidade & Desafios"
         description="Crie desafios coletivos para engajar pacientes e modere o mural comunitário (com privacidade LGPD por apelido e opt-in)."
         breadcrumbs={[{ label: "Painel", href: "/admin" }, { label: "Comunidade" }]}
-        actions={<NewChallengeButton />}
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <Link href="/admin/vitrine" className="btn btn-ghost btn-sm">
+              <ShoppingBag className="h-4 w-4" />
+              Vitrine & Indicações
+            </Link>
+            <NewChallengeButton />
+          </div>
+        }
       />
 
       <div className="space-y-6">
