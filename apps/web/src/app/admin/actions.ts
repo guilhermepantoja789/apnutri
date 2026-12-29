@@ -1060,14 +1060,23 @@ export async function saveEnergyCalculation(formData: FormData) {
 export async function saveGoal(formData: FormData) {
   await staff();
   const patientId = String(formData.get("patientId"));
+  const title = String(formData.get("title") || "").trim();
+  if (!patientId || !title) return;
+  const rawFreq = String(formData.get("frequency") || "daily").trim();
+  const frequency = ["daily", "weekly", "custom"].includes(rawFreq) ? rawFreq : "daily";
+  const icon = String(formData.get("icon") || "").trim().slice(0, 16) || null;
   await prisma.goal.create({
     data: {
       patientId,
-      title: String(formData.get("title")),
-      target: String(formData.get("target") || "") || null,
+      title,
+      target: String(formData.get("target") || "").trim() || null,
+      frequency,
+      icon,
     },
   });
   revalidatePath(`/admin/pacientes/${patientId}`);
+  revalidatePath("/conta");
+  revalidatePath("/conta/evolucao");
 }
 
 export async function saveMealPlan(formData: FormData) {

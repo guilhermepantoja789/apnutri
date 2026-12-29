@@ -3,8 +3,9 @@ import { getAuthenticatedApiUser } from "@/lib/session";
 import { learnFromUserDiaryFeedback } from "@/lib/ai-food-evolution";
 import { getPlateAiQuotaStatus } from "@/lib/ai-plate-quota";
 import { deletePatientFoodLogs } from "@/lib/diary-deletion";
-import { FoodLogSource, prisma } from "@apnutri/db";
+import { FoodLogAdherence, FoodLogMood, FoodLogSource, prisma } from "@apnutri/db";
 import { nutrientsForGrams } from "@apnutri/nutrition";
+import { BehavioralDiaryFieldsSchema, normalizeSymptoms } from "@/lib/behavioral-diary";
 import { z } from "zod";
 
 const UpdateLogSchema = z.object({
@@ -22,7 +23,7 @@ const UpdateLogSchema = z.object({
   fiberG: z.number().min(0).max(200).optional(),
   confirmed: z.boolean().optional(),
   notes: z.string().max(300).optional().nullable(),
-});
+}).merge(BehavioralDiaryFieldsSchema);
 
 const LogSchema = z.object({
   type: z.enum(["food", "hydration"]).default("food"),
@@ -36,7 +37,7 @@ const LogSchema = z.object({
   notes: z.string().optional().nullable(),
   amountMl: z.number().int().positive().max(3000).optional(),
   loggedAt: z.string().optional(),
-});
+}).merge(BehavioralDiaryFieldsSchema);
 
 export async function GET(req: NextRequest) {
   const auth = await getAuthenticatedApiUser();
@@ -125,6 +126,11 @@ export async function POST(req: NextRequest) {
       source: d.source,
       confirmed: true,
       notes: d.notes || null,
+      hungerBefore: d.hungerBefore ?? null,
+      satietyAfter: d.satietyAfter ?? null,
+      mood: (d.mood as FoodLogMood | null | undefined) ?? null,
+      symptoms: normalizeSymptoms(d.symptoms),
+      adherence: (d.adherence as FoodLogAdherence | null | undefined) ?? null,
     },
     include: { food: true, measure: true },
   });
@@ -235,6 +241,11 @@ export async function PATCH(req: NextRequest) {
       fiberG,
       confirmed: d.confirmed ?? true,
       ...(d.notes !== undefined ? { notes: d.notes } : {}),
+      ...(d.hungerBefore !== undefined ? { hungerBefore: d.hungerBefore } : {}),
+      ...(d.satietyAfter !== undefined ? { satietyAfter: d.satietyAfter } : {}),
+      ...(d.mood !== undefined ? { mood: d.mood as FoodLogMood | null } : {}),
+      ...(d.symptoms !== undefined ? { symptoms: normalizeSymptoms(d.symptoms) } : {}),
+      ...(d.adherence !== undefined ? { adherence: d.adherence as FoodLogAdherence | null } : {}),
     },
     include: { food: true, measure: true },
   });

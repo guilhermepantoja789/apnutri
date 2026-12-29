@@ -149,6 +149,28 @@ enum PrescriptionItemType {
   OTHER
 }
 
+enum FoodLogMood {
+  CALM
+  ANXIOUS
+  STRESSED
+  TIRED
+  HAPPY
+  RUSHED
+}
+
+enum FoodLogAdherence {
+  ON_PLAN
+  PARTIAL
+  OFF_PLAN
+}
+
+enum PatientReminderKind {
+  HYDRATION
+  SUPPLEMENT
+  MEAL
+  HABIT
+}
+
 model User {
   id               String    @id
   name             String
@@ -177,6 +199,8 @@ model User {
   measurements            Measurement[]
   energyCalculations      EnergyCalculation[]
   goals                   Goal[]
+  goalCheckIns            GoalCheckIn[]
+  reminders               PatientReminder[]
   mealPlans               MealPlan[]
   followUps               FollowUp[]
   flowSessions            FlowSession[]
@@ -511,14 +535,57 @@ model EnergyCalculation {
 }
 
 model Goal {
-  id        String    @id @default(cuid())
+  id        String        @id @default(cuid())
   patientId String
-  patient   User      @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  patient   User          @relation(fields: [patientId], references: [id], onDelete: Cascade)
   title     String
   target    String?
-  status    String    @default("active")
+  status    String        @default("active")
+  frequency String        @default("daily")
+  icon      String?
   dueDate   DateTime?
-  createdAt DateTime  @default(now())
+  checkIns  GoalCheckIn[]
+  createdAt DateTime      @default(now())
+
+  @@index([patientId, status])
+}
+
+model GoalCheckIn {
+  id        String   @id @default(cuid())
+  goalId    String
+  goal      Goal     @relation(fields: [goalId], references: [id], onDelete: Cascade)
+  patientId String
+  patient   User     @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  date      String
+  completed Boolean  @default(true)
+  value     Float?
+  note      String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([goalId, date])
+  @@index([patientId, date])
+}
+
+model PatientReminder {
+  id          String              @id @default(cuid())
+  patientId   String
+  patient     User                @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  kind        PatientReminderKind
+  label       String
+  times       String[]            @default([])
+  intervalMin Int?
+  windowStart String?
+  windowEnd   String?
+  quietStart  String?
+  quietEnd    String?
+  active      Boolean             @default(true)
+  lastSentAt  DateTime?
+  createdAt   DateTime            @default(now())
+  updatedAt   DateTime            @updatedAt
+
+  @@index([active, kind])
+  @@index([patientId, active])
 }
 
 model SubstitutionGroup {
@@ -700,10 +767,15 @@ model FoodLogEntry {
   fatG        Float             @default(0)
   fiberG      Float             @default(0)
   photoPath   String?
-  source      FoodLogSource     @default(SEARCH)
-  confirmed   Boolean           @default(true)
-  notes       String?
-  createdAt   DateTime          @default(now())
+  source       FoodLogSource     @default(SEARCH)
+  confirmed    Boolean           @default(true)
+  notes        String?
+  hungerBefore Int?
+  satietyAfter Int?
+  mood         FoodLogMood?
+  symptoms     String[]          @default([])
+  adherence    FoodLogAdherence?
+  createdAt    DateTime          @default(now())
 
   @@index([patientId, loggedAt])
   @@index([patientId, source])

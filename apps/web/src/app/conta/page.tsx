@@ -25,6 +25,7 @@ import {
 import { PatientShell } from "@/components/patient-shell";
 import { EnablePush } from "@/components/enable-push";
 import { QuickHydrationCard } from "@/components/quick-hydration-card";
+import { DailyGoalsCheckIn, type DailyGoalCheckInItem } from "@/components/patient/daily-goals-checkin";
 import { FoodCollageStrip, MacroSplitBar, ProgressRing } from "@/components/visual-rings";
 import { OptimizedImage } from "@/components/optimized-image";
 import { requirePatient } from "@/lib/session";
@@ -41,7 +42,7 @@ import {
   type MealSlotKey,
 } from "@/lib/dish-feed";
 import { RECOMMENDATION_CATEGORY_MAP, type RecommendationCategoryKey } from "@/lib/vitrine";
-import { prisma, formatWhen } from "@apnutri/db";
+import { computeGoalStreak, getLocalDateParts, prisma, formatWhen } from "@apnutri/db";
 
 const FEED_KIND_META: Record<string, { label: string; badgeClass: string; Icon: typeof Sparkles }> = {
   DISH: { label: "Prato", badgeClass: "bg-emerald-50 text-emerald-800", Icon: UtensilsCrossed },
@@ -79,6 +80,7 @@ export default async function ContaHome() {
     labExamsCount,
     labOrdersCount,
     activePrescriptionsCount,
+    activeGoals,
   ] = await Promise.all([
       prisma.user.findUnique({
         where: { id: session.user.id },
@@ -176,9 +178,40 @@ export default async function ContaHome() {
       prisma.prescription.count({
         where: { patientId: session.user.id, isActive: true },
       }),
+      prisma.goal.findMany({
+        where: { patientId: session.user.id, status: "active" },
+        include: {
+          checkIns: {
+            where: { completed: true },
+            select: { date: true },
+            orderBy: { date: "desc" },
+            take: 180,
+          },
+        },
+        orderBy: { createdAt: "asc" },
+      }),
     ]);
 
   const todayWeekday = getWeekdayInTimezone(now, currentUser?.timezone);
+  const todayYmd = getLocalDateParts(now, currentUser?.timezone).ymd;
+  const dailyGoals: DailyGoalCheckInItem[] = activeGoals.map((g) => {
+    const streak = computeGoalStreak(
+      g.checkIns.map((c) => c.date),
+      todayYmd,
+    );
+    return {
+      id: g.id,
+      title: g.title,
+      target: g.target,
+      frequency: g.frequency,
+      icon: g.icon,
+      completedToday: streak.completedToday,
+      currentStreak: streak.currentStreak,
+      longestStreak: streak.longestStreak,
+      last7DaysCount: streak.last7DaysCount,
+      last14DaysRate: streak.last14DaysRate,
+    };
+  });
   const plan = selectActiveMealPlanForWeekday(activePlans, todayWeekday);
   const next = nextConfirmed || nextRequested;
 
@@ -372,6 +405,9 @@ export default async function ContaHome() {
 
           <QuickHydrationCard initialWaterMl={waterToday} goalMl={waterGoal} />
         </div>
+
+        {/* Interactive Daily Goals / Habits Check-in Widget */}
+        <DailyGoalsCheckIn initialGoals={dailyGoals} todayYmd={todayYmd} />
 
         {/* Today's Visual Plate Strip (shown whenever there are real food/plate photos today) */}
         {todayVisualMeals.length > 0 && (
