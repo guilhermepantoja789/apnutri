@@ -52,6 +52,12 @@ import {
   type LabExamOrderDto,
   type LabExamRecordDto,
 } from "@/components/admin/patient-lab-exams";
+import {
+  PatientPrescriptions,
+  type PrescriptionDto,
+  type PrescriptionTemplateDto,
+} from "@/components/admin/patient-prescriptions";
+import type { VitrineQuickPickItem } from "@/components/admin/prescription-item-editor";
 import { getMealPlanStatus, sortPatientMealPlans } from "@/lib/meal-plan-utils";
 
 export interface PatientMealPlanSummary {
@@ -158,9 +164,21 @@ export interface PatientChartData {
   labBiomarkers: LabBiomarkerDto[];
   labExamRecords: LabExamRecordDto[];
   labExamOrders: LabExamOrderDto[];
+  prescriptions: PrescriptionDto[];
+  prescriptionTemplates: PrescriptionTemplateDto[];
+  vitrineItems: VitrineQuickPickItem[];
 }
 
-type TabKey = "resumo" | "planos" | "energia" | "avaliacoes" | "exames" | "diario" | "clinico" | "consultas";
+type TabKey =
+  | "resumo"
+  | "planos"
+  | "receituario"
+  | "energia"
+  | "avaliacoes"
+  | "exames"
+  | "diario"
+  | "clinico"
+  | "consultas";
 
 export function PatientChartClient({ data }: { data: PatientChartData }) {
   const router = useRouter();
@@ -447,6 +465,7 @@ export function PatientChartClient({ data }: { data: PatientChartData }) {
   const tabs: Array<{ key: TabKey; label: string; count?: number }> = [
     { key: "resumo", label: "Resumo" },
     { key: "planos", label: "Planos", count: mealPlans.length },
+    { key: "receituario", label: "Receituário", count: data.prescriptions.length },
     { key: "energia", label: "Energia", count: data.energyCalculations.length },
     { key: "avaliacoes", label: "Avaliações & BIA", count: data.measurements.length },
     { key: "exames", label: "Exames", count: data.labExamRecords.length },
@@ -1224,6 +1243,23 @@ export function PatientChartClient({ data }: { data: PatientChartData }) {
             </div>
           </div>
         </div>
+      )}
+
+      {/* TAB: RECEITUÁRIO */}
+      {tab === "receituario" && (
+        <PatientPrescriptions
+          patientId={patient.id}
+          patientName={patient.name}
+          staffName={data.staffName}
+          appointments={data.appointments.map((a) => ({
+            id: a.id,
+            when: a.when,
+            typeName: a.typeName,
+          }))}
+          vitrineItems={data.vitrineItems}
+          initialPrescriptions={data.prescriptions}
+          initialTemplates={data.prescriptionTemplates}
+        />
       )}
 
       {/* TAB: EXAMES LABORATORIAIS */}

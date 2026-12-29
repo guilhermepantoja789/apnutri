@@ -22,6 +22,7 @@ import {
   FileHeart,
   Apple,
   BookOpen,
+  Pill,
   Newspaper,
   ShoppingBag,
   Trophy,
@@ -102,6 +103,7 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { href: "/admin/alimentos", label: "Alimentos", icon: Apple },
       { href: "/admin/templates", label: "Templates", icon: BookOpen },
+      { href: "/admin/receituario", label: "Receituário & Fórmulas", icon: Pill },
       { href: "/admin/feed", label: "Feed & Cardápio", icon: Newspaper },
       { href: "/admin/comunidade", label: "Comunidade", icon: Trophy },
       { href: "/admin/vitrine", label: "Vitrine & Indicações", icon: ShoppingBag },

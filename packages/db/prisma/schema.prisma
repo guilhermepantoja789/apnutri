@@ -142,6 +142,13 @@ enum LabResultStatus {
   HIGH
 }
 
+enum PrescriptionItemType {
+  SUPPLEMENT
+  COMPOUNDED
+  PHYTOTHERAPIC
+  OTHER
+}
+
 model User {
   id               String    @id
   name             String
@@ -193,6 +200,9 @@ model User {
   labExamRecords          LabExamRecord[]           @relation("PatientLabExamRecords")
   labExamOrders           LabExamOrder[]            @relation("PatientLabExamOrders")
   authoredLabExamOrders   LabExamOrder[]            @relation("AuthorLabExamOrders")
+  prescriptions           Prescription[]            @relation("PatientPrescriptions")
+  authoredPrescriptions   Prescription[]            @relation("AuthorPrescriptions")
+  prescriptionTemplates   PrescriptionTemplate[]    @relation("CreatedPrescriptionTemplates")
   consentRecords          ConsentRecord[]
   aiUsageLogs             AiUsageLog[]
 
@@ -348,6 +358,7 @@ model Appointment {
   notesClinical      ClinicalNote[]
   followUps          FollowUp[]
   waitlistOffers     WaitlistEntry[]
+  prescriptions      Prescription[]
 
   @@index([start, end])
   @@index([patientId, start])
@@ -916,8 +927,9 @@ model RecommendationItem {
   published     Boolean                  @default(true)
   archived      Boolean                  @default(false)
   sortOrder     Int                      @default(0)
-  bookmarks     RecommendationBookmark[]
-  createdAt     DateTime                 @default(now())
+  bookmarks         RecommendationBookmark[]
+  prescriptionItems PrescriptionItem[]
+  createdAt         DateTime                 @default(now())
   updatedAt     DateTime                 @updatedAt
 
   @@index([published, archived, featured(sort: Desc), sortOrder, createdAt(sort: Desc)], map: "RecommendationItem_vitrine_active_idx")
@@ -1190,4 +1202,74 @@ model LabExamOrder {
 
   @@index([patientId, issuedAt(sort: Desc)])
   @@index([authorId])
+}
+
+model Prescription {
+  id               String             @id @default(cuid())
+  patientId        String
+  patient          User               @relation("PatientPrescriptions", fields: [patientId], references: [id], onDelete: Restrict)
+  authorId         String
+  author           User               @relation("AuthorPrescriptions", fields: [authorId], references: [id], onDelete: Restrict)
+  appointmentId    String?
+  appointment      Appointment?       @relation(fields: [appointmentId], references: [id], onDelete: SetNull)
+  title            String
+  validityDays     Int?
+  validUntil       DateTime?
+  durationLabel    String?
+  generalNotes     String?
+  professionalName String?
+  professionalCrn  String?
+  isActive         Boolean            @default(true)
+  issuedAt         DateTime           @default(now())
+  sentWhatsappAt   DateTime?
+  createdAt        DateTime           @default(now())
+  updatedAt        DateTime           @updatedAt
+  items            PrescriptionItem[]
+
+  @@index([patientId, isActive, issuedAt(sort: Desc)])
+  @@index([patientId, issuedAt(sort: Desc)])
+  @@index([authorId])
+  @@index([appointmentId])
+}
+
+model PrescriptionItem {
+  id                   String               @id @default(cuid())
+  prescriptionId       String
+  prescription         Prescription         @relation(fields: [prescriptionId], references: [id], onDelete: Cascade)
+  type                 PrescriptionItemType @default(SUPPLEMENT)
+  name                 String
+  compositionJson      Json?
+  dose                 String?
+  posology             String
+  timingLabel          String?
+  route                String?
+  quantityLabel        String?
+  duration             String?
+  suggestedBrand       String?
+  recommendationItemId String?
+  recommendationItem   RecommendationItem?  @relation(fields: [recommendationItemId], references: [id], onDelete: SetNull)
+  notes                String?
+  sortOrder            Int                  @default(0)
+
+  @@index([prescriptionId, sortOrder])
+  @@index([recommendationItemId])
+}
+
+model PrescriptionTemplate {
+  id           String   @id @default(cuid())
+  slug         String   @unique
+  title        String
+  clinicalGoal String
+  description  String?
+  generalNotes String?
+  itemsJson    Json
+  active       Boolean  @default(true)
+  isSystem     Boolean  @default(false)
+  createdById  String?
+  createdBy    User?    @relation("CreatedPrescriptionTemplates", fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([active, clinicalGoal])
+  @@index([clinicalGoal])
 }

@@ -20,6 +20,7 @@ import {
   Star,
   Ticket,
   FlaskConical,
+  Pill,
 } from "lucide-react";
 import { PatientShell } from "@/components/patient-shell";
 import { EnablePush } from "@/components/enable-push";
@@ -72,6 +73,7 @@ export default async function ContaHome() {
     pendingPixCount,
     labExamsCount,
     labOrdersCount,
+    activePrescriptionsCount,
   ] = await Promise.all([
       prisma.user.findUnique({
         where: { id: session.user.id },
@@ -181,6 +183,9 @@ export default async function ContaHome() {
       }),
       prisma.labExamOrder.count({
         where: { patientId: session.user.id },
+      }),
+      prisma.prescription.count({
+        where: { patientId: session.user.id, isActive: true },
       }),
     ]);
 
@@ -655,28 +660,52 @@ export default async function ContaHome() {
           </div>
         </div>
 
-        {/* Lab Exams Quick Entry Card */}
-        <Link
-          href="/conta/exames"
-          className="card card-interactive group flex items-center justify-between gap-3 p-4 sm:px-5"
-        >
-          <div className="flex min-w-0 items-center gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-teal-50 text-teal-700">
-              <FlaskConical className="h-5 w-5" />
+        {/* Prescriptions & Lab Exams Quick Entry Cards */}
+        <div className="grid gap-3 md:grid-cols-2">
+          <Link
+            href="/conta/prescricoes"
+            className="card card-interactive group flex items-center justify-between gap-3 p-4 sm:px-5"
+          >
+            <div className="flex min-w-0 items-center gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-violet-50 text-violet-700">
+                <Pill className="h-5 w-5" />
+              </div>
+              <div className="min-w-0">
+                <p className="font-heading text-base leading-snug text-[var(--ink)]">
+                  Minhas Prescrições / Suplementos
+                </p>
+                <p className="truncate text-xs text-[var(--muted)]">
+                  {activePrescriptionsCount > 0
+                    ? `${activePrescriptionsCount} receituário(s) ativo(s) · posologia por horário e PDF`
+                    : "Suplementos, manipulados e receituário digital em PDF"}
+                </p>
+              </div>
             </div>
-            <div className="min-w-0">
-              <p className="font-heading text-base leading-snug text-[var(--ink)]">
-                Exames Laboratoriais
-              </p>
-              <p className="truncate text-xs text-[var(--muted)]">
-                {labOrdersCount > 0 || labExamsCount > 0
-                  ? `${labOrdersCount} pedido(s) em PDF · ${labExamsCount} exame(s) liberado(s)`
-                  : "Pedidos de exames em PDF, resultados e envio de laudos"}
-              </p>
+            <ChevronRight className="h-5 w-5 shrink-0 text-[var(--muted)] transition group-hover:translate-x-0.5" />
+          </Link>
+
+          <Link
+            href="/conta/exames"
+            className="card card-interactive group flex items-center justify-between gap-3 p-4 sm:px-5"
+          >
+            <div className="flex min-w-0 items-center gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-teal-50 text-teal-700">
+                <FlaskConical className="h-5 w-5" />
+              </div>
+              <div className="min-w-0">
+                <p className="font-heading text-base leading-snug text-[var(--ink)]">
+                  Exames Laboratoriais
+                </p>
+                <p className="truncate text-xs text-[var(--muted)]">
+                  {labOrdersCount > 0 || labExamsCount > 0
+                    ? `${labOrdersCount} pedido(s) em PDF · ${labExamsCount} exame(s) liberado(s)`
+                    : "Pedidos de exames em PDF, resultados e envio de laudos"}
+                </p>
+              </div>
             </div>
-          </div>
-          <ChevronRight className="h-5 w-5 shrink-0 text-[var(--muted)] transition group-hover:translate-x-0.5" />
-        </Link>
+            <ChevronRight className="h-5 w-5 shrink-0 text-[var(--muted)] transition group-hover:translate-x-0.5" />
+          </Link>
+        </div>
 
         {/* Clinic Feed Highlight (showcasing real coverPath when available) */}
         {latestPost && latestKind && (
