@@ -3,6 +3,7 @@ import { PatientShell } from "@/components/patient-shell";
 import { requirePatient } from "@/lib/session";
 import { prisma } from "@apnutri/db";
 import { LogoutButton } from "@/components/logout-button";
+import { RemindersManager, type PatientReminderDto } from "@/components/patient/reminders-manager";
 import { PreferencesForm } from "./preferences-form";
 import { GoogleAccountCard } from "./google-account-card";
 import { CompleteConsentCard } from "./complete-consent-card";
@@ -20,7 +21,7 @@ export default async function DadosPage({
   searchParams: Promise<{ boasVindas?: string }>;
 }) {
   const session = await requirePatient();
-  const [user, { lgpd }, accounts, params] = await Promise.all([
+  const [user, { lgpd }, accounts, reminders, params] = await Promise.all([
     prisma.user.findUnique({
       where: { id: session.user.id },
       include: { profile: true },
@@ -30,8 +31,26 @@ export default async function DadosPage({
       where: { userId: session.user.id },
       select: { id: true, providerId: true },
     }),
+    prisma.patientReminder.findMany({
+      where: { patientId: session.user.id },
+      orderBy: [{ active: "desc" }, { createdAt: "desc" }],
+    }),
     searchParams,
   ]);
+  const reminderDtos: PatientReminderDto[] = reminders.map((r) => ({
+    id: r.id,
+    patientId: r.patientId,
+    kind: r.kind,
+    label: r.label,
+    times: r.times,
+    intervalMin: r.intervalMin,
+    windowStart: r.windowStart,
+    windowEnd: r.windowEnd,
+    quietStart: r.quietStart,
+    quietEnd: r.quietEnd,
+    active: r.active,
+    lastSentAt: r.lastSentAt ? r.lastSentAt.toISOString() : null,
+  }));
   const withingsAvailable = Boolean(process.env.WITHINGS_CLIENT_ID && process.env.WITHINGS_CLIENT_SECRET);
   const googleAccount = accounts.find((a) => a.providerId === "google");
   const googleLinked = Boolean(googleAccount);
@@ -103,6 +122,12 @@ export default async function DadosPage({
           initialRegion={user?.profile?.region || ""}
           initialCommunityAlias={user?.profile?.communityAlias || ""}
           initialCommunityOptIn={Boolean(user?.profile?.communityOptIn)}
+        />
+
+        {/* Recurring Push Reminders (Water, Supplements, Meals & Habits) */}
+        <RemindersManager
+          initialReminders={reminderDtos}
+          timezone={user?.timezone || "America/Sao_Paulo"}
         />
 
         {/* Withings Smart Scale */}

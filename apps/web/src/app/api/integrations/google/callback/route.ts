@@ -1,12 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { encryptSecret, prisma } from "@apnutri/db";
 import { googleClient, pullBusyFromGoogle } from "@/lib/google-calendar";
-import { requireAdmin } from "@/lib/session";
+import { requireClinicalAccess } from "@/lib/session";
 import { getRedis } from "@/lib/queue";
 import { invalidateSettingsCache } from "@/lib/cache";
 
 export async function GET(req: NextRequest) {
-  const session = await requireAdmin();
+  const session = await requireClinicalAccess();
   const baseUrl = process.env.APP_URL || "http://localhost:3000";
   const oauthError = req.nextUrl.searchParams.get("error");
   if (oauthError) {

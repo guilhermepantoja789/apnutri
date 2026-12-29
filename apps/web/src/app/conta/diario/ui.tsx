@@ -1,15 +1,21 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import {
+  Bell,
   Camera,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   ClipboardCheck,
   Droplets,
   Flame,
+  HeartPulse,
   ImagePlus,
   Images,
+  Layers,
   Lock,
   Pencil,
   Plus,
@@ -24,6 +30,18 @@ import { FoodThumbnail } from "@/components/food-thumbnail";
 import { OptimizedImage } from "@/components/optimized-image";
 import { ProgressRing } from "@/components/visual-rings";
 import { ResponsiveDialog } from "@/components/ui/responsive-dialog";
+import { getWeekdayFromIsoDate, selectActiveMealPlanForWeekday } from "@/lib/meal-plan-utils";
+import {
+  COMMON_DIARY_SYMPTOMS,
+  FOOD_LOG_ADHERENCE_META,
+  FOOD_LOG_ADHERENCE_VALUES,
+  FOOD_LOG_MOOD_META,
+  FOOD_LOG_MOOD_VALUES,
+  HUNGER_LEVEL_LABELS,
+  SATIETY_LEVEL_LABELS,
+  type FoodLogAdherenceKey,
+  type FoodLogMoodKey,
+} from "@/lib/behavioral-diary";
 
 interface DiaryEntry {
   id: string;
@@ -41,6 +59,11 @@ interface DiaryEntry {
   customLabel?: string | null;
   photoPath?: string | null;
   notes?: string | null;
+  hungerBefore?: number | null;
+  satietyAfter?: number | null;
+  mood?: FoodLogMoodKey | null;
+  symptoms?: string[];
+  adherence?: FoodLogAdherenceKey | null;
   food?: {
     id?: string;
     name: string;
@@ -107,16 +130,33 @@ interface AiQuotaInfo {
   timezone?: string;
 }
 
+export interface DiaryPlanVariantTarget {
+  id: string;
+  label: string;
+  weekdays: number[];
+  displayOrder: number;
+  kcal: number;
+  proteinG: number;
+  carbsG: number;
+  fatG: number;
+  waterMl: number;
+}
+
 export function PatientDiaryClient({
   targets,
+  planVariants = [],
+  defaultPlanId = null,
   hasAssignedMealPlan = false,
   initialAiQuota = null,
 }: {
   targets: { kcal: number; proteinG: number; carbsG: number; fatG: number; waterMl: number };
+  planVariants?: DiaryPlanVariantTarget[];
+  defaultPlanId?: string | null;
   hasAssignedMealPlan?: boolean;
   initialAiQuota?: AiQuotaInfo | null;
 }) {
   const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [manualVariantByDate, setManualVariantByDate] = useState<Record<string, string>>({});
   const [entries, setEntries] = useState<DiaryEntry[]>([]);
   const [waterMl, setWaterMl] = useState(0);
   const [aiQuota, setAiQuota] = useState<AiQuotaInfo | null>(initialAiQuota);
@@ -144,6 +184,21 @@ export function PatientDiaryClient({
   const [editSwapQuery, setEditSwapQuery] = useState("");
   const [editSwapResults, setEditSwapResults] = useState<SearchFood[]>([]);
   const [editSaving, setEditSaving] = useState(false);
+
+  // Optional behavioral signals for Add Food modal
+  const [showBehavioralAdd, setShowBehavioralAdd] = useState(false);
+  const [hungerBefore, setHungerBefore] = useState<number | null>(null);
+  const [satietyAfter, setSatietyAfter] = useState<number | null>(null);
+  const [mood, setMood] = useState<FoodLogMoodKey | null>(null);
+  const [symptoms, setSymptoms] = useState<string[]>([]);
+  const [adherence, setAdherence] = useState<FoodLogAdherenceKey | null>(null);
+
+  // Optional behavioral signals for Edit Entry modal
+  const [editHungerBefore, setEditHungerBefore] = useState<number | null>(null);
+  const [editSatietyAfter, setEditSatietyAfter] = useState<number | null>(null);
+  const [editMood, setEditMood] = useState<FoodLogMoodKey | null>(null);
+  const [editSymptoms, setEditSymptoms] = useState<string[]>([]);
+  const [editAdherence, setEditAdherence] = useState<FoodLogAdherenceKey | null>(null);
   const [deleteConfirm, setDeleteConfirm] = useState<{
     title: string;
     description: string;
@@ -217,6 +272,19 @@ export function PatientDiaryClient({
     loadDay();
   }
 
+  function toggleSymptomInList(list: string[], symptom: string): string[] {
+    return list.includes(symptom) ? list.filter((s) => s !== symptom) : [...list, symptom];
+  }
+
+  function resetAddBehavioral() {
+    setHungerBefore(null);
+    setSatietyAfter(null);
+    setMood(null);
+    setSymptoms([]);
+    setAdherence(null);
+    setShowBehavioralAdd(false);
+  }
+
   async function logFood(
     food: SearchFood,
     source: "SEARCH" | "BARCODE" | "RECALL_24H" = isRecall24h ? "RECALL_24H" : "SEARCH",
@@ -235,10 +303,16 @@ export function PatientDiaryClient({
         grams: defaultM ? defaultM.grams : 100,
         source,
         loggedAt: `${date}T12:00:00`,
+        ...(hungerBefore != null ? { hungerBefore } : {}),
+        ...(satietyAfter != null ? { satietyAfter } : {}),
+        ...(mood ? { mood } : {}),
+        ...(symptoms.length > 0 ? { symptoms } : {}),
+        ...(adherence ? { adherence } : {}),
       }),
     });
     setQuery("");
     setResults([]);
+    resetAddBehavioral();
     setAddSheetOpen(false);
     setMsg(`Adicionado em ${mealName}: ${food.name}`);
     loadDay();
@@ -382,6 +456,11 @@ export function PatientDiaryClient({
     setEditProtein(String(Math.round((entry.proteinG || 0) * 10) / 10));
     setEditCarbs(String(Math.round((entry.carbsG || 0) * 10) / 10));
     setEditFat(String(Math.round((entry.fatG || 0) * 10) / 10));
+    setEditHungerBefore(entry.hungerBefore ?? null);
+    setEditSatietyAfter(entry.satietyAfter ?? null);
+    setEditMood(entry.mood ?? null);
+    setEditSymptoms(Array.isArray(entry.symptoms) ? entry.symptoms : []);
+    setEditAdherence(entry.adherence ?? null);
     setEditSwapQuery("");
     setEditSwapResults([]);
   }
@@ -411,6 +490,11 @@ export function PatientDiaryClient({
           ...(manualChanged
             ? { energyKcal: nextKcal, proteinG: nextProt, carbsG: nextCarb, fatG: nextFat }
             : {}),
+          hungerBefore: editHungerBefore,
+          satietyAfter: editSatietyAfter,
+          mood: editMood,
+          symptoms: editSymptoms,
+          adherence: editAdherence,
           confirmed: true,
         }),
       });
@@ -523,6 +607,31 @@ export function PatientDiaryClient({
     }
   }
 
+  const activeVariant = useMemo(() => {
+    if (planVariants.length === 0) return null;
+    const manualId = manualVariantByDate[date];
+    if (manualId) {
+      const found = planVariants.find((v) => v.id === manualId);
+      if (found) return found;
+    }
+    const weekday = getWeekdayFromIsoDate(date);
+    return (
+      selectActiveMealPlanForWeekday(planVariants, weekday) ||
+      planVariants.find((v) => v.id === defaultPlanId) ||
+      planVariants[0]
+    );
+  }, [planVariants, manualVariantByDate, date, defaultPlanId]);
+
+  const effectiveTargets = activeVariant
+    ? {
+        kcal: activeVariant.kcal,
+        proteinG: activeVariant.proteinG,
+        carbsG: activeVariant.carbsG,
+        fatG: activeVariant.fatG,
+        waterMl: activeVariant.waterMl,
+      }
+    : targets;
+
   const totals = entries.reduce(
     (acc, e) => ({
       kcal: acc.kcal + e.energyKcal,
@@ -533,8 +642,8 @@ export function PatientDiaryClient({
     { kcal: 0, proteinG: 0, carbsG: 0, fatG: 0 },
   );
 
-  const kcalPct = Math.min(100, Math.round((totals.kcal / Math.max(1, targets.kcal)) * 100));
-  const waterPct = Math.min(100, Math.round((waterMl / Math.max(500, targets.waterMl)) * 100));
+  const kcalPct = Math.min(100, Math.round((totals.kcal / Math.max(1, effectiveTargets.kcal)) * 100));
+  const waterPct = Math.min(100, Math.round((waterMl / Math.max(500, effectiveTargets.waterMl)) * 100));
 
   // Deduplicated real plate photos logged on this date for the visual gallery
   const dayPlateGallery = useMemo(() => {
@@ -607,18 +716,54 @@ export function PatientDiaryClient({
           </button>
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            vibrateLight(8);
-            setIsRecall24h((v) => !v);
-          }}
-          className={`btn btn-sm ${isRecall24h ? "btn-primary" : "btn-outline"}`}
-        >
-          <ClipboardCheck className="h-3.5 w-3.5" />
-          <span>Recordatório 24h</span>
-        </button>
+        <div className="flex items-center gap-1.5">
+          <Link href="/conta/dados#lembretes" className="btn btn-outline btn-sm" title="Configurar lembretes de água e suplementos">
+            <Bell className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Lembretes</span>
+          </Link>
+          <button
+            type="button"
+            onClick={() => {
+              vibrateLight(8);
+              setIsRecall24h((v) => !v);
+            }}
+            className={`btn btn-sm ${isRecall24h ? "btn-primary" : "btn-outline"}`}
+          >
+            <ClipboardCheck className="h-3.5 w-3.5" />
+            <span>Recordatório 24h</span>
+          </button>
+        </div>
       </div>
+
+      {/* Active Routine Variant Target Switcher (when patient has >1 active plan) */}
+      {planVariants.length > 1 && (
+        <div className="flex flex-wrap items-center gap-1.5 rounded-2xl border border-[color-mix(in_oklab,var(--ink)_8%,transparent)] bg-[var(--surface)] px-3 py-2">
+          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--muted)] mr-1">
+            <Layers className="h-3.5 w-3.5 text-[var(--brand)]" />
+            Meta do dia:
+          </span>
+          {planVariants.map((v) => {
+            const selected = activeVariant?.id === v.id;
+            return (
+              <button
+                key={v.id}
+                type="button"
+                onClick={() => {
+                  vibrateLight(8);
+                  setManualVariantByDate((prev) => ({ ...prev, [date]: v.id }));
+                }}
+                className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
+                  selected
+                    ? "bg-[var(--brand)] text-white shadow-2xs"
+                    : "bg-[var(--paper)] text-[var(--muted)] hover:text-[var(--ink)]"
+                }`}
+              >
+                {v.label} ({v.kcal} kcal)
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {/* Visual Energy Ring & Hydration Ring Bento */}
       <div className="grid gap-3 md:grid-cols-2">
@@ -632,7 +777,7 @@ export function PatientDiaryClient({
               <p className="font-heading text-2xl leading-tight text-[var(--ink)] tabular-nums">
                 {Math.round(totals.kcal)}{" "}
                 <span className="font-body text-xs font-normal text-[var(--muted)]">
-                  / {Math.round(targets.kcal)} kcal
+                  / {Math.round(effectiveTargets.kcal)} kcal
                 </span>
               </p>
             </div>
@@ -649,9 +794,9 @@ export function PatientDiaryClient({
 
           <div className="grid grid-cols-3 gap-2.5">
             {[
-              { label: "Prot.", val: totals.proteinG, goal: targets.proteinG, color: "bg-emerald-500" },
-              { label: "Carbo", val: totals.carbsG, goal: targets.carbsG, color: "bg-amber-400" },
-              { label: "Gord.", val: totals.fatG, goal: targets.fatG, color: "bg-rose-400" },
+              { label: "Prot.", val: totals.proteinG, goal: effectiveTargets.proteinG, color: "bg-emerald-500" },
+              { label: "Carbo", val: totals.carbsG, goal: effectiveTargets.carbsG, color: "bg-amber-400" },
+              { label: "Gord.", val: totals.fatG, goal: effectiveTargets.fatG, color: "bg-rose-400" },
             ].map((m) => {
               const p = Math.min(100, Math.round((m.val / Math.max(1, m.goal)) * 100));
               return (
@@ -679,7 +824,7 @@ export function PatientDiaryClient({
               <p className="font-heading text-2xl leading-tight text-[var(--ink)] tabular-nums">
                 {(waterMl / 1000).toFixed(2)} L{" "}
                 <span className="font-body text-xs font-normal text-[var(--muted)]">
-                  / {(targets.waterMl / 1000).toFixed(1)} L
+                  / {(effectiveTargets.waterMl / 1000).toFixed(1)} L
                 </span>
               </p>
             </div>
@@ -943,6 +1088,47 @@ export function PatientDiaryClient({
                               {e.notes}
                             </p>
                           )}
+                          {(e.hungerBefore != null ||
+                            e.satietyAfter != null ||
+                            e.mood ||
+                            e.adherence ||
+                            (e.symptoms && e.symptoms.length > 0)) && (
+                            <div className="mt-1.5 flex flex-wrap gap-1">
+                              {e.adherence && FOOD_LOG_ADHERENCE_META[e.adherence] && (
+                                <span
+                                  className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold ${FOOD_LOG_ADHERENCE_META[e.adherence].badgeClass}`}
+                                >
+                                  {FOOD_LOG_ADHERENCE_META[e.adherence].short}
+                                </span>
+                              )}
+                              {e.mood && FOOD_LOG_MOOD_META[e.mood] && (
+                                <span
+                                  className={`inline-flex items-center gap-0.5 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${FOOD_LOG_MOOD_META[e.mood].badgeClass}`}
+                                >
+                                  <span>{FOOD_LOG_MOOD_META[e.mood].emoji}</span>
+                                  <span>{FOOD_LOG_MOOD_META[e.mood].label}</span>
+                                </span>
+                              )}
+                              {e.hungerBefore != null && (
+                                <span className="inline-flex items-center rounded-full bg-[var(--paper)] px-2 py-0.5 text-[10px] font-medium text-[var(--muted)]">
+                                  Fome {e.hungerBefore}/5
+                                </span>
+                              )}
+                              {e.satietyAfter != null && (
+                                <span className="inline-flex items-center rounded-full bg-[var(--paper)] px-2 py-0.5 text-[10px] font-medium text-[var(--muted)]">
+                                  Saciedade {e.satietyAfter}/5
+                                </span>
+                              )}
+                              {e.symptoms?.map((sym) => (
+                                <span
+                                  key={sym}
+                                  className="inline-flex items-center rounded-full border border-amber-200/80 bg-amber-50/70 px-2 py-0.5 text-[10px] font-medium text-amber-900"
+                                >
+                                  {sym}
+                                </span>
+                              ))}
+                            </div>
+                          )}
                         </div>
                       </div>
                       <div className="flex shrink-0 items-center gap-0.5">
@@ -1064,6 +1250,145 @@ export function PatientDiaryClient({
           {query.trim().length >= 2 && results.length === 0 && (
             <p className="py-3 text-center text-xs text-[var(--muted)]">Nenhum alimento encontrado para "{query}".</p>
           )}
+
+          {/* Optional Behavioral Signals (Non-intrusive Collapsible Chips) */}
+          <div className="rounded-2xl border border-[color-mix(in_oklab,var(--ink)_9%,transparent)] bg-[var(--paper)]/45 p-3">
+            <button
+              type="button"
+              onClick={() => setShowBehavioralAdd((v) => !v)}
+              className="flex w-full items-center justify-between gap-2 text-left text-xs font-semibold text-[var(--ink)]"
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <HeartPulse className="h-3.5 w-3.5 text-[var(--brand)]" />
+                Como você se sentiu? (opcional)
+                {(hungerBefore != null || satietyAfter != null || mood || adherence || symptoms.length > 0) && (
+                  <span className="rounded-full bg-[var(--brand)] px-2 py-0.5 text-[10px] text-white">
+                    Marcado
+                  </span>
+                )}
+              </span>
+              {showBehavioralAdd ? <ChevronUp className="h-4 w-4 text-[var(--muted)]" /> : <ChevronDown className="h-4 w-4 text-[var(--muted)]" />}
+            </button>
+
+            {showBehavioralAdd && (
+              <div className="mt-3 space-y-3 border-t border-[color-mix(in_oklab,var(--ink)_7%,transparent)] pt-3">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <p className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-[var(--muted)]">
+                      Fome antes {hungerBefore ? `· ${HUNGER_LEVEL_LABELS[hungerBefore]}` : ""}
+                    </p>
+                    <div className="flex gap-1">
+                      {[1, 2, 3, 4, 5].map((n) => (
+                        <button
+                          key={n}
+                          type="button"
+                          onClick={() => setHungerBefore((prev) => (prev === n ? null : n))}
+                          className={`flex-1 rounded-lg py-1.5 text-xs font-bold transition ${
+                            hungerBefore === n
+                              ? "bg-[var(--brand)] text-white"
+                              : "bg-white text-[var(--ink)] border border-[color-mix(in_oklab,var(--ink)_10%,transparent)]"
+                          }`}
+                        >
+                          {n}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div>
+                    <p className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-[var(--muted)]">
+                      Saciedade depois {satietyAfter ? `· ${SATIETY_LEVEL_LABELS[satietyAfter]}` : ""}
+                    </p>
+                    <div className="flex gap-1">
+                      {[1, 2, 3, 4, 5].map((n) => (
+                        <button
+                          key={n}
+                          type="button"
+                          onClick={() => setSatietyAfter((prev) => (prev === n ? null : n))}
+                          className={`flex-1 rounded-lg py-1.5 text-xs font-bold transition ${
+                            satietyAfter === n
+                              ? "bg-[var(--brand)] text-white"
+                              : "bg-white text-[var(--ink)] border border-[color-mix(in_oklab,var(--ink)_10%,transparent)]"
+                          }`}
+                        >
+                          {n}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                <div>
+                  <p className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-[var(--muted)]">Aderência</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {FOOD_LOG_ADHERENCE_VALUES.map((key) => {
+                      const active = adherence === key;
+                      return (
+                        <button
+                          key={key}
+                          type="button"
+                          onClick={() => setAdherence((prev) => (prev === key ? null : key))}
+                          className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold transition ${
+                            active
+                              ? "border-[var(--brand)] bg-[var(--brand)] text-white"
+                              : "border-[color-mix(in_oklab,var(--ink)_10%,transparent)] bg-white text-[var(--ink)]"
+                          }`}
+                        >
+                          {FOOD_LOG_ADHERENCE_META[key].label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div>
+                  <p className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-[var(--muted)]">Humor / Estado</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {FOOD_LOG_MOOD_VALUES.map((key) => {
+                      const active = mood === key;
+                      const meta = FOOD_LOG_MOOD_META[key];
+                      return (
+                        <button
+                          key={key}
+                          type="button"
+                          onClick={() => setMood((prev) => (prev === key ? null : key))}
+                          className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold transition ${
+                            active
+                              ? "border-[var(--brand)] bg-[var(--brand)] text-white"
+                              : "border-[color-mix(in_oklab,var(--ink)_10%,transparent)] bg-white text-[var(--ink)]"
+                          }`}
+                        >
+                          {meta.emoji} {meta.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div>
+                  <p className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-[var(--muted)]">Sintomas após comer</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {COMMON_DIARY_SYMPTOMS.map((sym) => {
+                      const active = symptoms.includes(sym);
+                      return (
+                        <button
+                          key={sym}
+                          type="button"
+                          onClick={() => setSymptoms((prev) => toggleSymptomInList(prev, sym))}
+                          className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
+                            active
+                              ? "border-amber-500 bg-amber-100 text-amber-950 font-semibold"
+                              : "border-[color-mix(in_oklab,var(--ink)_10%,transparent)] bg-white text-[var(--ink)]"
+                          }`}
+                        >
+                          {sym}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
 
           <div className="border-t border-[color-mix(in_oklab,var(--ink)_7%,transparent)] pt-3">
             <button
@@ -1386,6 +1711,102 @@ export function PatientDiaryClient({
                   value={editFat}
                   onChange={(e) => setEditFat(e.target.value)}
                 />
+              </div>
+            </div>
+
+            {/* Behavioral fields on edit */}
+            <div className="space-y-3 border-t border-[color-mix(in_oklab,var(--ink)_7%,transparent)] pt-3">
+              <p className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[var(--muted)]">
+                <HeartPulse className="h-3.5 w-3.5 text-[var(--brand)]" />
+                Sinais comportamentais (opcional)
+              </p>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <p className="mb-1 text-[10px] font-semibold text-[var(--muted)]">Fome antes (1–5)</p>
+                  <div className="flex gap-1">
+                    {[1, 2, 3, 4, 5].map((n) => (
+                      <button
+                        key={n}
+                        type="button"
+                        onClick={() => setEditHungerBefore((prev) => (prev === n ? null : n))}
+                        className={`flex-1 rounded-lg py-1 text-xs font-bold transition ${
+                          editHungerBefore === n
+                            ? "bg-[var(--brand)] text-white"
+                            : "bg-[var(--paper)] text-[var(--ink)]"
+                        }`}
+                      >
+                        {n}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div>
+                  <p className="mb-1 text-[10px] font-semibold text-[var(--muted)]">Saciedade depois (1–5)</p>
+                  <div className="flex gap-1">
+                    {[1, 2, 3, 4, 5].map((n) => (
+                      <button
+                        key={n}
+                        type="button"
+                        onClick={() => setEditSatietyAfter((prev) => (prev === n ? null : n))}
+                        className={`flex-1 rounded-lg py-1 text-xs font-bold transition ${
+                          editSatietyAfter === n
+                            ? "bg-[var(--brand)] text-white"
+                            : "bg-[var(--paper)] text-[var(--ink)]"
+                        }`}
+                      >
+                        {n}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {FOOD_LOG_ADHERENCE_VALUES.map((key) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setEditAdherence((prev) => (prev === key ? null : key))}
+                    className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold transition ${
+                      editAdherence === key
+                        ? "border-[var(--brand)] bg-[var(--brand)] text-white"
+                        : "border-[color-mix(in_oklab,var(--ink)_10%,transparent)] bg-white text-[var(--ink)]"
+                    }`}
+                  >
+                    {FOOD_LOG_ADHERENCE_META[key].label}
+                  </button>
+                ))}
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {FOOD_LOG_MOOD_VALUES.map((key) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setEditMood((prev) => (prev === key ? null : key))}
+                    className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold transition ${
+                      editMood === key
+                        ? "border-[var(--brand)] bg-[var(--brand)] text-white"
+                        : "border-[color-mix(in_oklab,var(--ink)_10%,transparent)] bg-white text-[var(--ink)]"
+                    }`}
+                  >
+                    {FOOD_LOG_MOOD_META[key].emoji} {FOOD_LOG_MOOD_META[key].label}
+                  </button>
+                ))}
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {COMMON_DIARY_SYMPTOMS.map((sym) => (
+                  <button
+                    key={sym}
+                    type="button"
+                    onClick={() => setEditSymptoms((prev) => toggleSymptomInList(prev, sym))}
+                    className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
+                      editSymptoms.includes(sym)
+                        ? "border-amber-500 bg-amber-100 text-amber-950 font-semibold"
+                        : "border-[color-mix(in_oklab,var(--ink)_10%,transparent)] bg-white text-[var(--ink)]"
+                    }`}
+                  >
+                    {sym}
+                  </button>
+                ))}
               </div>
             </div>
 

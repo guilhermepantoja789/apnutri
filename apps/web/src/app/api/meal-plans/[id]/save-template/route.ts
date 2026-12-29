@@ -57,7 +57,15 @@ export async function POST(req: NextRequest, context: { params: Promise<{ id: st
           sortOrder: m.sortOrder,
           items: {
             create: m.items.map((it) => ({
+              mode: it.mode,
               foodId: it.foodId,
+              substitutionGroupId: it.substitutionGroupId,
+              qualitativeText: it.qualitativeText,
+              estimatedKcal: it.estimatedKcal,
+              estimatedProteinG: it.estimatedProteinG,
+              estimatedCarbsG: it.estimatedCarbsG,
+              estimatedFatG: it.estimatedFatG,
+              estimatedFiberG: it.estimatedFiberG,
               measureId: it.measureId,
               quantity: it.quantity,
               grams: it.grams,

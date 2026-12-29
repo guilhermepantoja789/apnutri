@@ -4,7 +4,7 @@ import { SimpleLineChart } from "@/components/evolution-charts";
 import { ProgressRing } from "@/components/visual-rings";
 import { BiaCompositionPanel } from "@/components/bia-composition-panel";
 import { requirePatient } from "@/lib/session";
-import { prisma } from "@apnutri/db";
+import { computeGoalStreak, getLocalDateParts, prisma, shiftYmd } from "@apnutri/db";
 import { deriveBiaCompositionSummary, type BiologicalSex } from "@apnutri/nutrition";
 
 export default async function EvolucaoPage() {
@@ -25,11 +25,19 @@ export default async function EvolucaoPage() {
     }),
     prisma.goal.findMany({
       where: { patientId: session.user.id },
+      include: {
+        checkIns: {
+          where: { completed: true },
+          select: { date: true },
+          orderBy: { date: "desc" },
+          take: 180,
+        },
+      },
       orderBy: { createdAt: "desc" },
     }),
     prisma.user.findUnique({
       where: { id: session.user.id },
-      select: { dateOfBirth: true, profile: { select: { biologicalSex: true } } },
+      select: { timezone: true, dateOfBirth: true, profile: { select: { biologicalSex: true } } },
     }),
   ]);
 
@@ -95,6 +103,18 @@ export default async function EvolucaoPage() {
       ? Math.round((latest.weightKg - firstWeight) * 10) / 10
       : null;
 
+  const todayYmd = getLocalDateParts(now, patientUser?.timezone).ymd;
+  const last14Ymds = Array.from({ length: 14 }, (_, idx) => shiftYmd(todayYmd, -(13 - idx)));
+  const goalSummaries = goals.map((g) => {
+    const completedSet = new Set(g.checkIns.map((c) => c.date));
+    const streak = computeGoalStreak([...completedSet], todayYmd);
+    return {
+      ...g,
+      completedSet,
+      streak,
+    };
+  });
+
   return (
     <PatientShell>
       <div className="space-y-4">
@@ -151,7 +171,19 @@ export default async function EvolucaoPage() {
                     : day.count >= 3
                       ? "bg-[var(--brand)] border-[var(--brand)]"
                       : "bg-[color-mix(in_oklab,var(--brand)_48%,var(--surface))] border-[color-mix(in_oklab,var(--brand)_55%,transparent)]";
-                return (
+                const todayYmd = getLocalDateParts(now, patientUser?.timezone).ymd;
+  const last14Ymds = Array.from({ length: 14 }, (_, idx) => shiftYmd(todayYmd, -(13 - idx)));
+  const goalSummaries = goals.map((g) => {
+    const completedSet = new Set(g.checkIns.map((c) => c.date));
+    const streak = computeGoalStreak([...completedSet], todayYmd);
+    return {
+      ...g,
+      completedSet,
+      streak,
+    };
+  });
+
+  return (
                   <div
                     key={day.iso}
                     title={`${day.label}: ${day.count} registro(s)${day.hasPhoto ? " (com foto)" : ""}`}
@@ -249,21 +281,61 @@ export default async function EvolucaoPage() {
           <SimpleLineChart title="Circunferência da Cintura" unit="cm" points={toPoints((m) => m.waistCm)} color="var(--accent)" />
         </div>
 
-        {goals.length > 0 && (
-          <div className="card p-4 sm:p-5">
-            <div className="mb-3 flex items-center gap-2">
-              <Target className="h-4 w-4 text-[var(--brand)]" />
-              <h2 className="font-heading text-xl">Metas clínicas</h2>
+        {goalSummaries.length > 0 && (
+          <div className="card space-y-3 p-4 sm:p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Target className="h-4 w-4 text-[var(--brand)]" />
+                <h2 className="font-heading text-xl">Metas clínicas & Constância de Hábitos</h2>
+              </div>
+              <span className="text-xs text-[var(--muted)]">Últimos 14 dias</span>
             </div>
             <ul className="divide-y divide-[color-mix(in_oklab,var(--ink)_6%,transparent)] text-sm">
-              {goals.map((g) => (
-                <li key={g.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 py-3 first:pt-0 last:pb-0">
-                  <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere] font-medium leading-snug text-[var(--ink)]">
-                    {g.title}
-                  </span>
-                  <span className="max-w-full break-words rounded-full bg-[color-mix(in_oklab,var(--brand)_10%,var(--surface))] px-2.5 py-0.5 text-xs font-semibold text-[var(--brand)]">
-                    {g.target || g.status}
-                  </span>
+              {goalSummaries.map((g) => (
+                <li key={g.id} className="space-y-2 py-3.5 first:pt-0 last:pb-0">
+                  <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
+                    <div className="min-w-0 flex-1">
+                      <p className="break-words [overflow-wrap:anywhere] font-semibold leading-snug text-[var(--ink)]">
+                        {g.icon ? `${g.icon} ` : ""}
+                        {g.title}
+                      </p>
+                      <p className="text-xs text-[var(--muted)]">
+                        {g.target ? `Alvo: ${g.target} · ` : ""}
+                        Maior sequência: {g.streak.longestStreak} dia(s) · {g.streak.last14DaysRate}% em 14d
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-bold tabular-nums ${
+                          g.streak.currentStreak > 0
+                            ? "border border-amber-200 bg-amber-50 text-amber-800"
+                            : "bg-[var(--paper)] text-[var(--muted)]"
+                        }`}
+                      >
+                        <Flame className="h-3 w-3" />
+                        {g.streak.currentStreak}d
+                      </span>
+                      <span className="rounded-full bg-[color-mix(in_oklab,var(--brand)_10%,var(--surface))] px-2.5 py-0.5 text-xs font-semibold text-[var(--brand)] tabular-nums">
+                        {g.streak.last7DaysCount}/7d
+                      </span>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-14 gap-1" aria-label={`Histórico de 14 dias da meta ${g.title}`}>
+                    {last14Ymds.map((ymd) => {
+                      const done = g.completedSet.has(ymd);
+                      return (
+                        <span
+                          key={ymd}
+                          title={`${ymd}: ${done ? "Concluído" : "Sem check-in"}`}
+                          className={`h-2.5 rounded-sm transition ${
+                            done
+                              ? "bg-[var(--brand)]"
+                              : "bg-[var(--paper)] border border-[color-mix(in_oklab,var(--ink)_8%,transparent)]"
+                          }`}
+                        />
+                      );
+                    })}
+                  </div>
                 </li>
               ))}
             </ul>

@@ -22,6 +22,7 @@ import {
   FileHeart,
   Apple,
   BookOpen,
+  Pill,
   Newspaper,
   ShoppingBag,
   Trophy,
@@ -46,7 +47,7 @@ export interface AdminNavBadges {
 export interface AdminNavUser {
   name: string;
   email: string;
-  role: "ADMIN" | "NUTRITIONIST";
+  role: "ADMIN" | "NUTRITIONIST" | "SECRETARY";
   twoFactorEnabled: boolean;
 }
 
@@ -58,6 +59,7 @@ interface NavItem {
   badgeTone?: "warn" | "accent";
   exact?: boolean;
   adminOnly?: boolean;
+  receptionAllowed?: boolean;
 }
 
 interface NavGroup {
@@ -69,7 +71,7 @@ const NAV_GROUPS: NavGroup[] = [
   {
     title: "Visão Geral",
     items: [
-      { href: "/admin", label: "Painel", icon: LayoutDashboard, exact: true },
+      { href: "/admin", label: "Painel", icon: LayoutDashboard, exact: true, receptionAllowed: true },
       { href: "/admin/setup", label: "Setup & Saúde", icon: ShieldCheck, badgeKey: "setupPending", badgeTone: "warn", adminOnly: true },
     ],
   },
@@ -81,18 +83,18 @@ const NAV_GROUPS: NavGroup[] = [
       { href: "/admin/pix", label: "Pix & Pagamentos", icon: QrCode, adminOnly: true },
       { href: "/admin/marketing", label: "Marketing & LGPD", icon: Megaphone, adminOnly: true },
       { href: "/admin/integracoes", label: "Integrações & IA", icon: Plug, adminOnly: true },
-      { href: "/admin/calendario", label: "Google Calendar", icon: CalendarSync, adminOnly: true },
-      { href: "/admin/configuracoes", label: "Segurança (2FA)", icon: Lock },
+      { href: "/admin/calendario", label: "Google Calendar", icon: CalendarSync, receptionAllowed: true },
+      { href: "/admin/configuracoes", label: "Segurança (2FA)", icon: Lock, receptionAllowed: true },
     ],
   },
   {
     title: "Atendimento Clínico",
     items: [
-      { href: "/admin/agenda", label: "Agenda", icon: CalendarDays, badgeKey: "pendingPix", badgeTone: "warn" },
-      { href: "/admin/pacientes", label: "Pacientes", icon: UserRound },
+      { href: "/admin/agenda", label: "Agenda", icon: CalendarDays, badgeKey: "pendingPix", badgeTone: "warn", receptionAllowed: true },
+      { href: "/admin/pacientes", label: "Pacientes", icon: UserRound, receptionAllowed: true },
       { href: "/admin/mensagens", label: "Mensagens 1:1", icon: MessageSquare, badgeKey: "unreadMessages", badgeTone: "accent" },
-      { href: "/admin/espera", label: "Lista de Espera", icon: Clock3, badgeKey: "activeWaitlist", badgeTone: "accent" },
-      { href: "/admin/disponibilidade", label: "Horários & Bloqueios", icon: CalendarClock },
+      { href: "/admin/espera", label: "Lista de Espera", icon: Clock3, badgeKey: "activeWaitlist", badgeTone: "accent", receptionAllowed: true },
+      { href: "/admin/disponibilidade", label: "Horários & Bloqueios", icon: CalendarClock, receptionAllowed: true },
       { href: "/admin/tipos", label: "Tipos de Consulta", icon: ClipboardList },
       { href: "/admin/anamnese", label: "Anamnese", icon: FileHeart },
     ],
@@ -102,6 +104,7 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { href: "/admin/alimentos", label: "Alimentos", icon: Apple },
       { href: "/admin/templates", label: "Templates", icon: BookOpen },
+      { href: "/admin/receituario", label: "Receituário & Fórmulas", icon: Pill },
       { href: "/admin/feed", label: "Feed & Cardápio", icon: Newspaper },
       { href: "/admin/comunidade", label: "Comunidade", icon: Trophy },
       { href: "/admin/vitrine", label: "Vitrine & Indicações", icon: ShoppingBag },
@@ -115,6 +118,13 @@ const MOBILE_BOTTOM_TABS: NavItem[] = [
   { href: "/admin/agenda", label: "Agenda", icon: CalendarDays, badgeKey: "pendingPix", badgeTone: "warn" },
   { href: "/admin/pacientes", label: "Pacientes", icon: UserRound },
   { href: "/admin/mensagens", label: "Chat", icon: MessageSquare, badgeKey: "unreadMessages", badgeTone: "accent" },
+];
+
+const SECRETARY_MOBILE_BOTTOM_TABS: NavItem[] = [
+  { href: "/admin", label: "Painel", icon: LayoutDashboard, exact: true },
+  { href: "/admin/agenda", label: "Agenda", icon: CalendarDays, badgeKey: "pendingPix", badgeTone: "warn" },
+  { href: "/admin/espera", label: "Espera", icon: Clock3, badgeKey: "activeWaitlist", badgeTone: "accent" },
+  { href: "/admin/pacientes", label: "Pacientes", icon: UserRound },
 ];
 
 export function AdminNav({
@@ -133,10 +143,20 @@ export function AdminNav({
   const pathname = usePathname() || "/admin";
   const [mobileOpen, setMobileOpen] = useState(false);
   const isAdmin = user.role === "ADMIN";
+  const isSecretary = user.role === "SECRETARY";
+  const mobileBottomTabs = isSecretary ? SECRETARY_MOBILE_BOTTOM_TABS : MOBILE_BOTTOM_TABS;
   const visibleGroups = NAV_GROUPS.map((group) => ({
     ...group,
-    title: !isAdmin && group.title === "Gestão & Sistema" ? "Conta & Segurança" : group.title,
-    items: group.items.filter((item) => isAdmin || !item.adminOnly),
+    title:
+      isSecretary && group.title === "Atendimento Clínico"
+        ? "Recepção & Agenda"
+        : !isAdmin && group.title === "Gestão & Sistema"
+          ? "Conta & Segurança"
+          : group.title,
+    items: group.items.filter((item) => {
+      if (isSecretary) return Boolean(item.receptionAllowed);
+      return isAdmin || !item.adminOnly;
+    }),
   })).filter((group) => group.items.length > 0);
 
   useEffect(() => {
@@ -157,7 +177,7 @@ export function AdminNav({
     return pathname === item.href || pathname.startsWith(`${item.href}/`);
   }
 
-  const isMenuRouteActive = !MOBILE_BOTTOM_TABS.some((t) => isActive(t));
+  const isMenuRouteActive = !mobileBottomTabs.some((t) => isActive(t));
 
   function signOut() {
     vibrateLight(12);
@@ -185,7 +205,7 @@ export function AdminNav({
           <div className="min-w-0">
             <p className="font-heading truncate text-xl leading-tight text-[var(--ink)]">{clinicName}</p>
             <p className="text-[11px] font-medium uppercase tracking-wider text-[var(--muted)]">
-              {isAdmin ? "Painel Admin" : "Painel Clínico"}
+              {isAdmin ? "Painel Admin" : isSecretary ? "Recepção" : "Painel Clínico"}
             </p>
           </div>
         </Link>
@@ -316,7 +336,7 @@ export function AdminNav({
               <div className="min-w-0">
                 <p className="font-heading truncate text-lg leading-tight text-[var(--ink)]">{clinicName}</p>
                 <p className="text-[10px] font-semibold uppercase tracking-wider text-[var(--muted)]">
-                  {isAdmin ? "Admin" : "Nutri"}
+                  {isAdmin ? "Admin" : isSecretary ? "Recepção" : "Nutri"}
                 </p>
               </div>
             </Link>
@@ -345,7 +365,7 @@ export function AdminNav({
         className="pb-safe px-safe shrink-0 border-t border-[color-mix(in_oklab,var(--ink)_8%,transparent)] bg-[var(--surface)] lg:hidden z-30"
       >
         <div className="grid h-16 grid-cols-5 items-center px-1.5">
-          {MOBILE_BOTTOM_TABS.map((item) => {
+          {mobileBottomTabs.map((item) => {
             const Icon = item.icon;
             const active = isActive(item);
             const count = item.badgeKey ? badges[item.badgeKey] : 0;

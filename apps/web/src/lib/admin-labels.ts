@@ -31,15 +31,27 @@ export const WAITLIST_STATUS_META: Record<string, StatusMeta> = {
   CANCELLED: { label: "Cancelada", tone: "danger" },
 };
 
-export type AppRole = "ADMIN" | "NUTRITIONIST" | "PATIENT";
-
-export function isStaffRole(role?: string | null): role is "ADMIN" | "NUTRITIONIST" {
-  return role === "ADMIN" || role === "NUTRITIONIST";
-}
+export {
+  type AppRole,
+  type BackofficeRole,
+  type ClinicalRole,
+  CLINICAL_FILE_FOLDERS,
+  SECRETARY_ALLOWED_FILE_FOLDERS,
+  canAccessFileFolder,
+  canClinicalUserAccessPatient,
+  isBackofficeRole,
+  isClinicalRole,
+  isReceptionRole,
+  isSecretaryRole,
+  isStaffRole,
+  shouldShowProfessionalSelector,
+} from "./rbac";
+import type { AppRole } from "./rbac";
 
 export const ROLE_META: Record<string, StatusMeta> = {
   ADMIN: { label: "Administrador", tone: "info" },
   NUTRITIONIST: { label: "Nutricionista", tone: "success" },
+  SECRETARY: { label: "Secretária", tone: "warning" },
   PATIENT: { label: "Paciente", tone: "neutral" },
 };
 

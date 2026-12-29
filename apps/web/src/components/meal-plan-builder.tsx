@@ -3,12 +3,15 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
+  Activity,
+  AlertTriangle,
   ArrowDown,
   ArrowLeftRight,
   ArrowRightLeft,
   ArrowUp,
   BookmarkPlus,
   BookOpen,
+  BookOpenText,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -16,25 +19,55 @@ import {
   Clock,
   Copy,
   FolderInput,
+  Layers,
+  ListChecks,
   MessageSquareText,
   PauseCircle,
   Plus,
   Save,
   Search,
   Send,
+  ShieldCheck,
   ShoppingCart,
   Sparkles,
   Trash2,
   UtensilsCrossed,
   X,
 } from "lucide-react";
-import { buildShoppingList, nutrientsForGrams, summarizeMealPlan, type FoodMeasureRef } from "@apnutri/nutrition";
+import {
+  buildShoppingList,
+  CLINICAL_FILTER_OPTIONS,
+  evaluateMicronutrients,
+  nutrientsForGrams,
+  summarizeMealPlan,
+  type ClinicalFilterKey,
+  type DriSex,
+  type FoodMeasureRef,
+  type MealItemCalcMode,
+} from "@apnutri/nutrition";
 import { AiDraftDialog, AI_SOURCE_LABELS, type AiDraftGeneratedPayload } from "@/components/ai-draft-dialog";
+import { DriMicronutrientsPanel } from "@/components/admin/dri-micronutrients-panel";
 import { FoodThumbnail } from "@/components/food-thumbnail";
 import { MealPortionControls } from "@/components/meal-portion-controls";
 import { PdfActionButton } from "@/components/pdf-action-button";
 import { ResponsiveDialog } from "@/components/ui/responsive-dialog";
-import { formatQuantityPtBr, getMealPlanStatus } from "@/lib/meal-plan-utils";
+import {
+  computeSubstitutionGroupPortionEstimate,
+  formatPortionsLabel,
+  scaleEquivalentEstimate,
+  toMealItemCalcInput,
+  type EquivalentGroupOption,
+} from "@/lib/equivalent-groups";
+import {
+  formatQuantityPtBr,
+  formatWeekdaysLabel,
+  getComplementaryWeekdays,
+  getMealPlanStatus,
+  normalizeWeekdays,
+  suggestCloneVariantLabel,
+  VARIANT_LABEL_PRESETS,
+  WEEKDAY_OPTIONS,
+} from "@/lib/meal-plan-utils";
 
 export interface BuilderFood {
   id: string;
@@ -48,6 +81,7 @@ export interface BuilderFood {
   fatG: number;
   fiberG: number;
   sodiumMg?: number | null;
+  micronutrients?: unknown | null;
   substitutionGroup?: { id: string; name: string; slug: string } | null;
   measures: FoodMeasureRef[];
 }
@@ -62,8 +96,17 @@ export interface BuilderSubstitution {
 }
 
 export interface BuilderMealItem {
-  foodId: string;
-  food: BuilderFood;
+  mode?: MealItemCalcMode;
+  foodId?: string | null;
+  food?: BuilderFood | null;
+  substitutionGroupId?: string | null;
+  substitutionGroup?: EquivalentGroupOption | null;
+  qualitativeText?: string | null;
+  estimatedKcal?: number | null;
+  estimatedProteinG?: number | null;
+  estimatedCarbsG?: number | null;
+  estimatedFatG?: number | null;
+  estimatedFiberG?: number | null;
   measureId?: string | null;
   measure?: FoodMeasureRef | null;
   quantity: number;
@@ -101,10 +144,18 @@ export interface BuilderPlanProps {
   patientId?: string | null;
   patientName?: string | null;
   patientWeightKg?: number | null;
+  patientSex?: DriSex | null;
+  patientAgeYears?: number | null;
+  patientAllergies?: string | null;
+  patientRestrictions?: string | null;
+  substitutionGroups?: EquivalentGroupOption[];
   templates?: BuilderTemplateRef[];
   latestCalculation?: BuilderCalcRef | null;
   initialPlan: {
     title: string;
+    variantLabel?: string | null;
+    weekdays?: number[];
+    displayOrder?: number;
     notes?: string | null;
     isTemplate: boolean;
     isActive?: boolean;
@@ -143,17 +194,33 @@ const MEAL_PRESETS = [
   { name: "Ceia", time: "22:00" },
 ];
 
+const QUALITATIVE_PRESETS = [
+  "Metade do prato composta por vegetais crus e cozidos variados",
+  "Priorizar temperos naturais (alho, cebola, ervas) e evitar molhos ultraprocessados",
+  "Fruta da estação in natura à vontade conforme saciedade",
+  "Mastigar devagar e evitar líquidos volumosos durante a refeição",
+  "Chá sem açúcar (camomila, erva-doce ou hortelã) para relaxamento noturno",
+];
+
 export function MealPlanBuilder({
   planId,
   patientId,
   patientName,
   patientWeightKg,
+  patientSex = null,
+  patientAgeYears = null,
+  patientAllergies = null,
+  patientRestrictions = null,
+  substitutionGroups = [],
   templates = [],
   latestCalculation = null,
   initialPlan,
 }: BuilderPlanProps) {
   const router = useRouter();
   const [title, setTitle] = useState(initialPlan.title);
+  const [variantLabel, setVariantLabel] = useState(initialPlan.variantLabel || "");
+  const [weekdays, setWeekdays] = useState<number[]>(() => normalizeWeekdays(initialPlan.weekdays));
+  const [displayOrder, setDisplayOrder] = useState(initialPlan.displayOrder ?? 0);
   const [notes, setNotes] = useState(initialPlan.notes || "");
   const [meals, setMeals] = useState<BuilderMeal[]>(initialPlan.meals);
   const [targetKcal, setTargetKcal] = useState(Math.round(initialPlan.targetKcal || 1900));
@@ -167,8 +234,14 @@ export function MealPlanBuilder({
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [duplicating, setDuplicating] = useState(false);
+  const [cloneVariantOpen, setCloneVariantOpen] = useState(false);
+  const [cloneVariantLabel, setCloneVariantLabel] = useState("");
+  const [cloneVariantTitle, setCloneVariantTitle] = useState("");
+  const [cloneVariantWeekdays, setCloneVariantWeekdays] = useState<number[]>([]);
+  const [cloneVariantActivate, setCloneVariantActivate] = useState(true);
+  const [cloningVariant, setCloningVariant] = useState(false);
 
-  const [tab, setTab] = useState<"editor" | "shopping" | "recipes">("editor");
+  const [tab, setTab] = useState<"editor" | "micronutrients" | "shopping" | "recipes">("editor");
   const [shopDays, setShopDays] = useState(7);
   const [collapsedMeals, setCollapsedMeals] = useState<Record<number, boolean>>({});
   const [expandedItemNote, setExpandedItemNote] = useState<string | null>(null);
@@ -180,10 +253,25 @@ export function MealPlanBuilder({
   const [pickerMealIdx, setPickerMealIdx] = useState<number | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchSource, setSearchSource] = useState("");
+  const [searchClinicalFilters, setSearchClinicalFilters] = useState<ClinicalFilterKey[]>([]);
+  const [excludePatientAllergens, setExcludePatientAllergens] = useState(true);
+  const [searchExcludedAllergensCount, setSearchExcludedAllergensCount] = useState(0);
   const [searchResults, setSearchResults] = useState<BuilderFood[]>([]);
   const [searching, setSearching] = useState(false);
   const [recentlyAddedIds, setRecentlyAddedIds] = useState<string[]>([]);
   const searchInputRef = useRef<HTMLInputElement>(null);
+
+  // Equivalent Group Picker Modal State
+  const [availableGroups, setAvailableGroups] = useState<EquivalentGroupOption[]>(substitutionGroups);
+  const [equivMealIdx, setEquivMealIdx] = useState<number | null>(null);
+  const [selectedGroupId, setSelectedGroupId] = useState<string>(substitutionGroups[0]?.id || "");
+  const [equivPortions, setEquivPortions] = useState<number>(1);
+  const [equivNotes, setEquivNotes] = useState("");
+
+  // Qualitative Guidance Modal State
+  const [qualMealIdx, setQualMealIdx] = useState<number | null>(null);
+  const [qualText, setQualText] = useState("");
+  const [qualNotes, setQualNotes] = useState("");
 
   // Move Item Popover / Modal
   const [moveItemCtx, setMoveItemCtx] = useState<{ mealIdx: number; itemIdx: number; name: string } | null>(null);
@@ -193,12 +281,19 @@ export function MealPlanBuilder({
   const [applyingTemplate, setApplyingTemplate] = useState(false);
 
   // Substitutions Modal
+  const [subClinicalFilters, setSubClinicalFilters] = useState<ClinicalFilterKey[]>([]);
+  const [subLoading, setSubLoading] = useState(false);
   const [subModal, setSubModal] = useState<{
     mealIdx: number;
     itemIdx: number;
+    foodId: string;
+    grams: number;
     sourceName: string;
     suggestions: SubSuggestion[];
+    excludedByAllergens?: number;
   } | null>(null);
+
+  const hasPatientRestrictions = Boolean(patientAllergies?.trim() || patientRestrictions?.trim());
 
   const [status, setStatus] = useState<{ tone: "ok" | "err" | "info"; text: string } | null>(null);
   const [saving, setSaving] = useState(false);
@@ -230,23 +325,44 @@ export function MealPlanBuilder({
   }, [pickerMealIdx]);
 
   useEffect(() => {
+    if (equivMealIdx === null || availableGroups.length > 0) return;
+    fetch("/api/foods/substitution-groups")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data?.groups?.length) {
+          setAvailableGroups(data.groups);
+          setSelectedGroupId((prev) => prev || data.groups[0].id);
+        }
+      })
+      .catch(() => null);
+  }, [equivMealIdx, availableGroups.length]);
+
+  useEffect(() => {
     if (pickerMealIdx === null) return;
     const timer = setTimeout(async () => {
       setSearching(true);
       try {
         const params = new URLSearchParams({ q: searchQuery, limit: "20" });
         if (searchSource) params.set("source", searchSource);
+        if (searchClinicalFilters.length > 0) {
+          params.set("clinicalFilters", searchClinicalFilters.join(","));
+        }
+        if (patientId) {
+          params.set("patientId", patientId);
+          params.set("excludeAllergens", excludePatientAllergens ? "1" : "0");
+        }
         const res = await fetch(`/api/foods/search?${params.toString()}`);
         if (res.ok) {
           const data = await res.json();
           setSearchResults(data.items || []);
+          setSearchExcludedAllergensCount(Number(data.excludedByAllergens || 0));
         }
       } finally {
         setSearching(false);
       }
     }, 150);
     return () => clearTimeout(timer);
-  }, [searchQuery, searchSource, pickerMealIdx]);
+  }, [searchQuery, searchSource, searchClinicalFilters, excludePatientAllergens, patientId, pickerMealIdx]);
 
   useEffect(() => {
     if (!status || status.tone === "info") return;
@@ -257,7 +373,10 @@ export function MealPlanBuilder({
   const summary = useMemo(
     () =>
       summarizeMealPlan(
-        meals.map((m) => ({ name: m.name, items: m.items.map((it) => ({ food: it.food, grams: it.grams })) })),
+        meals.map((m) => ({
+          name: m.name,
+          items: m.items.map((it) => toMealItemCalcInput(it)),
+        })),
         patientWeightKg,
         {
           kcal: targetKcal,
@@ -270,10 +389,18 @@ export function MealPlanBuilder({
     [meals, patientWeightKg, targetKcal, targetProteinG, targetCarbsG, targetFatG, initialPlan.targetFiberG],
   );
 
+  const driPreview = useMemo(
+    () => evaluateMicronutrients(summary.micronutrients, patientSex ?? "FEMALE", patientAgeYears ?? 30),
+    [summary.micronutrients, patientSex, patientAgeYears],
+  );
+
   const shoppingList = useMemo(
     () =>
       buildShoppingList(
-        meals.map((m) => ({ name: m.name, items: m.items.map((it) => ({ food: it.food, grams: it.grams })) })),
+        meals.map((m) => ({
+          name: m.name,
+          items: m.items.map((it) => toMealItemCalcInput(it)),
+        })),
         shopDays,
       ),
     [meals, shopDays],
@@ -282,6 +409,7 @@ export function MealPlanBuilder({
   function addFoodToMeal(food: BuilderFood, targetIdx?: number) {
     const defaultMeasure = food.measures[0] || null;
     const item: BuilderMealItem = {
+      mode: "QUANTITATIVE",
       foodId: food.id,
       food,
       measureId: defaultMeasure?.id || null,
@@ -300,6 +428,72 @@ export function MealPlanBuilder({
     });
     setDirty(true);
     setRecentlyAddedIds((prev) => [...prev.filter((x) => x !== food.id), food.id].slice(-6));
+  }
+
+  function addEquivalentGroupToMeal() {
+    if (equivMealIdx === null) return;
+    const group = availableGroups.find((g) => g.id === selectedGroupId) || availableGroups[0];
+    if (!group) return;
+    const portions = Math.max(0.25, Number(equivPortions) || 1);
+    const est = scaleEquivalentEstimate(group.portionEstimate, portions);
+    const item: BuilderMealItem = {
+      mode: "EQUIVALENT_GROUP",
+      foodId: null,
+      food: null,
+      substitutionGroupId: group.id,
+      substitutionGroup: group,
+      qualitativeText: null,
+      estimatedKcal: est.kcal,
+      estimatedProteinG: est.proteinG,
+      estimatedCarbsG: est.carbsG,
+      estimatedFatG: est.fatG,
+      estimatedFiberG: est.fiberG,
+      measureId: null,
+      measure: null,
+      quantity: portions,
+      grams: 0,
+      notes: equivNotes.trim() || null,
+      substitutions: [],
+    };
+    setMeals((prev) =>
+      prev.map((m, idx) => (idx === equivMealIdx ? { ...m, items: [...m.items, item] } : m)),
+    );
+    setDirty(true);
+    setEquivNotes("");
+    setEquivPortions(1);
+    setEquivMealIdx(null);
+  }
+
+  function addQualitativeToMeal() {
+    if (qualMealIdx === null) return;
+    const text = qualText.trim();
+    if (!text) return;
+    const item: BuilderMealItem = {
+      mode: "QUALITATIVE",
+      foodId: null,
+      food: null,
+      substitutionGroupId: null,
+      substitutionGroup: null,
+      qualitativeText: text,
+      estimatedKcal: null,
+      estimatedProteinG: null,
+      estimatedCarbsG: null,
+      estimatedFatG: null,
+      estimatedFiberG: null,
+      measureId: null,
+      measure: null,
+      quantity: 1,
+      grams: 0,
+      notes: qualNotes.trim() || null,
+      substitutions: [],
+    };
+    setMeals((prev) =>
+      prev.map((m, idx) => (idx === qualMealIdx ? { ...m, items: [...m.items, item] } : m)),
+    );
+    setDirty(true);
+    setQualText("");
+    setQualNotes("");
+    setQualMealIdx(null);
   }
 
   function updateItem(mealIdx: number, itemIdx: number, patch: Partial<BuilderMealItem>) {
@@ -386,23 +580,72 @@ export function MealPlanBuilder({
     setPickerMealIdx(nextIdx);
   }
 
+  async function fetchSubstitutionsForItem(
+    mealIdx: number,
+    itemIdx: number,
+    foodId: string,
+    grams: number,
+    sourceName: string,
+    filters: ClinicalFilterKey[],
+  ) {
+    setSubLoading(true);
+    try {
+      const params = new URLSearchParams({
+        foodId,
+        grams: String(grams),
+      });
+      if (patientId) {
+        params.set("patientId", patientId);
+        params.set("excludeAllergens", excludePatientAllergens ? "1" : "0");
+      }
+      if (filters.length > 0) {
+        params.set("clinicalFilters", filters.join(","));
+      }
+      const res = await fetch(`/api/foods/substitutions?${params.toString()}`);
+      if (!res.ok) return;
+      const data = await res.json();
+      setSubModal({
+        mealIdx,
+        itemIdx,
+        foodId,
+        grams,
+        sourceName,
+        suggestions: data.suggestions || [],
+        excludedByAllergens: Number(data.excludedByAllergens || 0),
+      });
+    } finally {
+      setSubLoading(false);
+    }
+  }
+
   async function openSubstitutions(mealIdx: number, itemIdx: number) {
     const item = meals[mealIdx]?.items[itemIdx];
-    if (!item) return;
-    const params = new URLSearchParams({
-      foodId: item.foodId,
-      grams: String(item.grams),
-    });
-    if (patientId) params.set("patientId", patientId);
-    const res = await fetch(`/api/foods/substitutions?${params.toString()}`);
-    if (!res.ok) return;
-    const data = await res.json();
-    setSubModal({
+    if (!item || !item.foodId || !item.food) return;
+    await fetchSubstitutionsForItem(
       mealIdx,
       itemIdx,
-      sourceName: item.food.name,
-      suggestions: data.suggestions || [],
-    });
+      item.foodId,
+      item.grams,
+      item.food.name,
+      subClinicalFilters,
+    );
+  }
+
+  function toggleSubClinicalFilter(key: ClinicalFilterKey) {
+    const next = subClinicalFilters.includes(key)
+      ? subClinicalFilters.filter((k) => k !== key)
+      : [...subClinicalFilters, key];
+    setSubClinicalFilters(next);
+    if (subModal) {
+      void fetchSubstitutionsForItem(
+        subModal.mealIdx,
+        subModal.itemIdx,
+        subModal.foodId,
+        subModal.grams,
+        subModal.sourceName,
+        next,
+      );
+    }
   }
 
   function addSubstitution(s: SubSuggestion) {
@@ -436,23 +679,41 @@ export function MealPlanBuilder({
         name: m.name,
         time: m.time || "",
         notes: m.notes || "",
-        items: (m.items || []).map((it: BuilderMealItem) => ({
-          foodId: it.foodId,
-          food: it.food,
-          measureId: it.measureId || null,
-          measure: it.measure || null,
-          quantity: it.quantity,
-          grams: it.grams,
-          notes: it.notes || "",
-          substitutions: (it.substitutions || []).map((s: BuilderSubstitution) => ({
-            foodId: s.foodId,
-            food: s.food,
-            measureId: s.measureId || null,
-            measure: s.measure || null,
-            quantity: s.quantity,
-            grams: s.grams,
-          })),
-        })),
+        items: (m.items || []).map((it: BuilderMealItem & { substitutionGroup?: unknown }) => {
+          const rawGroup = it.substitutionGroup as Parameters<typeof computeSubstitutionGroupPortionEstimate>[0] | null | undefined;
+          const mappedGroup =
+            rawGroup && "portionEstimate" in rawGroup
+              ? (rawGroup as unknown as EquivalentGroupOption)
+              : rawGroup
+                ? computeSubstitutionGroupPortionEstimate(rawGroup)
+                : null;
+          return {
+            mode: it.mode || "QUANTITATIVE",
+            foodId: it.foodId || null,
+            food: it.food || null,
+            substitutionGroupId: it.substitutionGroupId || null,
+            substitutionGroup: mappedGroup,
+            qualitativeText: it.qualitativeText || null,
+            estimatedKcal: it.estimatedKcal ?? null,
+            estimatedProteinG: it.estimatedProteinG ?? null,
+            estimatedCarbsG: it.estimatedCarbsG ?? null,
+            estimatedFatG: it.estimatedFatG ?? null,
+            estimatedFiberG: it.estimatedFiberG ?? null,
+            measureId: it.measureId || null,
+            measure: it.measure || null,
+            quantity: it.quantity,
+            grams: it.grams,
+            notes: it.notes || "",
+            substitutions: (it.substitutions || []).map((s: BuilderSubstitution) => ({
+              foodId: s.foodId,
+              food: s.food,
+              measureId: s.measureId || null,
+              measure: s.measure || null,
+              quantity: s.quantity,
+              grams: s.grams,
+            })),
+          };
+        }),
       }));
       setMeals(mappedMeals);
       if (tpl.notes && !notes) setNotes(tpl.notes);
@@ -502,6 +763,9 @@ export function MealPlanBuilder({
     try {
       const body: Record<string, unknown> = {
         title,
+        variantLabel: variantLabel.trim() || null,
+        weekdays,
+        displayOrder,
         notes,
         targetKcal,
         targetProteinG,
@@ -513,19 +777,61 @@ export function MealPlanBuilder({
           name: m.name,
           time: m.time || null,
           notes: m.notes || null,
-          items: m.items.map((it) => ({
-            foodId: it.foodId,
-            measureId: it.measureId || null,
-            quantity: Number(it.quantity) || 1,
-            grams: Math.max(1, Number(it.grams) || 1),
-            notes: it.notes || null,
-            substitutions: it.substitutions.map((s) => ({
-              foodId: s.foodId,
-              measureId: s.measureId || null,
-              quantity: Number(s.quantity) || 1,
-              grams: Math.max(1, Number(s.grams) || 1),
-            })),
-          })),
+          items: m.items.map((it) => {
+            const mode = it.mode || "QUANTITATIVE";
+            if (mode === "EQUIVALENT_GROUP") {
+              return {
+                mode,
+                foodId: null,
+                substitutionGroupId: it.substitutionGroupId || null,
+                qualitativeText: null,
+                estimatedKcal: it.estimatedKcal ?? null,
+                estimatedProteinG: it.estimatedProteinG ?? null,
+                estimatedCarbsG: it.estimatedCarbsG ?? null,
+                estimatedFatG: it.estimatedFatG ?? null,
+                estimatedFiberG: it.estimatedFiberG ?? null,
+                measureId: null,
+                quantity: Math.max(0.25, Number(it.quantity) || 1),
+                grams: 0,
+                notes: it.notes || null,
+                substitutions: [],
+              };
+            }
+            if (mode === "QUALITATIVE") {
+              return {
+                mode,
+                foodId: null,
+                substitutionGroupId: null,
+                qualitativeText: (it.qualitativeText || "").trim(),
+                estimatedKcal: null,
+                estimatedProteinG: null,
+                estimatedCarbsG: null,
+                estimatedFatG: null,
+                estimatedFiberG: null,
+                measureId: null,
+                quantity: 1,
+                grams: 0,
+                notes: it.notes || null,
+                substitutions: [],
+              };
+            }
+            return {
+              mode: "QUANTITATIVE" as const,
+              foodId: it.foodId,
+              substitutionGroupId: null,
+              qualitativeText: null,
+              measureId: it.measureId || null,
+              quantity: Number(it.quantity) || 1,
+              grams: Math.max(1, Number(it.grams) || 1),
+              notes: it.notes || null,
+              substitutions: it.substitutions.map((s) => ({
+                foodId: s.foodId,
+                measureId: s.measureId || null,
+                quantity: Number(s.quantity) || 1,
+                grams: Math.max(1, Number(s.grams) || 1),
+              })),
+            };
+          }),
         })),
       };
       if (opts?.publish !== undefined) body.publish = opts.publish;
@@ -558,7 +864,7 @@ export function MealPlanBuilder({
         tone: "ok",
         text:
           opts?.activate === true || opts?.publish === true
-            ? "Plano salvo e definido como ativo para o paciente!"
+            ? "Plano salvo e ativado no app do paciente (outros planos ativos preservados)!"
             : opts?.activate === false
               ? "Plano salvo e desativado (não aparece mais como ativo no app)."
               : "Plano salvo com sucesso.",
@@ -566,6 +872,54 @@ export function MealPlanBuilder({
       return true;
     } finally {
       setSaving(false);
+    }
+  }
+
+  function openCloneVariantModal() {
+    const suggested = suggestCloneVariantLabel(variantLabel || title);
+    const compDays = getComplementaryWeekdays(weekdays);
+    const baseTitle = variantLabel.trim()
+      ? title
+          .replace(new RegExp(`\\s*[—–-]\\s*${variantLabel.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i"), "")
+          .trim() || title
+      : title;
+    setCloneVariantLabel(suggested);
+    setCloneVariantTitle(`${baseTitle} — ${suggested}`);
+    setCloneVariantWeekdays(compDays);
+    setCloneVariantActivate(isActive);
+    setCloneVariantOpen(true);
+  }
+
+  async function submitCloneVariant() {
+    setCloningVariant(true);
+    try {
+      if (dirty) {
+        const ok = await persistPlan();
+        if (!ok) return;
+      }
+      const res = await fetch(`/api/meal-plans/${planId}/clone-variant`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: cloneVariantTitle.trim() || undefined,
+          variantLabel: cloneVariantLabel.trim() || null,
+          weekdays: cloneVariantWeekdays,
+          displayOrder: Math.min(99, displayOrder + 1),
+          activate: cloneVariantActivate,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.plan?.id) {
+        setStatus({ tone: "err", text: data.error || "Não foi possível clonar como variação." });
+        return;
+      }
+      setCloneVariantOpen(false);
+      setStatus({ tone: "ok", text: `Variação "${data.plan.title}" criada! Abrindo no construtor…` });
+      if (patientId) {
+        router.push(`/admin/pacientes/${patientId}/planos/${data.plan.id}`);
+      }
+    } finally {
+      setCloningVariant(false);
     }
   }
 
@@ -760,7 +1114,7 @@ export function MealPlanBuilder({
                 onClick={() => persistPlan({ activate: true })}
               >
                 <CheckCircle2 className="h-3.5 w-3.5" />
-                <span>Definir como ativo</span>
+                <span>Ativar plano</span>
               </button>
             )}
             {patientId && !initialPlan.isTemplate && isActive && (
@@ -796,6 +1150,71 @@ export function MealPlanBuilder({
           </div>
         </div>
 
+        {/* Routine / Variant configuration bar for patient plans */}
+        {patientId && !initialPlan.isTemplate && (
+          <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-[color-mix(in_oklab,var(--ink)_8%,transparent)] bg-[var(--paper)]/55 px-3.5 py-2.5 text-xs">
+            <div className="flex items-center gap-2">
+              <Layers className="h-3.5 w-3.5 shrink-0 text-[var(--brand)]" />
+              <input
+                aria-label="Rótulo da variação"
+                className="w-40 rounded-lg border border-[color-mix(in_oklab,var(--ink)_12%,transparent)] bg-white px-2.5 py-1 text-xs font-medium text-[var(--ink)] outline-none focus:border-[var(--brand)]"
+                placeholder="Rótulo (ex.: Dia de Treino)"
+                value={variantLabel}
+                maxLength={60}
+                onChange={(e) => {
+                  setVariantLabel(e.target.value);
+                  setDirty(true);
+                }}
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Dias da semana da variação">
+              {WEEKDAY_OPTIONS.map((wd) => {
+                const selected = weekdays.includes(wd.value);
+                return (
+                  <button
+                    key={wd.value}
+                    type="button"
+                    onClick={() => {
+                      setWeekdays((prev) =>
+                        prev.includes(wd.value)
+                          ? prev.filter((d) => d !== wd.value)
+                          : [...prev, wd.value].sort((a, b) => a - b),
+                      );
+                      setDirty(true);
+                    }}
+                    className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition ${
+                      selected
+                        ? "bg-[var(--brand)] text-white"
+                        : "bg-white text-[var(--muted)] border border-[color-mix(in_oklab,var(--ink)_10%,transparent)] hover:text-[var(--ink)]"
+                    }`}
+                  >
+                    {wd.short}
+                  </button>
+                );
+              })}
+              <span className="ml-1 text-[11px] text-[var(--muted)]">
+                ({formatWeekdaysLabel(weekdays)})
+              </span>
+            </div>
+
+            <label className="ml-auto flex items-center gap-1.5 text-[11px] text-[var(--muted)]">
+              <span>Ordem:</span>
+              <input
+                type="number"
+                min={0}
+                max={99}
+                className="w-14 rounded-lg border border-[color-mix(in_oklab,var(--ink)_12%,transparent)] bg-white px-2 py-1 text-xs text-[var(--ink)]"
+                value={displayOrder}
+                onChange={(e) => {
+                  setDisplayOrder(Math.max(0, Math.min(99, Math.trunc(Number(e.target.value) || 0))));
+                  setDirty(true);
+                }}
+              />
+            </label>
+          </div>
+        )}
+
         {/* Secondary quick-action strip */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[color-mix(in_oklab,var(--ink)_7%,transparent)] pt-3">
           <div className="flex flex-wrap items-center gap-1.5">
@@ -821,6 +1240,18 @@ export function MealPlanBuilder({
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
+            {patientId && !initialPlan.isTemplate && (
+              <button
+                type="button"
+                className="btn btn-outline btn-sm text-[var(--brand)] hover:border-[var(--brand)]"
+                disabled={cloningVariant || saving}
+                onClick={openCloneVariantModal}
+                title="Clona este plano como uma nova variação com dias complementares"
+              >
+                <Layers className="h-3.5 w-3.5" />
+                <span>Clonar como variação</span>
+              </button>
+            )}
             <button
               type="button"
               className="btn btn-outline btn-sm"
@@ -874,6 +1305,20 @@ export function MealPlanBuilder({
           >
             <UtensilsCrossed className="h-3.5 w-3.5" />
             <span>Tabela de refeições</span>
+          </button>
+          <button
+            type="button"
+            data-active={tab === "micronutrients"}
+            className="segmented-item"
+            onClick={() => setTab("micronutrients")}
+          >
+            <Activity className="h-3.5 w-3.5" />
+            <span>Micronutrientes (DRI)</span>
+            {driPreview.summary.aboveUlCount > 0 && (
+              <span className="ml-1 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold text-white">
+                {driPreview.summary.aboveUlCount}
+              </span>
+            )}
           </button>
           <button
             type="button"
@@ -1075,23 +1520,51 @@ export function MealPlanBuilder({
                     {!isCollapsed && (
                       <>
                         {meal.items.length === 0 ? (
-                          <div className="flex flex-col items-center justify-center gap-2 px-4 py-6 text-center text-xs text-[var(--muted)]">
-                            <p>Nenhum alimento em <strong>{meal.name}</strong>.</p>
-                            <button
-                              type="button"
-                              onClick={() => setPickerMealIdx(mealIdx)}
-                              className="btn btn-ghost btn-sm"
-                            >
-                              <Plus className="h-3.5 w-3.5" />
-                              Adicionar alimento
-                            </button>
+                          <div className="flex flex-col items-center justify-center gap-2.5 px-4 py-6 text-center text-xs text-[var(--muted)]">
+                            <p>Nenhum item em <strong>{meal.name}</strong>.</p>
+                            <div className="flex flex-wrap items-center justify-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setPickerMealIdx(mealIdx)}
+                                className="btn btn-ghost btn-sm"
+                              >
+                                <Plus className="h-3.5 w-3.5" />
+                                Alimento
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEquivMealIdx(mealIdx)}
+                                className="btn btn-outline btn-sm"
+                              >
+                                <ListChecks className="h-3.5 w-3.5" />
+                                Equivalentes
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setQualMealIdx(mealIdx)}
+                                className="btn btn-outline btn-sm"
+                              >
+                                <BookOpenText className="h-3.5 w-3.5" />
+                                Qualitativo
+                              </button>
+                            </div>
                           </div>
                         ) : (
                           <div className="divide-y divide-[color-mix(in_oklab,var(--ink)_7%,transparent)] bg-white">
                             {meal.items.map((item, itemIdx) => {
-                              const rowNut = nutrientsForGrams(item.food, item.grams);
+                              const mode = item.mode || "QUANTITATIVE";
+                              const rowNut =
+                                mode === "QUANTITATIVE" && item.food
+                                  ? nutrientsForGrams(item.food, item.grams)
+                                  : null;
                               const noteKey = `${mealIdx}-${itemIdx}`;
                               const noteOpen = expandedItemNote === noteKey;
+                              const itemDisplayName =
+                                mode === "EQUIVALENT_GROUP"
+                                  ? `${formatPortionsLabel(item.quantity)} de ${item.substitutionGroup?.name || "Equivalentes"}`
+                                  : mode === "QUALITATIVE"
+                                    ? item.qualitativeText || "Orientação qualitativa"
+                                    : item.food?.name || "Alimento";
                               return (
                                 <MealItemRow
                                   key={noteKey}
@@ -1105,7 +1578,7 @@ export function MealPlanBuilder({
                                   onUpdate={(patch) => updateItem(mealIdx, itemIdx, patch)}
                                   onMove={(delta) => moveItem(mealIdx, itemIdx, delta)}
                                   onOpenMoveMeal={() =>
-                                    setMoveItemCtx({ mealIdx, itemIdx, name: item.food.name })
+                                    setMoveItemCtx({ mealIdx, itemIdx, name: itemDisplayName })
                                   }
                                   onOpenSubs={() => openSubstitutions(mealIdx, itemIdx)}
                                   onRemove={() => removeItem(mealIdx, itemIdx)}
@@ -1139,15 +1612,33 @@ export function MealPlanBuilder({
 
                         {/* Inline Contextual Add Bar */}
                         {meal.items.length > 0 && (
-                          <div className="flex items-center justify-between border-t border-[color-mix(in_oklab,var(--ink)_6%,transparent)] bg-[var(--paper)]/35 px-4 py-2">
-                            <button
-                              type="button"
-                              onClick={() => setPickerMealIdx(mealIdx)}
-                              className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--brand)] hover:underline"
-                            >
-                              <Plus className="h-3.5 w-3.5" />
-                              Adicionar alimento em {meal.name}
-                            </button>
+                          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[color-mix(in_oklab,var(--ink)_6%,transparent)] bg-[var(--paper)]/35 px-4 py-2">
+                            <div className="flex flex-wrap items-center gap-3">
+                              <button
+                                type="button"
+                                onClick={() => setPickerMealIdx(mealIdx)}
+                                className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--brand)] hover:underline"
+                              >
+                                <Plus className="h-3.5 w-3.5" />
+                                Alimento
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEquivMealIdx(mealIdx)}
+                                className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--ink)]/80 hover:text-[var(--brand)] hover:underline"
+                              >
+                                <ListChecks className="h-3.5 w-3.5" />
+                                + Equivalentes
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setQualMealIdx(mealIdx)}
+                                className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--ink)]/80 hover:text-[var(--brand)] hover:underline"
+                              >
+                                <BookOpenText className="h-3.5 w-3.5" />
+                                + Qualitativo
+                              </button>
+                            </div>
                             <span className="text-[11px] tabular-nums text-[var(--muted)]">
                               {meal.items.length} item(ns)
                             </span>
@@ -1197,6 +1688,16 @@ export function MealPlanBuilder({
                 />
               </div>
             </>
+          )}
+
+          {tab === "micronutrients" && (
+            <DriMicronutrientsPanel
+              micronutrients={summary.micronutrients}
+              patientSex={patientSex}
+              patientAgeYears={patientAgeYears}
+              patientName={patientName}
+              isTemplate={initialPlan.isTemplate}
+            />
           )}
 
           {tab === "shopping" && (
@@ -1351,7 +1852,7 @@ export function MealPlanBuilder({
               </div>
             )}
 
-            <div className="space-y-1 border-t border-[color-mix(in_oklab,var(--ink)_7%,transparent)] pt-3 text-[11px] tabular-nums text-[var(--muted)]">
+            <div className="space-y-1.5 border-t border-[color-mix(in_oklab,var(--ink)_7%,transparent)] pt-3 text-[11px] tabular-nums text-[var(--muted)]">
               <p>
                 Fibras: {Math.round(summary.total.fiberG)} g · Sódio: {Math.round(summary.total.sodiumMg)} mg
               </p>
@@ -1361,6 +1862,20 @@ export function MealPlanBuilder({
               <p>
                 Potássio: {Math.round(summary.total.potassiumMg)} mg · Vit. C: {Math.round(summary.total.vitaminCMg)} mg
               </p>
+              {driPreview.summary.aboveUlCount > 0 && (
+                <p className="flex items-center gap-1 rounded-lg bg-rose-50 px-2 py-1 text-[11px] font-semibold text-rose-800">
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                  <span>{driPreview.summary.aboveUlCount} nutriente(s) acima da UL</span>
+                </p>
+              )}
+              <button
+                type="button"
+                onClick={() => setTab("micronutrients")}
+                className="inline-flex items-center gap-1 pt-0.5 text-[11px] font-semibold text-[var(--brand)] hover:underline"
+              >
+                <Activity className="h-3 w-3" />
+                <span>Abrir painel DRI completo ({driPreview.summary.adequateCount}/{driPreview.summary.totalCount} adequados) →</span>
+              </button>
             </div>
           </div>
 
@@ -1528,6 +2043,63 @@ export function MealPlanBuilder({
             </select>
           </div>
 
+          {/* Clinical Filters & Patient Allergen Guard */}
+          <div className="space-y-2 rounded-2xl border border-[color-mix(in_oklab,var(--ink)_8%,transparent)] bg-[var(--paper)]/55 p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--muted)]">
+                Filtros clínicos rápidos
+              </span>
+              {hasPatientRestrictions && (
+                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800">
+                  <input
+                    type="checkbox"
+                    checked={excludePatientAllergens}
+                    onChange={(e) => setExcludePatientAllergens(e.target.checked)}
+                    className="h-3.5 w-3.5 accent-[var(--brand)]"
+                  />
+                  <ShieldCheck className="h-3.5 w-3.5" />
+                  <span>
+                    Excluir alergênicos do paciente
+                    {searchExcludedAllergensCount > 0 ? ` (${searchExcludedAllergensCount} oculto(s))` : ""}
+                  </span>
+                </label>
+              )}
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {CLINICAL_FILTER_OPTIONS.map((opt) => {
+                const active = searchClinicalFilters.includes(opt.key);
+                return (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    title={opt.description}
+                    onClick={() =>
+                      setSearchClinicalFilters((prev) =>
+                        prev.includes(opt.key) ? prev.filter((k) => k !== opt.key) : [...prev, opt.key],
+                      )
+                    }
+                    className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold transition ${
+                      active
+                        ? "border-[var(--brand)] bg-[var(--brand)] text-white"
+                        : "border-[color-mix(in_oklab,var(--ink)_12%,transparent)] bg-white text-[var(--ink)] hover:border-[var(--brand)]/50"
+                    }`}
+                  >
+                    {opt.shortLabel}
+                  </button>
+                );
+              })}
+              {searchClinicalFilters.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setSearchClinicalFilters([])}
+                  className="rounded-full px-2 py-1 text-[11px] font-semibold text-[var(--muted)] underline hover:text-[var(--ink)]"
+                >
+                  Limpar
+                </button>
+              )}
+            </div>
+          </div>
+
           <div className="divide-y divide-[color-mix(in_oklab,var(--ink)_6%,transparent)] overflow-hidden rounded-2xl border border-[color-mix(in_oklab,var(--ink)_10%,transparent)] bg-white">
             {searching && <p className="p-4 text-center text-xs text-[var(--muted)]">Buscando na base nutricional…</p>}
             {!searching && searchResults.length === 0 && (
@@ -1581,7 +2153,7 @@ export function MealPlanBuilder({
         </div>
       </ResponsiveDialog>
 
-      {/* Modal: Substitutions (with photos!) */}
+      {/* Modal: Substitutions (with photos & clinical filters!) */}
       <ResponsiveDialog
         open={Boolean(subModal)}
         onClose={() => setSubModal(null)}
@@ -1589,37 +2161,267 @@ export function MealPlanBuilder({
         title="Substituições automáticas"
         description={subModal ? `Equivalentes nutricionais para: ${subModal.sourceName}` : undefined}
       >
-        <div className="space-y-2">
-          {subModal?.suggestions.map((s) => (
-            <div
-              key={s.foodId}
-              className="flex items-center justify-between gap-3 rounded-2xl border border-[color-mix(in_oklab,var(--ink)_8%,transparent)] bg-white p-3 text-sm"
-            >
-              <div className="flex min-w-0 items-center gap-3">
-                <FoodThumbnail src={s.imagePath} alt={s.foodName} category={s.category} size="sm" />
-                <div className="min-w-0">
-                  <p className="truncate font-medium text-[var(--ink)]">{s.foodName}</p>
-                  <p className="text-xs text-[var(--muted)]">
-                    {s.measure
-                      ? `${s.measure.quantity} × ${s.measure.label} (${Math.round(s.grams)}g)`
-                      : `${Math.round(s.grams)}g`}{" "}
-                    · diferença {s.deltaPct > 0 ? "+" : ""}
-                    {s.deltaPct}%
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                className="btn btn-primary btn-sm shrink-0"
-                onClick={() => addSubstitution(s)}
-              >
-                + Adicionar
-              </button>
+        <div className="space-y-3">
+          <div className="space-y-1.5 rounded-2xl border border-[color-mix(in_oklab,var(--ink)_8%,transparent)] bg-[var(--paper)]/55 p-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-1.5">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--muted)]">
+                Filtrar substituições
+              </span>
+              {hasPatientRestrictions && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
+                  <ShieldCheck className="h-3 w-3" />
+                  Alergênicos excluídos
+                  {subModal?.excludedByAllergens ? ` (${subModal.excludedByAllergens})` : ""}
+                </span>
+              )}
             </div>
-          ))}
-          {subModal && subModal.suggestions.length === 0 && (
-            <p className="py-4 text-center text-sm text-[var(--muted)]">Sem equivalentes cadastrados neste grupo.</p>
-          )}
+            <div className="flex flex-wrap gap-1">
+              {CLINICAL_FILTER_OPTIONS.map((opt) => {
+                const active = subClinicalFilters.includes(opt.key);
+                return (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    onClick={() => toggleSubClinicalFilter(opt.key)}
+                    className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold transition ${
+                      active
+                        ? "border-[var(--brand)] bg-[var(--brand)] text-white"
+                        : "border-[color-mix(in_oklab,var(--ink)_12%,transparent)] bg-white text-[var(--ink)]"
+                    }`}
+                  >
+                    {opt.shortLabel}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            {subLoading && (
+              <p className="py-4 text-center text-xs text-[var(--muted)]">Atualizando substituições…</p>
+            )}
+            {!subLoading &&
+              subModal?.suggestions.map((s) => (
+                <div
+                  key={s.foodId}
+                  className="flex items-center justify-between gap-3 rounded-2xl border border-[color-mix(in_oklab,var(--ink)_8%,transparent)] bg-white p-3 text-sm"
+                >
+                  <div className="flex min-w-0 items-center gap-3">
+                    <FoodThumbnail src={s.imagePath} alt={s.foodName} category={s.category} size="sm" />
+                    <div className="min-w-0">
+                      <p className="truncate font-medium text-[var(--ink)]">{s.foodName}</p>
+                      <p className="text-xs text-[var(--muted)]">
+                        {s.measure
+                          ? `${s.measure.quantity} × ${s.measure.label} (${Math.round(s.grams)}g)`
+                          : `${Math.round(s.grams)}g`}{" "}
+                        · diferença {s.deltaPct > 0 ? "+" : ""}
+                        {s.deltaPct}%
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm shrink-0"
+                    onClick={() => addSubstitution(s)}
+                  >
+                    + Adicionar
+                  </button>
+                </div>
+              ))}
+            {!subLoading && subModal && subModal.suggestions.length === 0 && (
+              <p className="py-4 text-center text-sm text-[var(--muted)]">
+                Sem equivalentes compatíveis com os filtros ativos.
+              </p>
+            )}
+          </div>
+        </div>
+      </ResponsiveDialog>
+
+      {/* Modal: Add Equivalent Group Item */}
+      <ResponsiveDialog
+        open={equivMealIdx !== null}
+        onClose={() => setEquivMealIdx(null)}
+        size="lg"
+        title={`Adicionar Lista de Equivalentes${equivMealIdx !== null ? ` — ${meals[equivMealIdx]?.name || ""}` : ""}`}
+        description="Prescreva por porções de um grupo de equivalentes. O paciente verá a lista completa de opções e medidas caseiras no app e no PDF."
+        footer={
+          <>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setEquivMealIdx(null)}>
+              Cancelar
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              disabled={availableGroups.length === 0}
+              onClick={addEquivalentGroupToMeal}
+            >
+              <ListChecks className="h-3.5 w-3.5" />
+              <span>Adicionar porções</span>
+            </button>
+          </>
+        }
+      >
+        {(() => {
+          const activeGroup =
+            availableGroups.find((g) => g.id === selectedGroupId) || availableGroups[0] || null;
+          const previewEst = activeGroup
+            ? scaleEquivalentEstimate(activeGroup.portionEstimate, equivPortions)
+            : null;
+          return (
+            <div className="space-y-4">
+              <div className="grid gap-3 sm:grid-cols-[1fr_140px]">
+                <label className="space-y-1">
+                  <span className="text-xs font-semibold text-[var(--ink)]">Grupo de equivalentes</span>
+                  <select
+                    className="input"
+                    value={activeGroup?.id || ""}
+                    onChange={(e) => setSelectedGroupId(e.target.value)}
+                  >
+                    {availableGroups.map((g) => (
+                      <option key={g.id} value={g.id}>
+                        {g.name} (~{Math.round(g.portionEstimate.kcal)} kcal/porção)
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="space-y-1">
+                  <span className="text-xs font-semibold text-[var(--ink)]">Porções</span>
+                  <input
+                    type="number"
+                    min={0.25}
+                    max={12}
+                    step={0.5}
+                    className="input tabular-nums"
+                    value={equivPortions}
+                    onChange={(e) => setEquivPortions(Math.max(0.25, Number(e.target.value) || 0.5))}
+                  />
+                </label>
+              </div>
+
+              <div className="flex flex-wrap gap-1.5">
+                {[0.5, 1, 1.5, 2, 2.5, 3].map((p) => (
+                  <button
+                    key={p}
+                    type="button"
+                    onClick={() => setEquivPortions(p)}
+                    className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
+                      equivPortions === p
+                        ? "bg-[var(--brand)] text-white"
+                        : "bg-[var(--paper)] text-[var(--ink)] hover:bg-[var(--paper)]/80"
+                    }`}
+                  >
+                    {formatPortionsLabel(p)}
+                  </button>
+                ))}
+              </div>
+
+              {previewEst && activeGroup && (
+                <div className="space-y-3 rounded-2xl border border-[color-mix(in_oklab,var(--brand)_22%,transparent)] bg-[color-mix(in_oklab,var(--brand)_5%,var(--paper))] p-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="font-bold text-[var(--ink)]">
+                      Média estimada ({formatPortionsLabel(equivPortions)} de {activeGroup.name})
+                    </span>
+                    <span className="rounded-full bg-white px-2.5 py-0.5 font-bold tabular-nums text-[var(--brand)]">
+                      ~{Math.round(previewEst.kcal)} kcal · P {previewEst.proteinG}g · C {previewEst.carbsG}g · G {previewEst.fatG}g
+                    </span>
+                  </div>
+                  {activeGroup.examples.length > 0 && (
+                    <div className="space-y-1.5">
+                      <p className="text-[10px] font-bold uppercase tracking-wider text-[var(--muted)]">
+                        Exemplos exibidos ao paciente (referência para 1 porção)
+                      </p>
+                      <div className="grid gap-1.5 sm:grid-cols-2">
+                        {activeGroup.examples.slice(0, 6).map((ex) => (
+                          <div
+                            key={ex.id}
+                            className="flex items-center justify-between gap-2 rounded-xl bg-white px-2.5 py-1.5 text-xs"
+                          >
+                            <span className="truncate font-medium text-[var(--ink)]">{ex.name}</span>
+                            <span className="shrink-0 text-[11px] tabular-nums text-[var(--muted)]">
+                              {ex.measureLabel} ({ex.grams}g)
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <label className="block space-y-1">
+                <span className="text-xs font-semibold text-[var(--ink)]">Observação opcional</span>
+                <input
+                  className="input"
+                  placeholder="Ex.: dar preferência a opções integrais ou da estação…"
+                  value={equivNotes}
+                  onChange={(e) => setEquivNotes(e.target.value)}
+                />
+              </label>
+            </div>
+          );
+        })()}
+      </ResponsiveDialog>
+
+      {/* Modal: Add Qualitative Guidance Item */}
+      <ResponsiveDialog
+        open={qualMealIdx !== null}
+        onClose={() => setQualMealIdx(null)}
+        size="md"
+        title={`Adicionar Orientação Qualitativa${qualMealIdx !== null ? ` — ${meals[qualMealIdx]?.name || ""}` : ""}`}
+        description="Adicione uma orientação comportamental ou qualitativa estruturada nesta refeição (sem necessidade de pesagem em gramas)."
+        footer={
+          <>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setQualMealIdx(null)}>
+              Cancelar
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              disabled={!qualText.trim()}
+              onClick={addQualitativeToMeal}
+            >
+              <BookOpenText className="h-3.5 w-3.5" />
+              <span>Adicionar orientação</span>
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-3.5">
+          <div>
+            <p className="mb-1.5 text-[11px] font-bold uppercase tracking-wider text-[var(--muted)]">
+              Sugestões rápidas
+            </p>
+            <div className="flex flex-wrap gap-1.5">
+              {QUALITATIVE_PRESETS.map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => setQualText(preset)}
+                  className="rounded-xl border border-[color-mix(in_oklab,var(--ink)_10%,transparent)] bg-[var(--paper)]/70 px-2.5 py-1.5 text-left text-[11px] font-medium text-[var(--ink)] hover:bg-white"
+                >
+                  {preset}
+                </button>
+              ))}
+            </div>
+          </div>
+          <label className="block space-y-1">
+            <span className="text-xs font-semibold text-[var(--ink)]">Orientação qualitativa</span>
+            <textarea
+              className="input min-h-24 text-sm"
+              placeholder="Ex.: Preencher metade do prato com vegetais coloridos crus e cozidos…"
+              value={qualText}
+              onChange={(e) => setQualText(e.target.value)}
+            />
+          </label>
+          <label className="block space-y-1">
+            <span className="text-xs font-semibold text-[var(--ink)]">Nota adicional (opcional)</span>
+            <input
+              className="input text-xs"
+              placeholder="Ex.: temperar com limão e 1 fio de azeite extravirgem"
+              value={qualNotes}
+              onChange={(e) => setQualNotes(e.target.value)}
+            />
+          </label>
         </div>
       </ResponsiveDialog>
 
@@ -1679,6 +2481,107 @@ export function MealPlanBuilder({
               </button>
             </div>
           ))}
+        </div>
+      </ResponsiveDialog>
+
+      {/* Modal: Clone as Variant */}
+      <ResponsiveDialog
+        open={cloneVariantOpen}
+        onClose={() => !cloningVariant && setCloneVariantOpen(false)}
+        size="md"
+        title="Clonar como nova variação"
+        description="Cria uma cópia deste cardápio com dias complementares para montar rotinas como Dia de Treino vs. Dia de Descanso."
+        footer={
+          <>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              disabled={cloningVariant}
+              onClick={() => setCloneVariantOpen(false)}
+            >
+              Cancelar
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              disabled={cloningVariant}
+              onClick={submitCloneVariant}
+            >
+              <Layers className="h-3.5 w-3.5" />
+              <span>{cloningVariant ? "Clonando…" : "Criar variação"}</span>
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-3.5">
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-[var(--ink)]">Rótulo da variação</label>
+            <input
+              className="input"
+              value={cloneVariantLabel}
+              onChange={(e) => setCloneVariantLabel(e.target.value)}
+              placeholder="Ex.: Dia de Descanso"
+              maxLength={60}
+            />
+            <div className="mt-1.5 flex flex-wrap gap-1.5">
+              {VARIANT_LABEL_PRESETS.map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => setCloneVariantLabel(preset)}
+                  className="rounded-full bg-[var(--paper)] px-2.5 py-1 text-[11px] font-semibold text-[var(--muted)] hover:text-[var(--ink)]"
+                >
+                  {preset}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-[var(--ink)]">Título da nova variação</label>
+            <input
+              className="input"
+              value={cloneVariantTitle}
+              onChange={(e) => setCloneVariantTitle(e.target.value)}
+              maxLength={140}
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-[var(--ink)]">Dias da semana</label>
+            <div className="flex flex-wrap gap-1.5">
+              {WEEKDAY_OPTIONS.map((wd) => {
+                const selected = cloneVariantWeekdays.includes(wd.value);
+                return (
+                  <button
+                    key={wd.value}
+                    type="button"
+                    onClick={() =>
+                      setCloneVariantWeekdays((prev) =>
+                        prev.includes(wd.value)
+                          ? prev.filter((d) => d !== wd.value)
+                          : [...prev, wd.value].sort((a, b) => a - b),
+                      )
+                    }
+                    className={`rounded-full border px-3 py-1.5 text-xs font-semibold transition ${
+                      selected
+                        ? "border-[var(--brand)] bg-[var(--brand)] text-white"
+                        : "border-[color-mix(in_oklab,var(--ink)_12%,transparent)] bg-[var(--paper)]/70 text-[var(--ink)]"
+                    }`}
+                  >
+                    {wd.short}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-[var(--ink)]">
+            <input
+              type="checkbox"
+              checked={cloneVariantActivate}
+              onChange={(e) => setCloneVariantActivate(e.target.checked)}
+              className="h-4 w-4 rounded accent-[var(--brand)]"
+            />
+            <span>Ativar esta variação junto com o plano atual</span>
+          </label>
         </div>
       </ResponsiveDialog>
 
@@ -1747,7 +2650,7 @@ function MealItemRow({
   itemIdx: number;
   mealCount: number;
   itemCount: number;
-  rowNut: ReturnType<typeof nutrientsForGrams>;
+  rowNut: ReturnType<typeof nutrientsForGrams> | null;
   noteOpen: boolean;
   onToggleNote: () => void;
   onUpdate: (patch: Partial<BuilderMealItem>) => void;
@@ -1757,6 +2660,246 @@ function MealItemRow({
   onRemove: () => void;
   onRemoveSub: (subIdx: number) => void;
 }) {
+  const mode = item.mode || "QUANTITATIVE";
+
+  if (mode === "QUALITATIVE") {
+    return (
+      <div className="group space-y-2 bg-[color-mix(in_oklab,var(--brand)_3%,white)] p-3.5 sm:px-4 sm:py-3">
+        <div className="flex items-start justify-between gap-2.5">
+          <div className="flex min-w-0 flex-1 items-start gap-2.5">
+            <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[color-mix(in_oklab,var(--brand)_12%,transparent)] text-[var(--brand)]">
+              <BookOpenText className="h-4 w-4" />
+            </span>
+            <div className="min-w-0 flex-1 space-y-1.5">
+              <span className="inline-block rounded-full bg-[color-mix(in_oklab,var(--brand)_10%,transparent)] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[var(--brand)]">
+                Orientação qualitativa
+              </span>
+              <textarea
+                rows={2}
+                aria-label="Texto da orientação qualitativa"
+                className="w-full rounded-xl border border-[color-mix(in_oklab,var(--ink)_10%,transparent)] bg-white px-2.5 py-1.5 text-sm font-medium text-[var(--ink)] outline-none focus:border-[var(--brand)]"
+                value={item.qualitativeText || ""}
+                onChange={(e) => onUpdate({ qualitativeText: e.target.value })}
+              />
+            </div>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-0.5">
+            <button
+              type="button"
+              onClick={onToggleNote}
+              className={`inline-flex h-8 w-8 items-center justify-center rounded-lg transition ${
+                item.notes || noteOpen ? "bg-[var(--paper)] text-[var(--brand)]" : "text-[var(--muted)] hover:bg-[var(--paper)]"
+              }`}
+              title="Nota adicional"
+            >
+              <MessageSquareText className="h-3.5 w-3.5" />
+            </button>
+            {mealCount > 1 && (
+              <button
+                type="button"
+                onClick={onOpenMoveMeal}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[var(--muted)] hover:bg-[var(--paper)]"
+                title="Mover para outra refeição"
+              >
+                <FolderInput className="h-3.5 w-3.5" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => onMove(-1)}
+              disabled={itemIdx === 0}
+              className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[var(--muted)] hover:bg-[var(--paper)] disabled:opacity-25"
+              title="Subir item"
+            >
+              <ArrowUp className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => onMove(1)}
+              disabled={itemIdx === itemCount - 1}
+              className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[var(--muted)] hover:bg-[var(--paper)] disabled:opacity-25"
+              title="Descer item"
+            >
+              <ArrowDown className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={onRemove}
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[var(--muted)] hover:bg-rose-50 hover:text-rose-700"
+              title="Remover orientação"
+            >
+              <Trash2 className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
+            </button>
+          </div>
+        </div>
+        {(noteOpen || item.notes) && (
+          <div className="sm:pl-[46px]">
+            <input
+              className="w-full rounded-lg border border-[color-mix(in_oklab,var(--ink)_10%,transparent)] bg-white px-2.5 py-1.5 text-xs text-[var(--ink)] outline-none placeholder:text-[var(--muted)] focus:border-[var(--brand)]"
+              placeholder="Nota adicional para esta orientação…"
+              value={item.notes || ""}
+              onChange={(e) => onUpdate({ notes: e.target.value })}
+            />
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  if (mode === "EQUIVALENT_GROUP") {
+    const group = item.substitutionGroup;
+    const estKcal = item.estimatedKcal ?? (group ? group.portionEstimate.kcal * item.quantity : 0);
+    const estP = item.estimatedProteinG ?? (group ? group.portionEstimate.proteinG * item.quantity : 0);
+    const estC = item.estimatedCarbsG ?? (group ? group.portionEstimate.carbsG * item.quantity : 0);
+    const estF = item.estimatedFatG ?? (group ? group.portionEstimate.fatG * item.quantity : 0);
+
+    function changePortions(nextPortions: number) {
+      const clamped = Math.max(0.25, Math.min(20, Math.round(nextPortions * 4) / 4));
+      if (group) {
+        const scaled = scaleEquivalentEstimate(group.portionEstimate, clamped);
+        onUpdate({
+          quantity: clamped,
+          estimatedKcal: scaled.kcal,
+          estimatedProteinG: scaled.proteinG,
+          estimatedCarbsG: scaled.carbsG,
+          estimatedFatG: scaled.fatG,
+          estimatedFiberG: scaled.fiberG,
+        });
+      } else {
+        onUpdate({ quantity: clamped });
+      }
+    }
+
+    return (
+      <div className="group space-y-2.5 bg-[color-mix(in_oklab,var(--accent)_4%,white)] p-3.5 sm:px-4 sm:py-3">
+        <div className="flex items-start justify-between gap-2.5">
+          <div className="flex min-w-0 flex-1 items-start gap-2.5">
+            <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[color-mix(in_oklab,var(--accent)_14%,transparent)] text-[var(--accent)]">
+              <ListChecks className="h-4 w-4" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="rounded-full bg-[color-mix(in_oklab,var(--accent)_14%,transparent)] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[var(--accent)]">
+                  Lista de equivalentes
+                </span>
+                <p className="text-sm font-semibold leading-snug text-[var(--ink)]">
+                  {formatPortionsLabel(item.quantity)} de {group?.name || "Grupo de equivalentes"}
+                </p>
+              </div>
+              <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] tabular-nums">
+                <span className="rounded-md bg-[color-mix(in_oklab,var(--brand)_10%,transparent)] px-1.5 py-0.5 font-bold text-[var(--brand)]">
+                  ~{Math.round(estKcal)} kcal
+                </span>
+                <span className="text-[var(--muted)]">
+                  P <strong className="font-semibold text-[var(--ink)]">{estP.toFixed(1)}g</strong>
+                </span>
+                <span className="text-[var(--muted)]">
+                  C <strong className="font-semibold text-[var(--ink)]">{estC.toFixed(1)}g</strong>
+                </span>
+                <span className="text-[var(--muted)]">
+                  G <strong className="font-semibold text-[var(--ink)]">{estF.toFixed(1)}g</strong>
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-0.5">
+            <button
+              type="button"
+              onClick={onToggleNote}
+              className={`inline-flex h-8 w-8 items-center justify-center rounded-lg transition ${
+                item.notes || noteOpen ? "bg-[var(--paper)] text-[var(--brand)]" : "text-[var(--muted)] hover:bg-[var(--paper)]"
+              }`}
+              title="Observação"
+            >
+              <MessageSquareText className="h-3.5 w-3.5" />
+            </button>
+            {mealCount > 1 && (
+              <button
+                type="button"
+                onClick={onOpenMoveMeal}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[var(--muted)] hover:bg-[var(--paper)]"
+                title="Mover para outra refeição"
+              >
+                <FolderInput className="h-3.5 w-3.5" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => onMove(-1)}
+              disabled={itemIdx === 0}
+              className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[var(--muted)] hover:bg-[var(--paper)] disabled:opacity-25"
+              title="Subir item"
+            >
+              <ArrowUp className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => onMove(1)}
+              disabled={itemIdx === itemCount - 1}
+              className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[var(--muted)] hover:bg-[var(--paper)] disabled:opacity-25"
+              title="Descer item"
+            >
+              <ArrowDown className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={onRemove}
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[var(--muted)] hover:bg-rose-50 hover:text-rose-700"
+              title="Remover item"
+            >
+              <Trash2 className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
+            </button>
+          </div>
+        </div>
+
+        {/* Portion stepper */}
+        <div className="flex flex-wrap items-center gap-2 sm:pl-[46px]">
+          <div className="inline-flex items-center rounded-xl border border-[color-mix(in_oklab,var(--ink)_12%,transparent)] bg-white">
+            <button
+              type="button"
+              onClick={() => changePortions(item.quantity - 0.5)}
+              className="px-2.5 py-1 text-xs font-bold text-[var(--ink)] hover:bg-[var(--paper)]"
+              aria-label="Diminuir porções"
+            >
+              −
+            </button>
+            <span className="px-2.5 text-xs font-bold tabular-nums text-[var(--ink)]">
+              {formatPortionsLabel(item.quantity)}
+            </span>
+            <button
+              type="button"
+              onClick={() => changePortions(item.quantity + 0.5)}
+              className="px-2.5 py-1 text-xs font-bold text-[var(--ink)] hover:bg-[var(--paper)]"
+              aria-label="Aumentar porções"
+            >
+              +
+            </button>
+          </div>
+          {group && group.examples.length > 0 && (
+            <p className="min-w-0 flex-1 truncate text-[11px] text-[var(--muted)]">
+              Ex.: {group.examples.slice(0, 4).map((e) => `${e.name} (${e.measureLabel})`).join(" · ")}
+            </p>
+          )}
+        </div>
+
+        {(noteOpen || item.notes) && (
+          <div className="sm:pl-[46px]">
+            <input
+              className="w-full rounded-lg border border-[color-mix(in_oklab,var(--ink)_10%,transparent)] bg-white px-2.5 py-1.5 text-xs text-[var(--ink)] outline-none placeholder:text-[var(--muted)] focus:border-[var(--brand)]"
+              placeholder="Observação para este grupo de equivalentes…"
+              value={item.notes || ""}
+              onChange={(e) => onUpdate({ notes: e.target.value })}
+            />
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  if (!item.food || !rowNut) return null;
+  const food = item.food;
   const hasSubsOrNote = item.substitutions.length > 0 || Boolean(item.notes) || noteOpen;
 
   return (
@@ -1765,15 +2908,15 @@ function MealItemRow({
       <div className="flex items-start justify-between gap-2.5">
         <div className="flex min-w-0 flex-1 items-start gap-2.5">
           <FoodThumbnail
-            src={item.food.imagePath}
-            alt={item.food.name}
-            category={item.food.category}
-            groupSlug={item.food.substitutionGroup?.slug}
+            src={food.imagePath}
+            alt={food.name}
+            category={food.category}
+            groupSlug={food.substitutionGroup?.slug}
             size="sm"
             className="mt-0.5 shrink-0"
           />
           <div className="min-w-0 flex-1">
-            <p className="text-sm font-semibold leading-snug text-[var(--ink)]">{item.food.name}</p>
+            <p className="text-sm font-semibold leading-snug text-[var(--ink)]">{food.name}</p>
             <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] tabular-nums">
               <span className="rounded-md bg-[color-mix(in_oklab,var(--brand)_10%,transparent)] px-1.5 py-0.5 font-bold text-[var(--brand)]">
                 {Math.round(rowNut.energyKcal)} kcal
@@ -1858,7 +3001,7 @@ function MealItemRow({
             onClick={onRemove}
             className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[var(--muted)] hover:bg-rose-50 hover:text-rose-700"
             title="Remover item"
-            aria-label={`Remover ${item.food.name}`}
+            aria-label={`Remover ${food.name}`}
           >
             <Trash2 className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
           </button>
@@ -1868,8 +3011,8 @@ function MealItemRow({
       {/* Row 2: Quantity stepper + user-friendly measure picker + direct grams pill */}
       <div className="sm:pl-[50px]">
         <MealPortionControls
-          foodName={item.food.name}
-          measures={item.food.measures}
+          foodName={food.name}
+          measures={food.measures}
           measureId={item.measureId}
           measure={item.measure}
           quantity={item.quantity}

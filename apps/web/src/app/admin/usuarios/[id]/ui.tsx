@@ -96,7 +96,7 @@ export function UserDetailsForms({ user }: { user: ManagedUserData }) {
       <div className="grid gap-6 lg:grid-cols-2">
         <SectionCard
           title="Papel & Permissões"
-          description="Define se a conta acessa todo o painel (/admin), apenas o painel clínico (Nutricionista) ou a área do paciente (/conta)."
+          description="Define se a conta acessa todo o painel (/admin), o painel clínico (Nutricionista), a recepção sem dados clínicos (Secretária) ou a área do paciente (/conta)."
         >
           <form action={roleAction} className="space-y-4">
             <input type="hidden" name="userId" value={user.id} />
@@ -107,11 +107,12 @@ export function UserDetailsForms({ user }: { user: ManagedUserData }) {
               hint={
                 user.isSelf
                   ? "Você não pode alterar seu próprio papel de administrador."
-                  : "Administradores têm acesso total ao sistema; Nutricionistas acessam agenda, pacientes, prontuário, planos, alimentos, mensagens, feed e comunidade."
+                  : "Administradores têm acesso total; Nutricionistas acessam prontuários e ferramentas clínicas; Secretárias acessam apenas agenda, espera, cadastro básico e Pix (sem dados clínicos)."
               }
             >
               <select className="input" name="role" defaultValue={user.role} disabled={user.isSelf}>
                 <option value="PATIENT">Paciente (/conta)</option>
+                <option value="SECRETARY">Secretária (Recepção / Agenda)</option>
                 <option value="NUTRITIONIST">Nutricionista (Painel clínico)</option>
                 <option value="ADMIN">Administrador (Acesso total)</option>
               </select>

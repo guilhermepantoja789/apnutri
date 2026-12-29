@@ -1,4 +1,4 @@
-import { isStaffRole } from "./admin-labels";
+import { isBackofficeRole } from "./admin-labels";
 
 export interface GoogleAuthConfig {
   clientId: string;
@@ -63,7 +63,7 @@ export function getGoogleOAuthRedirectUri(baseUrl?: string, env: Record<string, 
  * Enforces security invariants for OAuth sign-in, sign-up, and account linking:
  * - Only verified Google emails are accepted.
  * - Soft-deleted accounts can never sign in or be linked.
- * - Staff accounts (ADMIN / NUTRITIONIST) and accounts with 2FA enabled cannot
+ * - Backoffice accounts (ADMIN / NUTRITIONIST / SECRETARY) and accounts with 2FA enabled cannot
  *   bypass password + TOTP via OAuth (matches /api/auth/whatsapp/verify policy).
  */
 export async function validateGoogleOAuthPolicy(
@@ -115,7 +115,7 @@ export async function validateGoogleOAuthPolicy(
       };
     }
 
-    if (isStaffRole(existing.role) || existing.twoFactorEnabled) {
+    if (isBackofficeRole(existing.role) || existing.twoFactorEnabled) {
       return {
         error: "staff_oauth_blocked",
         errorDescription:

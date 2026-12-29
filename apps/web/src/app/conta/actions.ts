@@ -8,13 +8,21 @@ import {
   getAvailableSlots,
   isSlotAvailable,
   isSlotBlockingStatus,
+  listActiveProfessionals,
   newTxid,
   PaymentStatus,
+  Prisma,
   prisma,
 } from "@apnutri/db";
 import { deletePatientFoodLogs } from "@/lib/diary-deletion";
 import { MEAL_SLOT_MAP, type MealSlotKey } from "@/lib/dish-feed";
 import { normalizeBrazilRegion } from "@apnutri/nutrition";
+import {
+  buildPatientSafeResponseSummary,
+  computeAnamnesisScoreSummary,
+  normalizeFormQuestions,
+  type PatientSafeScoreSummary,
+} from "@/lib/questionnaires";
 import { requirePatient } from "@/lib/session";
 import { getSettings } from "@/lib/settings";
 import { calendarQueue, waitlistQueue } from "@/lib/queue";
@@ -25,22 +33,47 @@ import { revalidatePath } from "next/cache";
 export async function bookAppointment(formData: FormData) {
   const session = await requirePatient();
   const typeId = String(formData.get("typeId"));
+  const requestedNutritionistId = String(formData.get("nutritionistId") || "").trim() || null;
   const start = new Date(String(formData.get("start")));
-  const type = await prisma.appointmentType.findUnique({ where: { id: typeId } });
+  const [type, activeProfessionals] = await Promise.all([
+    prisma.appointmentType.findUnique({ where: { id: typeId } }),
+    listActiveProfessionals(),
+  ]);
   if (!type) throw new Error("Tipo inválido");
-  const slots = await getAvailableSlots({ typeId, from: new Date(), days: 16 });
+
+  const resolvedProfessional =
+    (requestedNutritionistId
+      ? activeProfessionals.find((p) => p.id === requestedNutritionistId)
+      : activeProfessionals[0]) || null;
+  if (requestedNutritionistId && !resolvedProfessional) {
+    throw new Error("Profissional selecionado inválido");
+  }
+  const nutritionistId = resolvedProfessional?.id ?? null;
+  const includeUnassignedFallback = activeProfessionals.length <= 1;
+
+  const slots = await getAvailableSlots({
+    typeId,
+    from: new Date(),
+    days: 16,
+    nutritionistId,
+    includeUnassignedFallback,
+  });
   if (!slots.some((s) => s.start.getTime() === start.getTime())) throw new Error("Horário indisponível");
   const end = new Date(start.getTime() + type.durationMin * 60_000);
   const isPaidType = type.priceCents > 0;
 
   const appt = await prisma.$transaction(async (tx) => {
     if (!isPaidType) {
-      const available = await isSlotAvailable({ start, end }, tx);
+      const available = await isSlotAvailable(
+        { start, end, nutritionistId, includeUnassignedFallback },
+        tx,
+      );
       if (!available) throw new Error("Horário recém-reservado por outro paciente. Escolha outro horário.");
     }
-    return tx.appointment.create({
+    const created = await tx.appointment.create({
       data: {
         patientId: session.user.id,
+        nutritionistId,
         typeId,
         start,
         end,
@@ -50,6 +83,23 @@ export async function bookAppointment(formData: FormData) {
         paymentStatus: isPaidType ? PaymentStatus.PENDING : PaymentStatus.WAIVED,
       },
     });
+    if (nutritionistId) {
+      const existingProfile = await tx.patientProfile.findUnique({
+        where: { userId: session.user.id },
+        select: { primaryNutritionistId: true },
+      });
+      if (!existingProfile) {
+        await tx.patientProfile.create({
+          data: { userId: session.user.id, primaryNutritionistId: nutritionistId },
+        });
+      } else if (!existingProfile.primaryNutritionistId) {
+        await tx.patientProfile.update({
+          where: { userId: session.user.id },
+          data: { primaryNutritionistId: nutritionistId },
+        });
+      }
+    }
+    return created;
   });
 
   if (!isPaidType) {
@@ -96,6 +146,7 @@ export async function startAdvancePixPayment(formData: FormData) {
     start: appt.start,
     end: appt.end,
     excludeAppointmentId: appt.id,
+    nutritionistId: appt.nutritionistId,
   });
   if (!available) {
     redirect(`/conta/consultas?erro=ocupado&tipo=${appt.typeId}`);
@@ -130,8 +181,18 @@ export async function startAdvancePixPayment(formData: FormData) {
 
 export async function joinWaitlist(formData: FormData) {
   const session = await requirePatient();
+  const requestedNutritionistId = String(formData.get("nutritionistId") || "").trim() || null;
+  const activeProfessionals = await listActiveProfessionals();
+  const resolved =
+    (requestedNutritionistId
+      ? activeProfessionals.find((p) => p.id === requestedNutritionistId)
+      : activeProfessionals[0]) || null;
   await prisma.waitlistEntry.create({
-    data: { patientId: session.user.id, typeId: String(formData.get("typeId")) },
+    data: {
+      patientId: session.user.id,
+      nutritionistId: resolved?.id ?? null,
+      typeId: String(formData.get("typeId")),
+    },
   });
   revalidatePath("/conta/agenda");
   redirect("/conta/espera");
@@ -151,7 +212,9 @@ export async function cancelAppointment(formData: FormData) {
     await calendarQueue().add("upsert", { appointmentId: id }).catch(() => null);
   }
   if (wasBlocking) {
-    await waitlistQueue().add("offer", { typeId: appt.typeId }).catch(() => null);
+    await waitlistQueue()
+      .add("offer", { typeId: appt.typeId, nutritionistId: appt.nutritionistId })
+      .catch(() => null);
   }
   await emitWebhookEvent("appointment.cancelled", { appointmentId: id, patientId: session.user.id });
   revalidatePath("/conta/consultas");
@@ -165,11 +228,92 @@ export async function saveAnamnesis(formData: FormData) {
   const session = await requirePatient();
   const formId = String(formData.get("formId"));
   const form = await prisma.anamnesisForm.findUnique({ where: { id: formId } });
-  const questions = (form?.questions as { id: string }[]) || [];
+  if (!form || !form.active) return;
+  const questions = normalizeFormQuestions(form.questions);
   const answers: Record<string, string> = {};
-  for (const q of questions) answers[q.id] = String(formData.get(q.id) || "");
-  await prisma.anamnesisResponse.create({ data: { formId, patientId: session.user.id, answers } });
+  for (const q of questions) {
+    answers[q.id] = String(formData.get(q.id) || "").trim().slice(0, 4000);
+  }
+  const scoreSummary = computeAnamnesisScoreSummary(form, answers);
+  await prisma.anamnesisResponse.create({
+    data: {
+      formId,
+      patientId: session.user.id,
+      answers: answers as unknown as Prisma.InputJsonValue,
+      scoreSummary: scoreSummary
+        ? (scoreSummary as unknown as Prisma.InputJsonValue)
+        : Prisma.DbNull,
+    },
+  });
   revalidatePath("/conta/anamnese");
+  revalidatePath(`/admin/pacientes/${session.user.id}`);
+}
+
+export async function submitPatientAnamnesis(input: {
+  formId: string;
+  answers: Record<string, string>;
+}): Promise<{
+  ok: boolean;
+  message: string;
+  responseId?: string;
+  submittedAt?: string;
+  patientSummary?: PatientSafeScoreSummary | null;
+}> {
+  try {
+    const session = await requirePatient();
+    const formId = String(input.formId || "").trim();
+    if (!formId) {
+      return { ok: false, message: "Formulário inválido." };
+    }
+    const form = await prisma.anamnesisForm.findUnique({
+      where: { id: formId },
+      select: {
+        id: true,
+        active: true,
+        questions: true,
+        templateKey: true,
+        scoringConfig: true,
+        shareScoreWithPatient: true,
+      },
+    });
+    if (!form || !form.active) {
+      return { ok: false, message: "Este questionário não está disponível no momento." };
+    }
+    const questions = normalizeFormQuestions(form.questions);
+    const sanitizedAnswers: Record<string, string> = {};
+    for (const q of questions) {
+      sanitizedAnswers[q.id] = String(input.answers?.[q.id] ?? "").trim().slice(0, 4000);
+    }
+    const scoreSummary = computeAnamnesisScoreSummary(form, sanitizedAnswers);
+    const created = await prisma.anamnesisResponse.create({
+      data: {
+        formId: form.id,
+        patientId: session.user.id,
+        answers: sanitizedAnswers as unknown as Prisma.InputJsonValue,
+        scoreSummary: scoreSummary
+          ? (scoreSummary as unknown as Prisma.InputJsonValue)
+          : Prisma.DbNull,
+      },
+      select: { id: true, submittedAt: true },
+    });
+
+    revalidatePath("/conta/anamnese");
+    revalidatePath(`/admin/pacientes/${session.user.id}`);
+
+    return {
+      ok: true,
+      responseId: created.id,
+      submittedAt: created.submittedAt.toISOString(),
+      message: "Respostas enviadas com sucesso! Sua nutricionista analisará tudo antes da consulta.",
+      patientSummary: buildPatientSafeResponseSummary(scoreSummary, form.shareScoreWithPatient),
+    };
+  } catch (err) {
+    console.error("[submitPatientAnamnesis]", err);
+    return {
+      ok: false,
+      message: "Não foi possível enviar suas respostas agora. Tente novamente.",
+    };
+  }
 }
 
 export async function saveFollowUp(formData: FormData) {

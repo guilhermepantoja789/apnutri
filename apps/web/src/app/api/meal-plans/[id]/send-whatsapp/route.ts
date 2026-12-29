@@ -14,6 +14,8 @@ import {
 } from "@apnutri/whatsapp";
 import { sendPushToUser } from "@/lib/push";
 import { emitWebhookEvent } from "@/lib/webhooks";
+import { invalidatePatientPlanSnapshotCache } from "@/lib/cache";
+import { invalidateConsolidatedMealPlanPdfCache, invalidateMealPlanPdfCache } from "@/lib/pdf-cache";
 
 export async function POST(_req: NextRequest, context: { params: Promise<{ id: string }> }) {
   const auth = await getAuthenticatedApiUser();
@@ -33,6 +35,18 @@ export async function POST(_req: NextRequest, context: { params: Promise<{ id: s
             orderBy: { sortOrder: "asc" },
             include: {
               food: true,
+              substitutionGroup: {
+                include: {
+                  foods: {
+                    where: { active: true, verified: true },
+                    orderBy: [{ priority: "desc" }, { name: "asc" }],
+                    take: 8,
+                    include: {
+                      measures: { orderBy: [{ isDefault: "desc" }, { grams: "asc" }] },
+                    },
+                  },
+                },
+              },
               measure: true,
               substitutions: { include: { food: true, measure: true } },
             },
@@ -53,6 +67,8 @@ export async function POST(_req: NextRequest, context: { params: Promise<{ id: s
     accentColor: settings.branding.accentColor,
     patientName: plan.patient.name,
     title: plan.title,
+    variantLabel: plan.variantLabel,
+    weekdays: plan.weekdays,
     notes: plan.notes,
     createdAt: new Date(),
     waterMl: plan.waterMl,
@@ -64,28 +80,19 @@ export async function POST(_req: NextRequest, context: { params: Promise<{ id: s
   });
 
   const filePath = await saveBufferUpload(pdfBuffer, "pdf", "plans");
-  await prisma.$transaction(async (tx) => {
-    if (plan.patientId && !plan.isTemplate) {
-      await tx.mealPlan.updateMany({
-        where: {
-          patientId: plan.patientId,
-          isTemplate: false,
-          id: { not: id },
-          isActive: true,
-        },
-        data: { isActive: false },
-      });
-    }
-    await tx.mealPlan.update({
-      where: { id },
-      data: {
-        filePath,
-        isActive: !plan.isTemplate && Boolean(plan.patientId),
-        publishedAt: plan.publishedAt || new Date(),
-        sentWhatsappAt: new Date(),
-      },
-    });
+  await prisma.mealPlan.update({
+    where: { id },
+    data: {
+      filePath,
+      isActive: !plan.isTemplate && Boolean(plan.patientId),
+      publishedAt: plan.publishedAt || new Date(),
+      sentWhatsappAt: new Date(),
+    },
   });
+
+  void invalidateMealPlanPdfCache(id);
+  void invalidateConsolidatedMealPlanPdfCache(plan.patientId);
+  void invalidatePatientPlanSnapshotCache(plan.patientId);
 
   let whatsappSent = false;
   const wa = getConfigFromEnv();

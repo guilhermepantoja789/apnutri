@@ -48,9 +48,38 @@ export interface NutrientTotals {
   vitaminCMg: number;
 }
 
+export interface MicronutrientTotals {
+  calciumMg: number;
+  ironMg: number;
+  magnesiumMg: number;
+  potassiumMg: number;
+  zincMg: number;
+  sodiumMg: number;
+  vitaminCMg: number;
+  vitaminAUg: number;
+  thiamineMg: number;
+  riboflavinMg: number;
+  niacinMg: number;
+  vitaminB6Mg: number;
+  fiberG: number;
+  cholesterolMg: number;
+}
+
+export interface EstimatedMacros {
+  energyKcal: number;
+  proteinG: number;
+  carbsG: number;
+  fatG: number;
+  fiberG?: number | null;
+}
+
+export type MealItemCalcMode = "QUANTITATIVE" | "EQUIVALENT_GROUP" | "QUALITATIVE";
+
 export interface MealItemCalcInput {
-  food: FoodNutrientsRef;
-  grams: number;
+  food?: FoodNutrientsRef | null;
+  grams?: number;
+  mode?: MealItemCalcMode;
+  estimatedMacros?: EstimatedMacros | null;
 }
 
 export interface MealCalcInput {
@@ -71,6 +100,10 @@ function r1(n: number) {
   return Math.round(n * 10) / 10;
 }
 
+function r2(n: number) {
+  return Math.round(n * 100) / 100;
+}
+
 export function emptyTotals(): NutrientTotals {
   return {
     grams: 0,
@@ -84,6 +117,25 @@ export function emptyTotals(): NutrientTotals {
     ironMg: 0,
     potassiumMg: 0,
     vitaminCMg: 0,
+  };
+}
+
+export function emptyMicronutrients(): MicronutrientTotals {
+  return {
+    calciumMg: 0,
+    ironMg: 0,
+    magnesiumMg: 0,
+    potassiumMg: 0,
+    zincMg: 0,
+    sodiumMg: 0,
+    vitaminCMg: 0,
+    vitaminAUg: 0,
+    thiamineMg: 0,
+    riboflavinMg: 0,
+    niacinMg: 0,
+    vitaminB6Mg: 0,
+    fiberG: 0,
+    cholesterolMg: 0,
   };
 }
 
@@ -108,10 +160,46 @@ export function nutrientsForGrams(food: FoodNutrientsRef, grams: number): Nutrie
   };
 }
 
+export function micronutrientsForGrams(food: FoodNutrientsRef, grams: number): MicronutrientTotals {
+  const factor = Math.max(0, grams) / 100;
+  const micro =
+    food.micronutrients && typeof food.micronutrients === "object"
+      ? (food.micronutrients as Micronutrients)
+      : {};
+  return {
+    calciumMg: r1((micro.calciumMg || 0) * factor),
+    ironMg: r2((micro.ironMg || 0) * factor),
+    magnesiumMg: r1((micro.magnesiumMg || 0) * factor),
+    potassiumMg: r1((micro.potassiumMg || 0) * factor),
+    zincMg: r2((micro.zincMg || 0) * factor),
+    sodiumMg: r1((food.sodiumMg || 0) * factor),
+    vitaminCMg: r1((micro.vitaminCMg || 0) * factor),
+    vitaminAUg: r1((micro.vitaminAUg || 0) * factor),
+    thiamineMg: r2((micro.thiamineMg || 0) * factor),
+    riboflavinMg: r2((micro.riboflavinMg || 0) * factor),
+    niacinMg: r2((micro.niacinMg || 0) * factor),
+    vitaminB6Mg: r2((micro.vitaminB6Mg || 0) * factor),
+    fiberG: r1((food.fiberG || 0) * factor),
+    cholesterolMg: r1((micro.cholesterolMg || 0) * factor),
+  };
+}
+
 export function sumNutrients(items: MealItemCalcInput[]): NutrientTotals {
   const acc = emptyTotals();
   for (const item of items) {
-    const n = nutrientsForGrams(item.food, item.grams);
+    if (item.mode === "QUALITATIVE") continue;
+    if (item.mode === "EQUIVALENT_GROUP" || (!item.food && item.estimatedMacros)) {
+      const est = item.estimatedMacros;
+      if (!est) continue;
+      acc.energyKcal += Math.max(0, est.energyKcal || 0);
+      acc.proteinG += Math.max(0, est.proteinG || 0);
+      acc.carbsG += Math.max(0, est.carbsG || 0);
+      acc.fatG += Math.max(0, est.fatG || 0);
+      acc.fiberG += Math.max(0, est.fiberG || 0);
+      continue;
+    }
+    if (!item.food) continue;
+    const n = nutrientsForGrams(item.food, item.grams ?? 0);
     acc.grams += n.grams;
     acc.energyKcal += n.energyKcal;
     acc.proteinG += n.proteinG;
@@ -139,8 +227,54 @@ export function sumNutrients(items: MealItemCalcInput[]): NutrientTotals {
   };
 }
 
+export function sumMicronutrients(items: MealItemCalcInput[]): MicronutrientTotals {
+  const acc = emptyMicronutrients();
+  for (const item of items) {
+    if (item.mode === "QUALITATIVE") continue;
+    if (item.mode === "EQUIVALENT_GROUP" || (!item.food && item.estimatedMacros)) {
+      if (item.estimatedMacros?.fiberG) {
+        acc.fiberG += Math.max(0, item.estimatedMacros.fiberG);
+      }
+      continue;
+    }
+    if (!item.food) continue;
+    const m = micronutrientsForGrams(item.food, item.grams ?? 0);
+    acc.calciumMg += m.calciumMg;
+    acc.ironMg += m.ironMg;
+    acc.magnesiumMg += m.magnesiumMg;
+    acc.potassiumMg += m.potassiumMg;
+    acc.zincMg += m.zincMg;
+    acc.sodiumMg += m.sodiumMg;
+    acc.vitaminCMg += m.vitaminCMg;
+    acc.vitaminAUg += m.vitaminAUg;
+    acc.thiamineMg += m.thiamineMg;
+    acc.riboflavinMg += m.riboflavinMg;
+    acc.niacinMg += m.niacinMg;
+    acc.vitaminB6Mg += m.vitaminB6Mg;
+    acc.fiberG += m.fiberG;
+    acc.cholesterolMg += m.cholesterolMg;
+  }
+  return {
+    calciumMg: r1(acc.calciumMg),
+    ironMg: r2(acc.ironMg),
+    magnesiumMg: r1(acc.magnesiumMg),
+    potassiumMg: r1(acc.potassiumMg),
+    zincMg: r2(acc.zincMg),
+    sodiumMg: r1(acc.sodiumMg),
+    vitaminCMg: r1(acc.vitaminCMg),
+    vitaminAUg: r1(acc.vitaminAUg),
+    thiamineMg: r2(acc.thiamineMg),
+    riboflavinMg: r2(acc.riboflavinMg),
+    niacinMg: r2(acc.niacinMg),
+    vitaminB6Mg: r2(acc.vitaminB6Mg),
+    fiberG: r1(acc.fiberG),
+    cholesterolMg: r1(acc.cholesterolMg),
+  };
+}
+
 export interface MealPlanSummary {
   total: NutrientTotals;
+  micronutrients: MicronutrientTotals;
   byMeal: Array<{ name: string; totals: NutrientTotals }>;
   macroPct: { protein: number; carbs: number; fat: number };
   perKg?: { protein: number; carbs: number; fat: number; kcal: number };
@@ -161,6 +295,7 @@ export function summarizeMealPlan(
   const byMeal = meals.map((m) => ({ name: m.name, totals: sumNutrients(m.items) }));
   const allItems = meals.flatMap((m) => m.items);
   const total = sumNutrients(allItems);
+  const micronutrients = sumMicronutrients(allItems);
   const macroKcal = Math.max(1, total.proteinG * 4 + total.carbsG * 4 + total.fatG * 9);
 
   const macroPct = {
@@ -192,7 +327,7 @@ export function summarizeMealPlan(
       }
     : undefined;
 
-  return { total, byMeal, macroPct, perKg, adequacy };
+  return { total, micronutrients, byMeal, macroPct, perKg, adequacy };
 }
 
 export interface ShoppingListItem {
@@ -216,23 +351,35 @@ export function formatMass(grams: number): string {
   return `${Math.round(grams)} g`;
 }
 
-export function buildShoppingList(meals: MealCalcInput[], days = 7): ShoppingListGroup[] {
-  const mult = Math.max(1, days);
+export interface WeightedShoppingVariant {
+  meals: MealCalcInput[];
+  days: number;
+}
+
+export function buildWeightedShoppingList(variants: WeightedShoppingVariant[]): ShoppingListGroup[] {
   const byFood = new Map<string, { foodId: string; name: string; category: string; totalGrams: number }>();
 
-  for (const meal of meals) {
-    for (const item of meal.items) {
-      const prev = byFood.get(item.food.id);
-      const added = item.grams * mult;
-      if (prev) {
-        prev.totalGrams += added;
-      } else {
-        byFood.set(item.food.id, {
-          foodId: item.food.id,
-          name: item.food.name,
-          category: item.food.category || "Outros",
-          totalGrams: added,
-        });
+  for (const variant of variants) {
+    const mult = Number.isFinite(variant.days) ? Math.max(0, variant.days) : 0;
+    if (mult <= 0) continue;
+
+    for (const meal of variant.meals) {
+      for (const item of meal.items) {
+        if (!item.food || item.mode === "QUALITATIVE" || item.mode === "EQUIVALENT_GROUP") continue;
+        const grams = item.grams ?? 0;
+        if (grams <= 0) continue;
+        const prev = byFood.get(item.food.id);
+        const added = grams * mult;
+        if (prev) {
+          prev.totalGrams += added;
+        } else {
+          byFood.set(item.food.id, {
+            foodId: item.food.id,
+            name: item.food.name,
+            category: item.food.category || "Outros",
+            totalGrams: added,
+          });
+        }
       }
     }
   }
@@ -254,4 +401,8 @@ export function buildShoppingList(meals: MealCalcInput[], days = 7): ShoppingLis
       category,
       items: items.sort((a, b) => a.name.localeCompare(b.name, "pt-BR")),
     }));
+}
+
+export function buildShoppingList(meals: MealCalcInput[], days = 7): ShoppingListGroup[] {
+  return buildWeightedShoppingList([{ meals, days: Math.max(1, days) }]);
 }

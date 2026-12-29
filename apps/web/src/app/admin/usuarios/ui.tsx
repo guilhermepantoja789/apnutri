@@ -30,7 +30,7 @@ export function CreateUserModal({
         onClose={() => setOpen(false)}
         size="md"
         title="Cadastrar novo usuário"
-        description="Crie uma conta de administrador, nutricionista ou paciente já pronta para login com e-mail e senha."
+        description="Crie uma conta de administrador, nutricionista, secretária ou paciente já pronta para login com e-mail e senha."
       >
         <form action={action} className="space-y-4">
           <ActionFeedback state={state} />
@@ -55,6 +55,7 @@ export function CreateUserModal({
             <FormField label="Papel na aplicação" required>
               <select className="input" name="role" defaultValue={defaultRole}>
                 <option value="PATIENT">Paciente</option>
+                <option value="SECRETARY">Secretária (Recepção)</option>
                 <option value="NUTRITIONIST">Nutricionista</option>
                 <option value="ADMIN">Administrador</option>
               </select>

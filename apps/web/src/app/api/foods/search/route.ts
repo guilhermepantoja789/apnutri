@@ -1,13 +1,16 @@
 import { createHash } from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedApiUser } from "@/lib/session";
+import { isStaffRole } from "@/lib/admin-labels";
 import {
   FoodSource,
   normalizeSearch,
+  prisma,
   searchFoods,
   searchOpenFoodFactsBrazil,
   searchUsdaFoodData,
 } from "@apnutri/db";
+import { filterFoodsByClinicalCriteria, parseClinicalFiltersParam } from "@apnutri/nutrition";
 import { rateLimit } from "@/lib/rate-limit";
 import { cacheGetOrSet, FOOD_SEARCH_CACHE_PREFIX } from "@/lib/cache";
 
@@ -31,15 +34,58 @@ export async function GET(req: NextRequest) {
   const includeRemote = url.searchParams.get("remote") === "1";
   const includeUsda = url.searchParams.get("usda") === "1";
 
+  const clinicalFilters = parseClinicalFiltersParam(url.searchParams.get("clinicalFilters"));
+  const requestedPatientId = url.searchParams.get("patientId")?.trim() || null;
+  const rawExcludeAllergens = url.searchParams.get("excludeAllergens");
+  const shouldExcludeAllergens =
+    rawExcludeAllergens === "0" || rawExcludeAllergens === "false"
+      ? false
+      : rawExcludeAllergens === "1" || rawExcludeAllergens === "true" || Boolean(requestedPatientId);
+
+  let patientAllergies: string | null = null;
+  let patientRestrictions: string | null = null;
+
+  if (shouldExcludeAllergens) {
+    const targetUserId =
+      isStaffRole(auth.user.role) && requestedPatientId ? requestedPatientId : auth.user.id;
+    const profile = await prisma.patientProfile.findUnique({
+      where: { userId: targetUserId },
+      select: { allergies: true, restrictions: true },
+    });
+    patientAllergies = profile?.allergies ?? null;
+    patientRestrictions = profile?.restrictions ?? null;
+  }
+
+  const hasPostFiltering =
+    clinicalFilters.length > 0 ||
+    (shouldExcludeAllergens && Boolean(patientAllergies?.trim() || patientRestrictions?.trim()));
+
+  const fetchLimit = hasPostFiltering ? Math.min(60, Math.max(limit * 3, 60)) : limit;
+  const fetchOffset = hasPostFiltering ? 0 : offset;
+
   const cacheSignature = createHash("sha1")
-    .update(`${normalizeSearch(q)}|${source || ""}|${category || ""}|${limit}|${offset}`)
+    .update(`${normalizeSearch(q)}|${source || ""}|${category || ""}|${fetchLimit}|${fetchOffset}`)
     .digest("hex");
 
-  const { value: local, hit } = await cacheGetOrSet(
+  const { value: rawLocal, hit } = await cacheGetOrSet(
     `${FOOD_SEARCH_CACHE_PREFIX}${cacheSignature}`,
     300,
-    () => searchFoods({ query: q, source, category, limit, offset }),
+    () => searchFoods({ query: q, source, category, limit: fetchLimit, offset: fetchOffset }),
   );
+
+  let local = rawLocal;
+  let excludedByAllergens = 0;
+
+  if (hasPostFiltering) {
+    const filtered = filterFoodsByClinicalCriteria(rawLocal, {
+      clinicalFilters,
+      allergies: patientAllergies,
+      restrictions: patientRestrictions,
+      excludeAllergens: shouldExcludeAllergens,
+    });
+    excludedByAllergens = filtered.excludedByAllergens;
+    local = filtered.items.slice(offset, offset + limit);
+  }
 
   const remote: unknown[] = [];
 
@@ -53,7 +99,12 @@ export async function GET(req: NextRequest) {
   }
 
   return NextResponse.json(
-    { items: local, remote },
+    {
+      items: local,
+      remote,
+      appliedFilters: clinicalFilters,
+      excludedByAllergens,
+    },
     { headers: { "X-Cache": hit ? "HIT" : "MISS" } },
   );
 }
