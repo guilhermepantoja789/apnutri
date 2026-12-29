@@ -38,6 +38,7 @@ import { getSettings } from "@/lib/settings";
 import { invalidateSettingsCache } from "@/lib/cache";
 import { clampDailyLimit } from "@/lib/ai-plate-quota";
 import { deleteUploadFile } from "@/lib/uploads";
+import { mergeClinicalListField } from "@/lib/consultation-audio";
 import {
   DEFAULT_PRIVACY_PATH,
   DEFAULT_TERMS_PATH,
@@ -681,15 +682,164 @@ export async function saveAnamnesisForm(formData: FormData) {
 export async function saveNote(formData: FormData) {
   const session = await staff();
   const patientId = String(formData.get("patientId"));
+  const body = String(formData.get("body") || "").trim();
+  const rawAppointmentId = String(formData.get("appointmentId") || "").trim();
+  if (!patientId || !body) return;
+
+  let appointmentId: string | null = null;
+  if (rawAppointmentId) {
+    const appt = await prisma.appointment.findFirst({
+      where: { id: rawAppointmentId, patientId },
+      select: { id: true },
+    });
+    if (appt) appointmentId = appt.id;
+  }
+
   await prisma.clinicalNote.create({
     data: {
       patientId,
       authorId: session.user.id,
-      body: String(formData.get("body")),
+      appointmentId,
+      body,
       private: true,
     },
   });
   revalidatePath(`/admin/pacientes/${patientId}`);
+}
+
+export async function saveStructuredClinicalNoteAction(input: {
+  patientId: string;
+  body: string;
+  appointmentId?: string | null;
+}): Promise<{
+  ok: boolean;
+  note?: { id: string; body: string; createdAtLabel: string };
+  error?: string;
+}> {
+  const session = await staff();
+  const patientId = String(input.patientId || "").trim();
+  const body = String(input.body || "").trim();
+  const rawAppointmentId = String(input.appointmentId || "").trim();
+
+  if (!patientId) return { ok: false, error: "Paciente inválido." };
+  if (!body) return { ok: false, error: "O texto da nota clínica não pode ficar vazio." };
+  if (body.length > 50_000) {
+    return { ok: false, error: "A nota clínica excede o tamanho máximo permitido." };
+  }
+
+  const patient = await prisma.user.findUnique({
+    where: { id: patientId },
+    select: { id: true, deletedAt: true },
+  });
+  if (!patient || patient.deletedAt) {
+    return { ok: false, error: "Paciente não encontrado." };
+  }
+
+  let appointmentId: string | null = null;
+  if (rawAppointmentId) {
+    const appt = await prisma.appointment.findFirst({
+      where: { id: rawAppointmentId, patientId },
+      select: { id: true },
+    });
+    if (!appt) {
+      return { ok: false, error: "A consulta selecionada não pertence a este paciente." };
+    }
+    appointmentId = appt.id;
+  }
+
+  const created = await prisma.clinicalNote.create({
+    data: {
+      patientId,
+      authorId: session.user.id,
+      appointmentId,
+      body,
+      private: true,
+    },
+  });
+
+  revalidatePath(`/admin/pacientes/${patientId}`);
+  return {
+    ok: true,
+    note: {
+      id: created.id,
+      body: created.body,
+      createdAtLabel: created.createdAt.toLocaleString("pt-BR"),
+    },
+  };
+}
+
+export async function mergePatientClinicalAlertsAction(input: {
+  patientId: string;
+  suggestedAllergies?: string[];
+  suggestedRestrictions?: string[];
+}): Promise<{
+  ok: boolean;
+  allergies?: string | null;
+  restrictions?: string | null;
+  error?: string;
+}> {
+  const session = await staff();
+  const patientId = String(input.patientId || "").trim();
+  if (!patientId) return { ok: false, error: "Paciente inválido." };
+
+  const allergiesToAdd = (input.suggestedAllergies || []).map((s) => s.trim()).filter(Boolean);
+  const restrictionsToAdd = (input.suggestedRestrictions || []).map((s) => s.trim()).filter(Boolean);
+  if (allergiesToAdd.length === 0 && restrictionsToAdd.length === 0) {
+    return { ok: false, error: "Nenhuma sugestão de alergia ou restrição para aplicar." };
+  }
+
+  const patient = await prisma.user.findUnique({
+    where: { id: patientId },
+    include: { profile: true },
+  });
+  if (!patient || patient.deletedAt) {
+    return { ok: false, error: "Paciente não encontrado." };
+  }
+
+  const mergedAllergies =
+    allergiesToAdd.length > 0
+      ? mergeClinicalListField(patient.profile?.allergies, allergiesToAdd)
+      : patient.profile?.allergies || null;
+  const mergedRestrictions =
+    restrictionsToAdd.length > 0
+      ? mergeClinicalListField(patient.profile?.restrictions, restrictionsToAdd)
+      : patient.profile?.restrictions || null;
+
+  await prisma.patientProfile.upsert({
+    where: { userId: patientId },
+    update: {
+      allergies: mergedAllergies || null,
+      restrictions: mergedRestrictions || null,
+    },
+    create: {
+      userId: patientId,
+      allergies: mergedAllergies || null,
+      restrictions: mergedRestrictions || null,
+    },
+  });
+
+  await prisma.auditLog
+    .create({
+      data: {
+        userId: session.user.id,
+        actorRole: session.role,
+        action: "clinical.profile_alerts_merged",
+        entity: "PatientProfile",
+        entityId: patientId,
+        meta: {
+          addedAllergiesCount: allergiesToAdd.length,
+          addedRestrictionsCount: restrictionsToAdd.length,
+        },
+      },
+    })
+    .catch(() => null);
+
+  revalidatePath(`/admin/pacientes/${patientId}`);
+  return {
+    ok: true,
+    allergies: mergedAllergies || null,
+    restrictions: mergedRestrictions || null,
+  };
 }
 
 export async function saveMeasurement(formData: FormData) {

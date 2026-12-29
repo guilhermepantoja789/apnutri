@@ -61,6 +61,7 @@ import {
   type PrescriptionTemplateDto,
 } from "@/components/admin/patient-prescriptions";
 import type { VitrineQuickPickItem } from "@/components/admin/prescription-item-editor";
+import { ConsultationAudioTranscriber } from "@/components/admin/consultation-audio-transcriber";
 import {
   formatWeekdaysLabel,
   getComplementaryWeekdays,
@@ -1429,9 +1430,17 @@ export function PatientChartClient({ data }: { data: PatientChartData }) {
         </div>
       )}
 
-      {/* TAB: CLÍNICO (Anamnese, Metas e Notas) */}
+      {/* TAB: CLÍNICO (Transcrição por Áudio, Anamnese, Metas e Notas) */}
       {tab === "clinico" && (
         <div className="space-y-5">
+          <ConsultationAudioTranscriber
+            patientId={patient.id}
+            patientName={patient.name}
+            appointments={data.appointments}
+            existingAllergies={patient.profile?.allergies ?? null}
+            existingRestrictions={patient.profile?.restrictions ?? null}
+          />
+
           {data.anamnesisAnswers.length > 0 && (
             <div className="card space-y-3 p-5">
               <h2 className="font-heading text-2xl">Última anamnese</h2>
@@ -1484,7 +1493,7 @@ export function PatientChartClient({ data }: { data: PatientChartData }) {
                   {data.notes.map((n) => (
                     <div key={n.id} className="rounded-xl border bg-white p-3">
                       <p className="font-semibold text-[var(--muted)]">{n.createdAtLabel}</p>
-                      <p className="mt-1 text-sm text-[var(--ink)]">{n.body}</p>
+                      <p className="mt-1 whitespace-pre-wrap text-sm text-[var(--ink)]">{n.body}</p>
                     </div>
                   ))}
                 </div>

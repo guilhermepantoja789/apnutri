@@ -209,6 +209,46 @@ async function purgeExpiredTokens() {
 const DAILY_HYGIENE_INTERVAL_MS = 24 * 3600_000;
 let lastHygieneRunAt = 0;
 
+const TEMP_AUDIO_SWEEP_INTERVAL_MS = 15 * 60_000;
+let lastTempAudioSweepAt = 0;
+
+async function cleanupStaleTempAudioFiles(dir: string, maxAgeMs: number): Promise<number> {
+  const cutoff = Date.now() - Math.max(0, maxAgeMs);
+  let entries;
+  try {
+    entries = await readdir(dir, { withFileTypes: true });
+  } catch {
+    return 0;
+  }
+  let removed = 0;
+  for (const entry of entries) {
+    if (!entry.isFile()) continue;
+    const fullPath = path.join(dir, entry.name);
+    try {
+      const info = await stat(fullPath);
+      if (info.mtimeMs <= cutoff) {
+        await unlink(fullPath).catch(() => null);
+        removed += 1;
+      }
+    } catch {
+      // Ignore races with active requests
+    }
+  }
+  return removed;
+}
+
+async function sweepStaleConsultationTempAudio() {
+  if (Date.now() - lastTempAudioSweepAt < TEMP_AUDIO_SWEEP_INTERVAL_MS) return;
+  lastTempAudioSweepAt = Date.now();
+  const maxAgeMin = Math.max(
+    5,
+    Number.parseInt(process.env.CONSULTATION_AUDIO_TEMP_MAX_AGE_MIN || "30", 10) || 30,
+  );
+  const uploadDir = process.env.UPLOAD_DIR || path.join(process.cwd(), "uploads");
+  const tempAudioDir = path.resolve(uploadDir, ".tmp", "consultation-audio");
+  await cleanupStaleTempAudioFiles(tempAudioDir, maxAgeMin * 60_000).catch(() => null);
+}
+
 async function pruneStaleDiskCache(cacheRoot: string, maxAgeMs: number): Promise<number> {
   const cutoff = Date.now() - maxAgeMs;
   let removed = 0;
@@ -570,6 +610,7 @@ async function tick() {
       await followups();
       await expireWaitlist();
       await purgeExpiredTokens();
+      await sweepStaleConsultationTempAudio();
       await runDailyRetentionHygiene();
       await pullGoogle().catch((e) => console.error("[worker:google]", sanitizeLogError(e)));
       await writeHeartbeat();
