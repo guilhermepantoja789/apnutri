@@ -610,6 +610,9 @@ model MealPlan {
   calculationId  String?
   calculation    EnergyCalculation? @relation(fields: [calculationId], references: [id], onDelete: SetNull)
   title          String
+  variantLabel   String?
+  weekdays       Int[]              @default([])
+  displayOrder   Int                @default(0)
   notes          String?
   bodyMd         String?
   recipesJson    Json?
@@ -630,6 +633,7 @@ model MealPlan {
 
   @@index([patientId, createdAt])
   @@index([patientId, isActive])
+  @@index([patientId, isActive, displayOrder])
   @@index([isTemplate])
 }
 

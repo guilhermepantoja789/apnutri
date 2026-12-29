@@ -27,7 +27,7 @@ export default async function PacientePage({ params }: { params: Promise<{ id: s
         goals: { orderBy: { createdAt: "desc" } },
         mealPlans: {
           where: { isTemplate: false },
-          orderBy: [{ isActive: "desc" }, { updatedAt: "desc" }],
+          orderBy: [{ isActive: "desc" }, { displayOrder: "asc" }, { updatedAt: "desc" }],
           include: {
             meals: { select: { _count: { select: { items: true } } } },
           },
@@ -143,6 +143,9 @@ export default async function PacientePage({ params }: { params: Promise<{ id: s
           mealPlans: user.mealPlans.map((p) => ({
             id: p.id,
             title: p.title,
+            variantLabel: p.variantLabel,
+            weekdays: p.weekdays,
+            displayOrder: p.displayOrder,
             isActive: p.isActive,
             published: Boolean(p.publishedAt),
             publishedAt: p.publishedAt ? p.publishedAt.toISOString() : null,

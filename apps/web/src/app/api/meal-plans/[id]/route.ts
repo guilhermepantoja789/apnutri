@@ -1,22 +1,28 @@
 import { NextRequest, NextResponse } from "next/server";
-import { revalidatePath } from "next/cache";
 import { getAuthenticatedApiUser } from "@/lib/session";
 import { isStaffRole } from "@/lib/admin-labels";
 import { prisma } from "@apnutri/db";
 import { emitWebhookEvent } from "@/lib/webhooks";
-import { invalidatePatientPlanSnapshotCache } from "@/lib/cache";
-import { invalidateMealPlanPdfCache } from "@/lib/pdf-cache";
+import { revalidateMealPlanPaths } from "@/lib/meal-plan-revalidation";
 import {
   activatePatientMealPlan,
+  cloneMealPlanAsVariant,
   deactivatePatientMealPlan,
   deleteMealPlanById,
   duplicateMealPlan,
+  normalizeWeekdays,
   renameMealPlan,
+  updateMealPlanVariantConfig,
 } from "@/lib/meal-plans";
 import { z } from "zod";
 
+const WeekdaySchema = z.number().int().min(0).max(6);
+
 const SavePlanSchema = z.object({
   title: z.string().min(1),
+  variantLabel: z.string().max(60).optional().nullable(),
+  weekdays: z.array(WeekdaySchema).max(7).optional(),
+  displayOrder: z.number().int().min(0).max(99).optional(),
   notes: z.string().optional().nullable(),
   isTemplate: z.boolean().optional(),
   publish: z.boolean().optional(),
@@ -61,22 +67,22 @@ const PatchPlanSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("deactivate") }),
   z.object({ action: z.literal("duplicate"), title: z.string().optional() }),
   z.object({ action: z.literal("rename"), title: z.string().min(1).max(140) }),
+  z.object({
+    action: z.literal("update_variant"),
+    title: z.string().min(1).max(140).optional(),
+    variantLabel: z.string().max(60).optional().nullable(),
+    weekdays: z.array(WeekdaySchema).max(7).optional(),
+    displayOrder: z.number().int().min(0).max(99).optional(),
+  }),
+  z.object({
+    action: z.literal("clone_variant"),
+    title: z.string().max(140).optional(),
+    variantLabel: z.string().max(60).optional().nullable(),
+    weekdays: z.array(WeekdaySchema).max(7).optional(),
+    displayOrder: z.number().int().min(0).max(99).optional(),
+    activate: z.boolean().optional(),
+  }),
 ]);
-
-function revalidateMealPlanPaths(patientId?: string | null, planId?: string) {
-  if (planId) {
-    void invalidateMealPlanPdfCache(planId);
-  }
-  if (patientId) {
-    void invalidatePatientPlanSnapshotCache(patientId);
-    revalidatePath(`/admin/pacientes/${patientId}`);
-    if (planId) revalidatePath(`/admin/pacientes/${patientId}/planos/${planId}`);
-  }
-  revalidatePath("/admin/templates");
-  revalidatePath("/conta");
-  revalidatePath("/conta/plano");
-  revalidatePath("/conta/diario");
-}
 
 export async function GET(_req: NextRequest, context: { params: Promise<{ id: string }> }) {
   const auth = await getAuthenticatedApiUser();
@@ -142,24 +148,20 @@ export async function PUT(req: NextRequest, context: { params: Promise<{ id: str
     isActive = false;
   }
 
-  await prisma.$transaction(async (tx) => {
-    if (isActive && isPatientPlan && existing.patientId) {
-      await tx.mealPlan.updateMany({
-        where: {
-          patientId: existing.patientId,
-          isTemplate: false,
-          id: { not: id },
-          isActive: true,
-        },
-        data: { isActive: false },
-      });
-    }
+  const variantLabelUpdate =
+    d.variantLabel !== undefined ? (d.variantLabel || "").trim().slice(0, 60) || null : existing.variantLabel;
+  const weekdaysUpdate = d.weekdays !== undefined ? normalizeWeekdays(d.weekdays) : existing.weekdays;
+  const displayOrderUpdate = d.displayOrder !== undefined ? d.displayOrder : existing.displayOrder;
 
+  await prisma.$transaction(async (tx) => {
     await tx.meal.deleteMany({ where: { mealPlanId: id } });
     await tx.mealPlan.update({
       where: { id },
       data: {
         title: d.title,
+        variantLabel: variantLabelUpdate,
+        weekdays: weekdaysUpdate,
+        displayOrder: displayOrderUpdate,
         notes: d.notes ?? null,
         isTemplate: d.isTemplate ?? existing.isTemplate,
         targetKcal: d.targetKcal ?? existing.targetKcal,
@@ -281,6 +283,31 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ id: s
 
   if (body.action === "duplicate") {
     const res = await duplicateMealPlan(id, body.title);
+    if (!res.ok) return NextResponse.json({ error: res.error }, { status: res.status });
+    revalidateMealPlanPaths(res.plan.patientId, res.plan.id);
+    return NextResponse.json({ ok: true, plan: res.plan });
+  }
+
+  if (body.action === "update_variant") {
+    const res = await updateMealPlanVariantConfig(id, {
+      title: body.title,
+      variantLabel: body.variantLabel,
+      weekdays: body.weekdays,
+      displayOrder: body.displayOrder,
+    });
+    if (!res.ok) return NextResponse.json({ error: res.error }, { status: res.status });
+    revalidateMealPlanPaths(res.plan.patientId, id);
+    return NextResponse.json({ ok: true, plan: res.plan });
+  }
+
+  if (body.action === "clone_variant") {
+    const res = await cloneMealPlanAsVariant(id, {
+      title: body.title,
+      variantLabel: body.variantLabel,
+      weekdays: body.weekdays,
+      displayOrder: body.displayOrder,
+      activate: body.activate,
+    });
     if (!res.ok) return NextResponse.json({ error: res.error }, { status: res.status });
     revalidateMealPlanPaths(res.plan.patientId, res.plan.id);
     return NextResponse.json({ ok: true, plan: res.plan });

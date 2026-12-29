@@ -1,6 +1,47 @@
 import React from "react";
 import { Document, Page, Text, View, StyleSheet, renderToBuffer } from "@react-pdf/renderer";
-import { buildShoppingList, summarizeMealPlan } from "@apnutri/nutrition";
+import { buildShoppingList, buildWeightedShoppingList, summarizeMealPlan } from "@apnutri/nutrition";
+import {
+  formatShoppingBreakdown,
+  formatWeekdaysLabel,
+  getPlanVariantDisplayName,
+} from "@/lib/meal-plan-utils";
+
+export interface PdfMealPlanMeal {
+  name: string;
+  time?: string | null;
+  notes?: string | null;
+  items: Array<{
+    grams: number;
+    quantity: number;
+    notes?: string | null;
+    measure?: { label: string } | null;
+    food: {
+      id: string;
+      name: string;
+      category: string;
+      energyKcal: number;
+      proteinG: number;
+      carbsG: number;
+      fatG: number;
+      fiberG: number;
+    };
+    substitutions: Array<{
+      grams: number;
+      quantity: number;
+      measure?: { label: string } | null;
+      food: { name: string };
+    }>;
+  }>;
+}
+
+export interface PdfMealPlanRecipe {
+  title: string;
+  prepTimeMin: number;
+  ingredients: string[];
+  steps: string[];
+  tip?: string;
+}
 
 export interface PdfMealPlanData {
   clinicName: string;
@@ -9,6 +50,8 @@ export interface PdfMealPlanData {
   accentColor: string;
   patientName: string;
   title: string;
+  variantLabel?: string | null;
+  weekdays?: number[];
   notes?: string | null;
   createdAt: Date;
   waterMl?: number | null;
@@ -16,46 +59,44 @@ export interface PdfMealPlanData {
   targetProteinG?: number | null;
   targetCarbsG?: number | null;
   targetFatG?: number | null;
-  recipes?: Array<{ title: string; prepTimeMin: number; ingredients: string[]; steps: string[]; tip?: string }>;
-  meals: Array<{
-    name: string;
-    time?: string | null;
-    notes?: string | null;
-    items: Array<{
-      grams: number;
-      quantity: number;
-      notes?: string | null;
-      measure?: { label: string } | null;
-      food: {
-        id: string;
-        name: string;
-        category: string;
-        energyKcal: number;
-        proteinG: number;
-        carbsG: number;
-        fatG: number;
-        fiberG: number;
-      };
-      substitutions: Array<{
-        grams: number;
-        quantity: number;
-        measure?: { label: string } | null;
-        food: { name: string };
-      }>;
-    }>;
-  }>;
+  recipes?: PdfMealPlanRecipe[];
+  meals: PdfMealPlanMeal[];
 }
 
-export async function renderMealPlanPdfBuffer(data: PdfMealPlanData): Promise<Buffer> {
-  const brand = data.primaryColor || "#3F6B4B";
-  const accent = data.accentColor || "#C4785A";
+export interface PdfConsolidatedVariant {
+  id: string;
+  title: string;
+  variantLabel?: string | null;
+  weekdays?: number[];
+  days: number;
+  notes?: string | null;
+  waterMl?: number | null;
+  targetKcal?: number | null;
+  targetProteinG?: number | null;
+  targetCarbsG?: number | null;
+  targetFatG?: number | null;
+  recipes?: PdfMealPlanRecipe[];
+  meals: PdfMealPlanMeal[];
+}
 
-  const styles = StyleSheet.create({
-    page: { padding: 28, fontSize: 10, fontFamily: "Helvetica", color: "#1C2B24" },
+export interface PdfConsolidatedMealPlanData {
+  clinicName: string;
+  tagline: string;
+  primaryColor: string;
+  accentColor: string;
+  patientName: string;
+  createdAt: Date;
+  variants: PdfConsolidatedVariant[];
+}
+
+function createPdfStyles(brand: string, accent: string) {
+  return StyleSheet.create({
+    page: { padding: 28, paddingBottom: 38, fontSize: 10, fontFamily: "Helvetica", color: "#1C2B24" },
     header: { borderBottom: `2 solid ${brand}`, paddingBottom: 10, marginBottom: 14 },
     clinic: { fontSize: 18, fontWeight: "bold", color: brand },
     tagline: { fontSize: 9, color: "#5C6B63", marginTop: 2 },
     title: { fontSize: 14, fontWeight: "bold", marginTop: 10 },
+    variantMeta: { fontSize: 9.5, fontWeight: "bold", color: accent, marginTop: 3 },
     metaRow: { flexDirection: "row", justifyContent: "space-between", marginTop: 4, fontSize: 9, color: "#5C6B63" },
     summaryBox: {
       flexDirection: "row",
@@ -68,18 +109,101 @@ export async function renderMealPlanPdfBuffer(data: PdfMealPlanData): Promise<Bu
     statItem: { alignItems: "center" },
     statLabel: { fontSize: 8, color: "#5C6B63" },
     statVal: { fontSize: 12, fontWeight: "bold", color: brand, marginTop: 2 },
+    overviewRow: {
+      flexDirection: "row",
+      justifyContent: "space-between",
+      borderBottom: "1 solid #EEE8DC",
+      paddingVertical: 5,
+      fontSize: 9,
+    },
+    overviewHeader: {
+      flexDirection: "row",
+      justifyContent: "space-between",
+      borderBottom: `1 solid ${brand}`,
+      paddingBottom: 4,
+      marginBottom: 4,
+      fontSize: 8.5,
+      fontWeight: "bold",
+      color: brand,
+    },
     mealBox: { marginBottom: 12, border: "1 solid #E5DFD3", borderRadius: 6, padding: 10 },
-    mealHeader: { flexDirection: "row", justifyContent: "space-between", borderBottom: "1 solid #EEE8DC", paddingBottom: 4, marginBottom: 6 },
+    mealHeader: {
+      flexDirection: "row",
+      justifyContent: "space-between",
+      borderBottom: "1 solid #EEE8DC",
+      paddingBottom: 4,
+      marginBottom: 6,
+    },
     mealName: { fontSize: 11, fontWeight: "bold", color: brand },
     mealTime: { fontSize: 9, color: accent, fontWeight: "bold" },
     itemRow: { marginBottom: 5 },
     itemMain: { fontSize: 10 },
     itemSub: { fontSize: 8.5, color: "#5C6B63", marginLeft: 10, marginTop: 2 },
-    sectionTitle: { fontSize: 12, fontWeight: "bold", color: brand, marginTop: 12, marginBottom: 6, borderBottom: `1 solid ${brand}`, paddingBottom: 3 },
+    sectionTitle: {
+      fontSize: 12,
+      fontWeight: "bold",
+      color: brand,
+      marginTop: 12,
+      marginBottom: 6,
+      borderBottom: `1 solid ${brand}`,
+      paddingBottom: 3,
+    },
+    sectionSub: { fontSize: 9, color: "#5C6B63", marginBottom: 6 },
     shopCat: { fontSize: 9.5, fontWeight: "bold", marginTop: 6, color: accent },
     shopItem: { fontSize: 9, marginLeft: 8, marginTop: 2 },
-    footer: { position: "absolute", bottom: 18, left: 28, right: 28, fontSize: 8, color: "#5C6B63", textAlign: "center" },
+    footer: {
+      position: "absolute",
+      bottom: 18,
+      left: 28,
+      right: 28,
+      fontSize: 8,
+      color: "#5C6B63",
+      textAlign: "center",
+    },
   });
+}
+
+function renderMealsSection(meals: PdfMealPlanMeal[], styles: ReturnType<typeof createPdfStyles>) {
+  return meals.map((meal, idx) => (
+    <View key={idx} style={styles.mealBox} wrap={false}>
+      <View style={styles.mealHeader}>
+        <Text style={styles.mealName}>{meal.name}</Text>
+        {meal.time ? <Text style={styles.mealTime}>{meal.time}</Text> : null}
+      </View>
+      {meal.items.map((it, iIdx) => {
+        const qtyText = it.measure
+          ? `${it.quantity} × ${it.measure.label} (${Math.round(it.grams)}g)`
+          : `${Math.round(it.grams)}g`;
+        return (
+          <View key={iIdx} style={styles.itemRow}>
+            <Text style={styles.itemMain}>
+              • {it.food.name} — {qtyText}
+              {it.notes ? ` (${it.notes})` : ""}
+            </Text>
+            {it.substitutions.length > 0 ? (
+              <Text style={styles.itemSub}>
+                Opções de troca:{" "}
+                {it.substitutions
+                  .map((s) =>
+                    s.measure
+                      ? `${s.food.name} (${s.quantity} × ${s.measure.label} / ${Math.round(s.grams)}g)`
+                      : `${s.food.name} (${Math.round(s.grams)}g)`,
+                  )
+                  .join(" | ")}
+              </Text>
+            ) : null}
+          </View>
+        );
+      })}
+      {meal.notes ? <Text style={{ fontSize: 8.5, color: "#5C6B63", marginTop: 4 }}>{meal.notes}</Text> : null}
+    </View>
+  ));
+}
+
+export async function renderMealPlanPdfBuffer(data: PdfMealPlanData): Promise<Buffer> {
+  const brand = data.primaryColor || "#3F6B4B";
+  const accent = data.accentColor || "#C4785A";
+  const styles = createPdfStyles(brand, accent);
 
   const calcMeals = data.meals.map((m) => ({
     name: m.name,
@@ -87,6 +211,13 @@ export async function renderMealPlanPdfBuffer(data: PdfMealPlanData): Promise<Bu
   }));
   const summary = summarizeMealPlan(calcMeals);
   const shopping = buildShoppingList(calcMeals, 7);
+  const hasVariantInfo = Boolean(data.variantLabel?.trim() || (data.weekdays && data.weekdays.length > 0));
+  const variantMetaText = [
+    data.variantLabel?.trim() || null,
+    data.weekdays && data.weekdays.length > 0 ? formatWeekdaysLabel(data.weekdays) : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
   const doc = (
     <Document>
@@ -95,6 +226,7 @@ export async function renderMealPlanPdfBuffer(data: PdfMealPlanData): Promise<Bu
           <Text style={styles.clinic}>{data.clinicName}</Text>
           <Text style={styles.tagline}>{data.tagline}</Text>
           <Text style={styles.title}>{data.title}</Text>
+          {hasVariantInfo && variantMetaText ? <Text style={styles.variantMeta}>{variantMetaText}</Text> : null}
           <View style={styles.metaRow}>
             <Text>Paciente: {data.patientName}</Text>
             <Text>Emitido em: {data.createdAt.toLocaleDateString("pt-BR")}</Text>
@@ -136,40 +268,7 @@ export async function renderMealPlanPdfBuffer(data: PdfMealPlanData): Promise<Bu
           </View>
         ) : null}
 
-        {data.meals.map((meal, idx) => (
-          <View key={idx} style={styles.mealBox} wrap={false}>
-            <View style={styles.mealHeader}>
-              <Text style={styles.mealName}>{meal.name}</Text>
-              {meal.time ? <Text style={styles.mealTime}>{meal.time}</Text> : null}
-            </View>
-            {meal.items.map((it, iIdx) => {
-              const qtyText = it.measure
-                ? `${it.quantity} × ${it.measure.label} (${Math.round(it.grams)}g)`
-                : `${Math.round(it.grams)}g`;
-              return (
-                <View key={iIdx} style={styles.itemRow}>
-                  <Text style={styles.itemMain}>
-                    • {it.food.name} — {qtyText}
-                    {it.notes ? ` (${it.notes})` : ""}
-                  </Text>
-                  {it.substitutions.length > 0 ? (
-                    <Text style={styles.itemSub}>
-                      Opções de troca:{" "}
-                      {it.substitutions
-                        .map((s) =>
-                          s.measure
-                            ? `${s.food.name} (${s.quantity} × ${s.measure.label} / ${Math.round(s.grams)}g)`
-                            : `${s.food.name} (${Math.round(s.grams)}g)`,
-                        )
-                        .join(" | ")}
-                    </Text>
-                  ) : null}
-                </View>
-              );
-            })}
-            {meal.notes ? <Text style={{ fontSize: 8.5, color: "#5C6B63", marginTop: 4 }}>{meal.notes}</Text> : null}
-          </View>
-        ))}
+        {renderMealsSection(data.meals, styles)}
 
         {shopping.length > 0 ? (
           <View break>
@@ -206,7 +305,181 @@ export async function renderMealPlanPdfBuffer(data: PdfMealPlanData): Promise<Bu
           </View>
         ) : null}
 
-        <Text style={styles.footer}>{data.clinicName} · Plano alimentar individualizado</Text>
+        <Text style={styles.footer} fixed>
+          {data.clinicName} · Plano alimentar individualizado
+        </Text>
+      </Page>
+    </Document>
+  );
+
+  return Buffer.from(await renderToBuffer(doc));
+}
+
+export async function renderConsolidatedMealPlanPdfBuffer(data: PdfConsolidatedMealPlanData): Promise<Buffer> {
+  const brand = data.primaryColor || "#3F6B4B";
+  const accent = data.accentColor || "#C4785A";
+  const styles = createPdfStyles(brand, accent);
+
+  const variantContexts = data.variants.map((v) => {
+    const calcMeals = v.meals.map((m) => ({
+      name: m.name,
+      items: m.items.map((it) => ({ food: it.food, grams: it.grams })),
+    }));
+    const summary = summarizeMealPlan(calcMeals);
+    const displayName = getPlanVariantDisplayName(v);
+    const weekdayText = formatWeekdaysLabel(v.weekdays);
+    return { variant: v, calcMeals, summary, displayName, weekdayText };
+  });
+
+  const weightedShopping = buildWeightedShoppingList(
+    variantContexts.map((vc) => ({ meals: vc.calcMeals, days: vc.variant.days })),
+  );
+  const breakdownLabel = formatShoppingBreakdown(
+    variantContexts.map((vc) => ({ label: vc.displayName, days: vc.variant.days })),
+  );
+
+  const allRecipes: Array<{ variantLabel: string; recipe: PdfMealPlanRecipe }> = [];
+  const seenRecipeTitles = new Set<string>();
+  for (const vc of variantContexts) {
+    for (const r of vc.variant.recipes || []) {
+      const key = r.title.trim().toLowerCase();
+      if (!seenRecipeTitles.has(key)) {
+        seenRecipeTitles.add(key);
+        allRecipes.push({ variantLabel: vc.displayName, recipe: r });
+      }
+    }
+  }
+
+  const doc = (
+    <Document>
+      <Page size="A4" style={styles.page}>
+        <View style={styles.header}>
+          <Text style={styles.clinic}>{data.clinicName}</Text>
+          <Text style={styles.tagline}>{data.tagline}</Text>
+          <Text style={styles.title}>Planejamento Alimentar Semanal ({variantContexts.length} variações)</Text>
+          {breakdownLabel ? <Text style={styles.variantMeta}>Rotina semanal: {breakdownLabel}</Text> : null}
+          <View style={styles.metaRow}>
+            <Text>Paciente: {data.patientName}</Text>
+            <Text>Emitido em: {data.createdAt.toLocaleDateString("pt-BR")}</Text>
+          </View>
+        </View>
+
+        <View style={{ marginBottom: 14 }}>
+          <Text style={styles.sectionTitle}>Resumo das Variações Ativas</Text>
+          <View style={styles.overviewHeader}>
+            <Text style={{ width: "30%" }}>Variação</Text>
+            <Text style={{ width: "24%" }}>Dias</Text>
+            <Text style={{ width: "16%" }}>Energia</Text>
+            <Text style={{ width: "20%" }}>P / C / G</Text>
+            <Text style={{ width: "10%", textAlign: "right" }}>Água</Text>
+          </View>
+          {variantContexts.map((vc) => (
+            <View key={vc.variant.id} style={styles.overviewRow}>
+              <Text style={{ width: "30%", fontWeight: "bold" }}>{vc.displayName}</Text>
+              <Text style={{ width: "24%", color: "#5C6B63" }}>
+                {vc.weekdayText} ({vc.variant.days}d)
+              </Text>
+              <Text style={{ width: "16%" }}>{Math.round(vc.summary.total.energyKcal)} kcal</Text>
+              <Text style={{ width: "20%", color: "#5C6B63" }}>
+                {Math.round(vc.summary.total.proteinG)}g / {Math.round(vc.summary.total.carbsG)}g /{" "}
+                {Math.round(vc.summary.total.fatG)}g
+              </Text>
+              <Text style={{ width: "10%", textAlign: "right" }}>
+                {vc.variant.waterMl ? `${(vc.variant.waterMl / 1000).toFixed(1)}L` : "—"}
+              </Text>
+            </View>
+          ))}
+        </View>
+
+        {variantContexts.map((vc, idx) => (
+          <View key={vc.variant.id} break={idx > 0}>
+            <Text style={styles.sectionTitle}>
+              {vc.displayName} — {vc.variant.title}
+            </Text>
+            <Text style={styles.sectionSub}>
+              Aplicação: {vc.weekdayText} ({vc.variant.days} dia(s)/semana)
+            </Text>
+
+            <View style={styles.summaryBox}>
+              <View style={styles.statItem}>
+                <Text style={styles.statLabel}>Energia</Text>
+                <Text style={styles.statVal}>{Math.round(vc.summary.total.energyKcal)} kcal</Text>
+              </View>
+              <View style={styles.statItem}>
+                <Text style={styles.statLabel}>Proteína</Text>
+                <Text style={styles.statVal}>{Math.round(vc.summary.total.proteinG)} g</Text>
+              </View>
+              <View style={styles.statItem}>
+                <Text style={styles.statLabel}>Carboidrato</Text>
+                <Text style={styles.statVal}>{Math.round(vc.summary.total.carbsG)} g</Text>
+              </View>
+              <View style={styles.statItem}>
+                <Text style={styles.statLabel}>Gordura</Text>
+                <Text style={styles.statVal}>{Math.round(vc.summary.total.fatG)} g</Text>
+              </View>
+              <View style={styles.statItem}>
+                <Text style={styles.statLabel}>Fibras</Text>
+                <Text style={styles.statVal}>{Math.round(vc.summary.total.fiberG)} g</Text>
+              </View>
+              {vc.variant.waterMl ? (
+                <View style={styles.statItem}>
+                  <Text style={styles.statLabel}>Água</Text>
+                  <Text style={styles.statVal}>{(vc.variant.waterMl / 1000).toFixed(1)} L</Text>
+                </View>
+              ) : null}
+            </View>
+
+            {vc.variant.notes ? (
+              <View style={{ marginBottom: 10 }}>
+                <Text style={{ fontSize: 9, color: "#5C6B63" }}>Orientações: {vc.variant.notes}</Text>
+              </View>
+            ) : null}
+
+            {renderMealsSection(vc.variant.meals, styles)}
+          </View>
+        ))}
+
+        {weightedShopping.length > 0 ? (
+          <View break>
+            <Text style={styles.sectionTitle}>Lista de Compras Consolidada (7 dias)</Text>
+            {breakdownLabel ? (
+              <Text style={styles.sectionSub}>Cálculo ponderado: {breakdownLabel}</Text>
+            ) : null}
+            {weightedShopping.map((group) => (
+              <View key={group.category}>
+                <Text style={styles.shopCat}>{group.category}</Text>
+                {group.items.map((item) => (
+                  <Text key={item.foodId} style={styles.shopItem}>
+                    ☐ {item.name} — {item.displayAmount}
+                  </Text>
+                ))}
+              </View>
+            ))}
+          </View>
+        ) : null}
+
+        {allRecipes.length > 0 ? (
+          <View break>
+            <Text style={styles.sectionTitle}>Receitas do Planejamento</Text>
+            {allRecipes.map(({ variantLabel, recipe }, i) => (
+              <View key={i} style={styles.mealBox} wrap={false}>
+                <Text style={styles.mealName}>
+                  {recipe.title} ({recipe.prepTimeMin} min) · {variantLabel}
+                </Text>
+                <Text style={{ fontSize: 9, marginTop: 4 }}>Ingredientes: {recipe.ingredients.join(", ")}</Text>
+                {recipe.steps.map((s, si) => (
+                  <Text key={si} style={{ fontSize: 9, marginTop: 2 }}>
+                    {si + 1}. {s}
+                  </Text>
+                ))}
+              </View>
+            ))}
+          </View>
+        ) : null}
+
+        <Text style={styles.footer} fixed>
+          {data.clinicName} · Planejamento alimentar consolidado
+        </Text>
       </Page>
     </Document>
   );

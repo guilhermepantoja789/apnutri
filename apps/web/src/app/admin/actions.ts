@@ -924,22 +924,21 @@ export async function saveMealPlan(formData: FormData) {
   await staff();
   const patientId = String(formData.get("patientId"));
   const published = formData.get("publish") === "on";
-  const plan = await prisma.$transaction(async (tx) => {
-    if (published) {
-      await tx.mealPlan.updateMany({
-        where: { patientId, isTemplate: false, isActive: true },
-        data: { isActive: false },
-      });
-    }
-    return tx.mealPlan.create({
-      data: {
-        patientId,
-        title: String(formData.get("title")),
-        bodyMd: String(formData.get("bodyMd") || "") || null,
-        isActive: published,
-        publishedAt: published ? new Date() : null,
-      },
-    });
+  const variantLabel = String(formData.get("variantLabel") || "").trim().slice(0, 60) || null;
+  const weekdaysRaw = formData.getAll("weekdays").map((v) => Number(v));
+  const weekdays = [...new Set(weekdaysRaw.filter((n) => Number.isInteger(n) && n >= 0 && n <= 6))].sort(
+    (a, b) => a - b,
+  );
+  const plan = await prisma.mealPlan.create({
+    data: {
+      patientId,
+      title: String(formData.get("title")),
+      variantLabel,
+      weekdays,
+      bodyMd: String(formData.get("bodyMd") || "") || null,
+      isActive: published,
+      publishedAt: published ? new Date() : null,
+    },
   });
   if (published) {
     await emitWebhookEvent("mealplan.published", { mealPlanId: plan.id, patientId, title: plan.title });
@@ -955,6 +954,13 @@ export async function createStructuredMealPlan(formData: FormData) {
   const patientId = String(formData.get("patientId") || "") || null;
   const isTemplate = formData.get("isTemplate") === "true" || !patientId;
   const title = String(formData.get("title") || (isTemplate ? "Novo template de cardápio" : "Plano alimentar"));
+  const variantLabel = String(formData.get("variantLabel") || "").trim().slice(0, 60) || null;
+  const weekdaysRaw = formData.getAll("weekdays").map((v) => Number(v));
+  const weekdays = [...new Set(weekdaysRaw.filter((n) => Number.isInteger(n) && n >= 0 && n <= 6))].sort(
+    (a, b) => a - b,
+  );
+  const displayOrderRaw = Number(formData.get("displayOrder") ?? 0);
+  const displayOrder = Number.isInteger(displayOrderRaw) ? Math.max(0, Math.min(99, displayOrderRaw)) : 0;
   const templateId = String(formData.get("templateId") || "");
   const calculationId = String(formData.get("calculationId") || "") || null;
 
@@ -977,6 +983,9 @@ export async function createStructuredMealPlan(formData: FormData) {
       isTemplate,
       calculationId: calc?.id || null,
       title,
+      variantLabel: isTemplate ? null : variantLabel,
+      weekdays: isTemplate ? [] : weekdays,
+      displayOrder: isTemplate ? 0 : displayOrder,
       notes: sourceTemplate?.notes || null,
       targetKcal: calc?.targetKcal ?? sourceTemplate?.targetKcal ?? 1900,
       targetProteinG: calc?.proteinG ?? sourceTemplate?.targetProteinG ?? 130,

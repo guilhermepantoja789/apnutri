@@ -16,6 +16,7 @@ import {
   Clock,
   Copy,
   FolderInput,
+  Layers,
   MessageSquareText,
   PauseCircle,
   Plus,
@@ -34,7 +35,16 @@ import { FoodThumbnail } from "@/components/food-thumbnail";
 import { MealPortionControls } from "@/components/meal-portion-controls";
 import { PdfActionButton } from "@/components/pdf-action-button";
 import { ResponsiveDialog } from "@/components/ui/responsive-dialog";
-import { formatQuantityPtBr, getMealPlanStatus } from "@/lib/meal-plan-utils";
+import {
+  formatQuantityPtBr,
+  formatWeekdaysLabel,
+  getComplementaryWeekdays,
+  getMealPlanStatus,
+  normalizeWeekdays,
+  suggestCloneVariantLabel,
+  VARIANT_LABEL_PRESETS,
+  WEEKDAY_OPTIONS,
+} from "@/lib/meal-plan-utils";
 
 export interface BuilderFood {
   id: string;
@@ -105,6 +115,9 @@ export interface BuilderPlanProps {
   latestCalculation?: BuilderCalcRef | null;
   initialPlan: {
     title: string;
+    variantLabel?: string | null;
+    weekdays?: number[];
+    displayOrder?: number;
     notes?: string | null;
     isTemplate: boolean;
     isActive?: boolean;
@@ -154,6 +167,9 @@ export function MealPlanBuilder({
 }: BuilderPlanProps) {
   const router = useRouter();
   const [title, setTitle] = useState(initialPlan.title);
+  const [variantLabel, setVariantLabel] = useState(initialPlan.variantLabel || "");
+  const [weekdays, setWeekdays] = useState<number[]>(() => normalizeWeekdays(initialPlan.weekdays));
+  const [displayOrder, setDisplayOrder] = useState(initialPlan.displayOrder ?? 0);
   const [notes, setNotes] = useState(initialPlan.notes || "");
   const [meals, setMeals] = useState<BuilderMeal[]>(initialPlan.meals);
   const [targetKcal, setTargetKcal] = useState(Math.round(initialPlan.targetKcal || 1900));
@@ -167,6 +183,12 @@ export function MealPlanBuilder({
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [duplicating, setDuplicating] = useState(false);
+  const [cloneVariantOpen, setCloneVariantOpen] = useState(false);
+  const [cloneVariantLabel, setCloneVariantLabel] = useState("");
+  const [cloneVariantTitle, setCloneVariantTitle] = useState("");
+  const [cloneVariantWeekdays, setCloneVariantWeekdays] = useState<number[]>([]);
+  const [cloneVariantActivate, setCloneVariantActivate] = useState(true);
+  const [cloningVariant, setCloningVariant] = useState(false);
 
   const [tab, setTab] = useState<"editor" | "shopping" | "recipes">("editor");
   const [shopDays, setShopDays] = useState(7);
@@ -502,6 +524,9 @@ export function MealPlanBuilder({
     try {
       const body: Record<string, unknown> = {
         title,
+        variantLabel: variantLabel.trim() || null,
+        weekdays,
+        displayOrder,
         notes,
         targetKcal,
         targetProteinG,
@@ -558,7 +583,7 @@ export function MealPlanBuilder({
         tone: "ok",
         text:
           opts?.activate === true || opts?.publish === true
-            ? "Plano salvo e definido como ativo para o paciente!"
+            ? "Plano salvo e ativado no app do paciente (outros planos ativos preservados)!"
             : opts?.activate === false
               ? "Plano salvo e desativado (não aparece mais como ativo no app)."
               : "Plano salvo com sucesso.",
@@ -566,6 +591,54 @@ export function MealPlanBuilder({
       return true;
     } finally {
       setSaving(false);
+    }
+  }
+
+  function openCloneVariantModal() {
+    const suggested = suggestCloneVariantLabel(variantLabel || title);
+    const compDays = getComplementaryWeekdays(weekdays);
+    const baseTitle = variantLabel.trim()
+      ? title
+          .replace(new RegExp(`\\s*[—–-]\\s*${variantLabel.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i"), "")
+          .trim() || title
+      : title;
+    setCloneVariantLabel(suggested);
+    setCloneVariantTitle(`${baseTitle} — ${suggested}`);
+    setCloneVariantWeekdays(compDays);
+    setCloneVariantActivate(isActive);
+    setCloneVariantOpen(true);
+  }
+
+  async function submitCloneVariant() {
+    setCloningVariant(true);
+    try {
+      if (dirty) {
+        const ok = await persistPlan();
+        if (!ok) return;
+      }
+      const res = await fetch(`/api/meal-plans/${planId}/clone-variant`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: cloneVariantTitle.trim() || undefined,
+          variantLabel: cloneVariantLabel.trim() || null,
+          weekdays: cloneVariantWeekdays,
+          displayOrder: Math.min(99, displayOrder + 1),
+          activate: cloneVariantActivate,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.plan?.id) {
+        setStatus({ tone: "err", text: data.error || "Não foi possível clonar como variação." });
+        return;
+      }
+      setCloneVariantOpen(false);
+      setStatus({ tone: "ok", text: `Variação "${data.plan.title}" criada! Abrindo no construtor…` });
+      if (patientId) {
+        router.push(`/admin/pacientes/${patientId}/planos/${data.plan.id}`);
+      }
+    } finally {
+      setCloningVariant(false);
     }
   }
 
@@ -760,7 +833,7 @@ export function MealPlanBuilder({
                 onClick={() => persistPlan({ activate: true })}
               >
                 <CheckCircle2 className="h-3.5 w-3.5" />
-                <span>Definir como ativo</span>
+                <span>Ativar plano</span>
               </button>
             )}
             {patientId && !initialPlan.isTemplate && isActive && (
@@ -796,6 +869,71 @@ export function MealPlanBuilder({
           </div>
         </div>
 
+        {/* Routine / Variant configuration bar for patient plans */}
+        {patientId && !initialPlan.isTemplate && (
+          <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-[color-mix(in_oklab,var(--ink)_8%,transparent)] bg-[var(--paper)]/55 px-3.5 py-2.5 text-xs">
+            <div className="flex items-center gap-2">
+              <Layers className="h-3.5 w-3.5 shrink-0 text-[var(--brand)]" />
+              <input
+                aria-label="Rótulo da variação"
+                className="w-40 rounded-lg border border-[color-mix(in_oklab,var(--ink)_12%,transparent)] bg-white px-2.5 py-1 text-xs font-medium text-[var(--ink)] outline-none focus:border-[var(--brand)]"
+                placeholder="Rótulo (ex.: Dia de Treino)"
+                value={variantLabel}
+                maxLength={60}
+                onChange={(e) => {
+                  setVariantLabel(e.target.value);
+                  setDirty(true);
+                }}
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Dias da semana da variação">
+              {WEEKDAY_OPTIONS.map((wd) => {
+                const selected = weekdays.includes(wd.value);
+                return (
+                  <button
+                    key={wd.value}
+                    type="button"
+                    onClick={() => {
+                      setWeekdays((prev) =>
+                        prev.includes(wd.value)
+                          ? prev.filter((d) => d !== wd.value)
+                          : [...prev, wd.value].sort((a, b) => a - b),
+                      );
+                      setDirty(true);
+                    }}
+                    className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition ${
+                      selected
+                        ? "bg-[var(--brand)] text-white"
+                        : "bg-white text-[var(--muted)] border border-[color-mix(in_oklab,var(--ink)_10%,transparent)] hover:text-[var(--ink)]"
+                    }`}
+                  >
+                    {wd.short}
+                  </button>
+                );
+              })}
+              <span className="ml-1 text-[11px] text-[var(--muted)]">
+                ({formatWeekdaysLabel(weekdays)})
+              </span>
+            </div>
+
+            <label className="ml-auto flex items-center gap-1.5 text-[11px] text-[var(--muted)]">
+              <span>Ordem:</span>
+              <input
+                type="number"
+                min={0}
+                max={99}
+                className="w-14 rounded-lg border border-[color-mix(in_oklab,var(--ink)_12%,transparent)] bg-white px-2 py-1 text-xs text-[var(--ink)]"
+                value={displayOrder}
+                onChange={(e) => {
+                  setDisplayOrder(Math.max(0, Math.min(99, Math.trunc(Number(e.target.value) || 0))));
+                  setDirty(true);
+                }}
+              />
+            </label>
+          </div>
+        )}
+
         {/* Secondary quick-action strip */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[color-mix(in_oklab,var(--ink)_7%,transparent)] pt-3">
           <div className="flex flex-wrap items-center gap-1.5">
@@ -821,6 +959,18 @@ export function MealPlanBuilder({
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
+            {patientId && !initialPlan.isTemplate && (
+              <button
+                type="button"
+                className="btn btn-outline btn-sm text-[var(--brand)] hover:border-[var(--brand)]"
+                disabled={cloningVariant || saving}
+                onClick={openCloneVariantModal}
+                title="Clona este plano como uma nova variação com dias complementares"
+              >
+                <Layers className="h-3.5 w-3.5" />
+                <span>Clonar como variação</span>
+              </button>
+            )}
             <button
               type="button"
               className="btn btn-outline btn-sm"
@@ -1679,6 +1829,107 @@ export function MealPlanBuilder({
               </button>
             </div>
           ))}
+        </div>
+      </ResponsiveDialog>
+
+      {/* Modal: Clone as Variant */}
+      <ResponsiveDialog
+        open={cloneVariantOpen}
+        onClose={() => !cloningVariant && setCloneVariantOpen(false)}
+        size="md"
+        title="Clonar como nova variação"
+        description="Cria uma cópia deste cardápio com dias complementares para montar rotinas como Dia de Treino vs. Dia de Descanso."
+        footer={
+          <>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              disabled={cloningVariant}
+              onClick={() => setCloneVariantOpen(false)}
+            >
+              Cancelar
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              disabled={cloningVariant}
+              onClick={submitCloneVariant}
+            >
+              <Layers className="h-3.5 w-3.5" />
+              <span>{cloningVariant ? "Clonando…" : "Criar variação"}</span>
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-3.5">
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-[var(--ink)]">Rótulo da variação</label>
+            <input
+              className="input"
+              value={cloneVariantLabel}
+              onChange={(e) => setCloneVariantLabel(e.target.value)}
+              placeholder="Ex.: Dia de Descanso"
+              maxLength={60}
+            />
+            <div className="mt-1.5 flex flex-wrap gap-1.5">
+              {VARIANT_LABEL_PRESETS.map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => setCloneVariantLabel(preset)}
+                  className="rounded-full bg-[var(--paper)] px-2.5 py-1 text-[11px] font-semibold text-[var(--muted)] hover:text-[var(--ink)]"
+                >
+                  {preset}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-[var(--ink)]">Título da nova variação</label>
+            <input
+              className="input"
+              value={cloneVariantTitle}
+              onChange={(e) => setCloneVariantTitle(e.target.value)}
+              maxLength={140}
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-[var(--ink)]">Dias da semana</label>
+            <div className="flex flex-wrap gap-1.5">
+              {WEEKDAY_OPTIONS.map((wd) => {
+                const selected = cloneVariantWeekdays.includes(wd.value);
+                return (
+                  <button
+                    key={wd.value}
+                    type="button"
+                    onClick={() =>
+                      setCloneVariantWeekdays((prev) =>
+                        prev.includes(wd.value)
+                          ? prev.filter((d) => d !== wd.value)
+                          : [...prev, wd.value].sort((a, b) => a - b),
+                      )
+                    }
+                    className={`rounded-full border px-3 py-1.5 text-xs font-semibold transition ${
+                      selected
+                        ? "border-[var(--brand)] bg-[var(--brand)] text-white"
+                        : "border-[color-mix(in_oklab,var(--ink)_12%,transparent)] bg-[var(--paper)]/70 text-[var(--ink)]"
+                    }`}
+                  >
+                    {wd.short}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-[var(--ink)]">
+            <input
+              type="checkbox"
+              checked={cloneVariantActivate}
+              onChange={(e) => setCloneVariantActivate(e.target.checked)}
+              className="h-4 w-4 rounded accent-[var(--brand)]"
+            />
+            <span>Ativar esta variação junto com o plano atual</span>
+          </label>
         </div>
       </ResponsiveDialog>
 

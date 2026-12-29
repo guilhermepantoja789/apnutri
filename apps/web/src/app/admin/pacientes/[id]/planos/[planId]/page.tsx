@@ -87,6 +87,9 @@ export default async function PatientMealPlanBuilderPage({
         }
         initialPlan={{
           title: plan.title,
+          variantLabel: plan.variantLabel,
+          weekdays: plan.weekdays,
+          displayOrder: plan.displayOrder,
           notes: plan.notes,
           isTemplate: plan.isTemplate,
           isActive: plan.isActive,
