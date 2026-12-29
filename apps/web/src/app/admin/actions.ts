@@ -9,10 +9,14 @@ import {
   FeedPostKind,
   isSlotAvailable,
   isSlotBlockingStatus,
+  listActiveProfessionals,
   MeasurementSource,
   PaymentStatus,
+  Prisma,
   prisma,
+  Role,
 } from "@apnutri/db";
+import { hash } from "bcryptjs";
 import {
   calculateBiaComposition,
   calculateBmi,
@@ -20,12 +24,15 @@ import {
   calculateEnergyTargets,
   calculateWhr,
   calculateWhtr,
+  isClinicalQuestionnaireKey,
   isValidImpedanceOhm,
   normalizeBrazilRegion,
   type EnergyFormula,
   type SkinfoldProtocol,
 } from "@apnutri/nutrition";
-import { requireAdmin, requireStaff } from "@/lib/session";
+import { buildImportFormPayload, normalizeFormQuestions } from "@/lib/questionnaires";
+import { requireAdmin, requireClinicalAccess, requireReceptionAccess } from "@/lib/session";
+import { canClinicalUserAccessPatient, isSecretaryRole } from "@/lib/rbac";
 import { revalidatePath } from "next/cache";
 import { calendarQueue, waitlistQueue } from "@/lib/queue";
 import { emitWebhookEvent } from "@/lib/webhooks";
@@ -38,6 +45,7 @@ import { getSettings } from "@/lib/settings";
 import { invalidateSettingsCache } from "@/lib/cache";
 import { clampDailyLimit } from "@/lib/ai-plate-quota";
 import { deleteUploadFile } from "@/lib/uploads";
+import { mergeClinicalListField } from "@/lib/consultation-audio";
 import {
   DEFAULT_PRIVACY_PATH,
   DEFAULT_TERMS_PATH,
@@ -50,7 +58,76 @@ async function admin() {
 }
 
 async function staff() {
-  return requireStaff();
+  return requireClinicalAccess();
+}
+
+async function reception() {
+  return requireReceptionAccess();
+}
+
+async function recordBackofficeAudit(params: {
+  actorId: string;
+  actorRole: string;
+  action: string;
+  entity: string;
+  entityId: string;
+  meta?: Record<string, unknown>;
+}) {
+  await prisma.auditLog
+    .create({
+      data: {
+        userId: params.actorId,
+        actorRole: params.actorRole,
+        action: params.action,
+        entity: params.entity,
+        entityId: params.entityId,
+        meta: (params.meta ?? {}) as object,
+      },
+    })
+    .catch(() => null);
+}
+
+async function resolveTargetNutritionistId(
+  session: { user: { id: string }; role: "ADMIN" | "NUTRITIONIST" | "SECRETARY" },
+  requestedId: string | null | undefined,
+): Promise<string | null> {
+  if (session.role === "NUTRITIONIST") {
+    return session.user.id;
+  }
+  const trimmed = (requestedId || "").trim();
+  const activeProfessionals = await listActiveProfessionals();
+  if (trimmed) {
+    const found = activeProfessionals.find((p) => p.id === trimmed);
+    if (found) return found.id;
+  }
+  if (session.role === "ADMIN") {
+    const selfFound = activeProfessionals.find((p) => p.id === session.user.id);
+    if (selfFound) return selfFound.id;
+  }
+  return activeProfessionals[0]?.id ?? null;
+}
+
+async function assertClinicalPatientAccess(
+  session: { user: { id: string }; role: "ADMIN" | "NUTRITIONIST" },
+  patientId: string,
+) {
+  if (session.role === "ADMIN") return;
+  const [profile, settings] = await Promise.all([
+    prisma.patientProfile.findUnique({
+      where: { userId: patientId },
+      select: { primaryNutritionistId: true },
+    }),
+    getSettings(),
+  ]);
+  const allowed = canClinicalUserAccessPatient({
+    actorId: session.user.id,
+    actorRole: session.role,
+    primaryNutritionistId: profile?.primaryNutritionistId ?? null,
+    sharePatientsAcrossClinic: Boolean(settings.integrations.sharePatientsAcrossClinic),
+  });
+  if (!allowed) {
+    throw new Error("Sem permissão clínica para acessar este paciente.");
+  }
 }
 
 function numOrNull(v: FormDataEntryValue | null): number | null {
@@ -60,7 +137,7 @@ function numOrNull(v: FormDataEntryValue | null): number | null {
 }
 
 export async function saveAvailability(formData: FormData) {
-  await staff();
+  const session = await reception();
   const weekday = Number(formData.get("weekday"));
   const startTimeRaw = String(formData.get("startTime") || "");
   const endTimeRaw = String(formData.get("endTime") || "");
@@ -80,48 +157,438 @@ export async function saveAvailability(formData: FormData) {
     return;
   }
 
-  await prisma.availabilityRule.create({ data: { weekday, startMin, endMin } });
+  const nutritionistId = await resolveTargetNutritionistId(
+    session,
+    String(formData.get("nutritionistId") || ""),
+  );
+
+  const created = await prisma.availabilityRule.create({
+    data: { weekday, startMin, endMin, nutritionistId },
+  });
+
+  if (isSecretaryRole(session.role)) {
+    await recordBackofficeAudit({
+      actorId: session.user.id,
+      actorRole: session.role,
+      action: "reception.availability.created",
+      entity: "AvailabilityRule",
+      entityId: created.id,
+      meta: { nutritionistId, weekday, startMin, endMin },
+    });
+  }
+
   revalidatePath("/admin/disponibilidade");
   revalidatePath("/admin/setup");
 }
 
 export async function deleteAvailability(formData: FormData) {
-  await staff();
-  await prisma.availabilityRule.delete({ where: { id: String(formData.get("id")) } });
+  const session = await reception();
+  const id = String(formData.get("id") || "");
+  if (!id) return;
+  const existing = await prisma.availabilityRule.findUnique({ where: { id } });
+  if (!existing) return;
+  if (session.role === "NUTRITIONIST" && existing.nutritionistId && existing.nutritionistId !== session.user.id) {
+    return;
+  }
+  await prisma.availabilityRule.delete({ where: { id } });
+  if (isSecretaryRole(session.role)) {
+    await recordBackofficeAudit({
+      actorId: session.user.id,
+      actorRole: session.role,
+      action: "reception.availability.deleted",
+      entity: "AvailabilityRule",
+      entityId: id,
+      meta: { nutritionistId: existing.nutritionistId },
+    });
+  }
   revalidatePath("/admin/disponibilidade");
   revalidatePath("/admin/setup");
 }
 
 export async function saveBlock(formData: FormData) {
-  await staff();
+  const session = await reception();
   const start = new Date(String(formData.get("start")));
   const end = new Date(String(formData.get("end")));
   if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end <= start) return;
-  await prisma.blockedSlot.create({
+
+  const nutritionistId = await resolveTargetNutritionistId(
+    session,
+    String(formData.get("nutritionistId") || ""),
+  );
+
+  const created = await prisma.blockedSlot.create({
     data: {
       start,
       end,
+      nutritionistId,
       reason: String(formData.get("reason") || "Bloqueio"),
       source: "manual",
     },
   });
+
+  if (isSecretaryRole(session.role)) {
+    await recordBackofficeAudit({
+      actorId: session.user.id,
+      actorRole: session.role,
+      action: "reception.block.created",
+      entity: "BlockedSlot",
+      entityId: created.id,
+      meta: { nutritionistId, start: start.toISOString(), end: end.toISOString() },
+    });
+  }
   revalidatePath("/admin/disponibilidade");
 }
 
 export async function deleteBlock(formData: FormData) {
-  await staff();
-  await prisma.blockedSlot.delete({ where: { id: String(formData.get("id")) } });
+  const session = await reception();
+  const id = String(formData.get("id") || "");
+  if (!id) return;
+  const existing = await prisma.blockedSlot.findUnique({ where: { id } });
+  if (!existing) return;
+  if (session.role === "NUTRITIONIST" && existing.nutritionistId && existing.nutritionistId !== session.user.id) {
+    return;
+  }
+  await prisma.blockedSlot.delete({ where: { id } });
+  if (isSecretaryRole(session.role)) {
+    await recordBackofficeAudit({
+      actorId: session.user.id,
+      actorRole: session.role,
+      action: "reception.block.deleted",
+      entity: "BlockedSlot",
+      entityId: id,
+      meta: { nutritionistId: existing.nutritionistId },
+    });
+  }
   revalidatePath("/admin/disponibilidade");
 }
 
 export async function updateWaitlistStatus(formData: FormData) {
-  await staff();
+  const session = await reception();
   const id = String(formData.get("id") || "");
   const status = String(formData.get("status") || "") as "ACTIVE" | "OFFERED" | "BOOKED" | "EXPIRED" | "CANCELLED";
   if (!id || !["ACTIVE", "OFFERED", "BOOKED", "EXPIRED", "CANCELLED"].includes(status)) return;
   await prisma.waitlistEntry.update({ where: { id }, data: { status } });
+  if (isSecretaryRole(session.role)) {
+    await recordBackofficeAudit({
+      actorId: session.user.id,
+      actorRole: session.role,
+      action: "reception.waitlist.status_updated",
+      entity: "WaitlistEntry",
+      entityId: id,
+      meta: { status },
+    });
+  }
   revalidatePath("/admin/espera");
   revalidatePath("/admin");
+}
+
+export async function createReceptionAppointment(formData: FormData) {
+  const session = await reception();
+  const patientId = String(formData.get("patientId") || "").trim();
+  const typeId = String(formData.get("typeId") || "").trim();
+  const startRaw = String(formData.get("start") || "").trim();
+  const requestedNutritionistId = String(formData.get("nutritionistId") || "").trim();
+  const notes = String(formData.get("notes") || "").trim().slice(0, 500) || null;
+  const statusRaw = String(formData.get("status") || "SCHEDULED").trim();
+  const status = (["REQUESTED", "SCHEDULED", "CONFIRMED"].includes(statusRaw)
+    ? statusRaw
+    : "SCHEDULED") as AppointmentStatus;
+
+  if (!patientId || !typeId || !startRaw) {
+    redirect("/admin/agenda?erro=campos");
+  }
+
+  const start = new Date(startRaw);
+  if (Number.isNaN(start.getTime())) {
+    redirect("/admin/agenda?erro=data");
+  }
+
+  const [patient, type, nutritionistId] = await Promise.all([
+    prisma.user.findFirst({ where: { id: patientId, role: "PATIENT", deletedAt: null }, select: { id: true } }),
+    prisma.appointmentType.findUnique({ where: { id: typeId } }),
+    resolveTargetNutritionistId(session, requestedNutritionistId),
+  ]);
+  if (!patient || !type) {
+    redirect("/admin/agenda?erro=campos");
+  }
+
+  const end = new Date(start.getTime() + type.durationMin * 60_000);
+  if (isSlotBlockingStatus(status)) {
+    const available = await isSlotAvailable({ start, end, nutritionistId });
+    if (!available) {
+      redirect("/admin/agenda?erro=ocupado");
+    }
+  }
+
+  const created = await prisma.appointment.create({
+    data: {
+      patientId,
+      nutritionistId,
+      typeId,
+      start,
+      end,
+      status,
+      paymentStatus: type.priceCents > 0 ? PaymentStatus.PENDING : PaymentStatus.WAIVED,
+      confirmationStatus: status === AppointmentStatus.CONFIRMED ? "confirmed" : "pending",
+      notes,
+    },
+  });
+
+  if (isSlotBlockingStatus(status)) {
+    await calendarQueue().add("upsert", { appointmentId: created.id }).catch(() => null);
+  }
+  await recordBackofficeAudit({
+    actorId: session.user.id,
+    actorRole: session.role,
+    action: isSecretaryRole(session.role)
+      ? "reception.appointment.created"
+      : "staff.appointment.created",
+    entity: "Appointment",
+    entityId: created.id,
+    meta: { patientId, nutritionistId, typeId, start: start.toISOString(), status },
+  });
+
+  revalidatePath("/admin/agenda");
+  revalidatePath("/admin");
+  revalidatePath("/conta/consultas");
+  revalidatePath("/conta");
+}
+
+export async function rescheduleReceptionAppointment(formData: FormData) {
+  const session = await reception();
+  const id = String(formData.get("id") || "").trim();
+  const startRaw = String(formData.get("start") || "").trim();
+  const requestedNutritionistId = String(formData.get("nutritionistId") || "").trim();
+
+  if (!id || !startRaw) return;
+  const start = new Date(startRaw);
+  if (Number.isNaN(start.getTime())) {
+    redirect("/admin/agenda?erro=data");
+  }
+
+  const appt = await prisma.appointment.findUnique({
+    where: { id },
+    include: { type: true },
+  });
+  if (!appt) return;
+
+  const nutritionistId = requestedNutritionistId
+    ? await resolveTargetNutritionistId(session, requestedNutritionistId)
+    : appt.nutritionistId;
+  const end = new Date(start.getTime() + appt.type.durationMin * 60_000);
+
+  if (isSlotBlockingStatus(appt.status)) {
+    const available = await isSlotAvailable({
+      start,
+      end,
+      excludeAppointmentId: appt.id,
+      nutritionistId,
+    });
+    if (!available) {
+      redirect("/admin/agenda?erro=ocupado");
+    }
+  }
+
+  await prisma.appointment.update({
+    where: { id: appt.id },
+    data: {
+      start,
+      end,
+      nutritionistId,
+    },
+  });
+
+  if (isSlotBlockingStatus(appt.status) || appt.googleEventId) {
+    await calendarQueue().add("upsert", { appointmentId: appt.id }).catch(() => null);
+  }
+
+  await recordBackofficeAudit({
+    actorId: session.user.id,
+    actorRole: session.role,
+    action: isSecretaryRole(session.role)
+      ? "reception.appointment.rescheduled"
+      : "staff.appointment.rescheduled",
+    entity: "Appointment",
+    entityId: appt.id,
+    meta: {
+      previousStart: appt.start.toISOString(),
+      nextStart: start.toISOString(),
+      previousNutritionistId: appt.nutritionistId,
+      nextNutritionistId: nutritionistId,
+    },
+  });
+
+  revalidatePath("/admin/agenda");
+  revalidatePath("/admin");
+  revalidatePath("/conta/consultas");
+  revalidatePath("/conta");
+}
+
+export async function createBasicPatientByReception(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const session = await reception();
+  const name = String(formData.get("name") || "").trim();
+  const email = String(formData.get("email") || "").trim().toLowerCase();
+  const phoneRaw = String(formData.get("phone") || "").trim();
+  const phone = phoneRaw.length > 0 ? phoneRaw : null;
+  const requestedNutritionistId = String(formData.get("primaryNutritionistId") || "").trim();
+
+  if (name.length < 2) {
+    return { ok: false, message: "Informe o nome completo do paciente (mínimo 2 caracteres)." };
+  }
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return { ok: false, message: "Informe um e-mail válido." };
+  }
+
+  const existingEmail = await prisma.user.findUnique({ where: { email }, select: { id: true } });
+  if (existingEmail) {
+    return { ok: false, message: "Já existe um paciente cadastrado com este e-mail." };
+  }
+  if (phone) {
+    const existingPhone = await prisma.user.findUnique({ where: { phone }, select: { id: true } });
+    if (existingPhone) {
+      return { ok: false, message: "Já existe um paciente cadastrado com este telefone." };
+    }
+  }
+
+  const primaryNutritionistId = await resolveTargetNutritionistId(session, requestedNutritionistId);
+  const userId = randomBytes(16).toString("hex");
+  const accountId = randomBytes(16).toString("hex");
+  const tempPasswordHash = await hash(randomBytes(24).toString("hex"), 12);
+
+  await prisma.user.create({
+    data: {
+      id: userId,
+      name,
+      email,
+      phone,
+      role: Role.PATIENT,
+      emailVerified: false,
+      lgpdConsentAt: null,
+      accounts: {
+        create: {
+          id: accountId,
+          accountId: userId,
+          providerId: "credential",
+          issuer: "local:credential",
+          password: tempPasswordHash,
+        },
+      },
+      profile: {
+        create: {
+          primaryNutritionistId,
+        },
+      },
+    },
+  });
+
+  await recordBackofficeAudit({
+    actorId: session.user.id,
+    actorRole: session.role,
+    action: isSecretaryRole(session.role)
+      ? "reception.patient.created"
+      : "staff.patient.created",
+    entity: "User",
+    entityId: userId,
+    meta: { email, phone, primaryNutritionistId },
+  });
+
+  revalidatePath("/admin/pacientes");
+  revalidatePath("/admin/agenda");
+  revalidatePath("/admin");
+  return { ok: true, message: `Paciente ${name} cadastrado com sucesso.` };
+}
+
+export async function updateBasicPatientByReception(formData: FormData) {
+  const session = await reception();
+  const patientId = String(formData.get("patientId") || "").trim();
+  const name = String(formData.get("name") || "").trim();
+  const email = String(formData.get("email") || "").trim().toLowerCase();
+  const phoneRaw = String(formData.get("phone") || "").trim();
+  const phone = phoneRaw.length > 0 ? phoneRaw : null;
+  const primaryNutritionistRaw = String(formData.get("primaryNutritionistId") || "").trim();
+
+  if (!patientId || name.length < 2 || !email) return;
+
+  const existing = await prisma.user.findFirst({
+    where: { id: patientId, role: "PATIENT", deletedAt: null },
+    include: { profile: { select: { primaryNutritionistId: true } } },
+  });
+  if (!existing) return;
+
+  const dupEmail = await prisma.user.findFirst({
+    where: { email, NOT: { id: patientId } },
+    select: { id: true },
+  });
+  if (dupEmail) return;
+
+  if (phone) {
+    const dupPhone = await prisma.user.findFirst({
+      where: { phone, NOT: { id: patientId } },
+      select: { id: true },
+    });
+    if (dupPhone) return;
+  }
+
+  let nextPrimaryNutritionistId: string | null | undefined = undefined;
+  if (formData.has("primaryNutritionistId")) {
+    if (!primaryNutritionistRaw) {
+      nextPrimaryNutritionistId = null;
+    } else {
+      const activeProfessionals = await listActiveProfessionals();
+      const matched = activeProfessionals.find((p) => p.id === primaryNutritionistRaw);
+      if (matched) nextPrimaryNutritionistId = matched.id;
+    }
+  }
+
+  await prisma.user.update({
+    where: { id: patientId },
+    data: { name, email, phone },
+  });
+
+  const previousPrimaryNutritionistId = existing.profile?.primaryNutritionistId ?? null;
+  const reassignedNutritionist =
+    nextPrimaryNutritionistId !== undefined &&
+    nextPrimaryNutritionistId !== previousPrimaryNutritionistId;
+
+  if (nextPrimaryNutritionistId !== undefined) {
+    await prisma.patientProfile.upsert({
+      where: { userId: patientId },
+      update: { primaryNutritionistId: nextPrimaryNutritionistId },
+      create: { userId: patientId, primaryNutritionistId: nextPrimaryNutritionistId },
+    });
+  }
+
+  if (reassignedNutritionist) {
+    await recordBackofficeAudit({
+      actorId: session.user.id,
+      actorRole: session.role,
+      action: "patient.primary_nutritionist.reassigned",
+      entity: "PatientProfile",
+      entityId: patientId,
+      meta: {
+        fromNutritionistId: previousPrimaryNutritionistId,
+        toNutritionistId: nextPrimaryNutritionistId,
+      },
+    });
+  }
+
+  if (isSecretaryRole(session.role)) {
+    await recordBackofficeAudit({
+      actorId: session.user.id,
+      actorRole: session.role,
+      action: "reception.patient.basic_updated",
+      entity: "User",
+      entityId: patientId,
+      meta: { email, phone, primaryNutritionistId: nextPrimaryNutritionistId ?? previousPrimaryNutritionistId },
+    });
+  }
+
+  revalidatePath("/admin/pacientes");
+  revalidatePath(`/admin/pacientes/${patientId}`);
+  revalidatePath("/admin/agenda");
 }
 
 export async function saveType(formData: FormData) {
@@ -146,7 +613,7 @@ export async function saveType(formData: FormData) {
 }
 
 export async function updateAppointmentStatus(formData: FormData) {
-  await staff();
+  const session = await reception();
   const id = String(formData.get("id"));
   const status = String(formData.get("status")) as
     | "REQUESTED"
@@ -166,6 +633,7 @@ export async function updateAppointmentStatus(formData: FormData) {
       start: appt.start,
       end: appt.end,
       excludeAppointmentId: appt.id,
+      nutritionistId: appt.nutritionistId,
     });
     if (!available) {
       redirect("/admin/agenda?erro=ocupado");
@@ -181,9 +649,22 @@ export async function updateAppointmentStatus(formData: FormData) {
     },
   });
 
+  if (isSecretaryRole(session.role)) {
+    await recordBackofficeAudit({
+      actorId: session.user.id,
+      actorRole: session.role,
+      action: "reception.appointment.status_updated",
+      entity: "Appointment",
+      entityId: id,
+      meta: { from: appt.status, to: status, patientId: appt.patientId },
+    });
+  }
+
   if (status === "CANCELLED" || (wasBlocking && status === "REQUESTED")) {
     if (wasBlocking) {
-      await waitlistQueue().add("offer", { typeId: appt.typeId }).catch(() => null);
+      await waitlistQueue()
+        .add("offer", { typeId: appt.typeId, nutritionistId: appt.nutritionistId })
+        .catch(() => null);
     }
     if (status === "CANCELLED") {
       await emitWebhookEvent("appointment.cancelled", { appointmentId: id, patientId: appt.patientId });
@@ -227,7 +708,7 @@ export async function updateAppointmentStatus(formData: FormData) {
 }
 
 export async function setPaymentStatus(formData: FormData) {
-  await staff();
+  const session = await reception();
   const id = String(formData.get("id"));
   const paymentStatus = String(formData.get("paymentStatus")) as
     | "PAID"
@@ -246,6 +727,7 @@ export async function setPaymentStatus(formData: FormData) {
         start: appt.start,
         end: appt.end,
         excludeAppointmentId: appt.id,
+        nutritionistId: appt.nutritionistId,
       });
       if (!available) {
         redirect("/admin/agenda?erro=ocupado");
@@ -282,7 +764,9 @@ export async function setPaymentStatus(formData: FormData) {
       await calendarQueue().add("upsert", { appointmentId: id }).catch(() => null);
     }
     if (releaseSlot) {
-      await waitlistQueue().add("offer", { typeId: appt.typeId }).catch(() => null);
+      await waitlistQueue()
+        .add("offer", { typeId: appt.typeId, nutritionistId: appt.nutritionistId })
+        .catch(() => null);
     }
     await sendPushToUser(
       appt.patientId,
@@ -294,6 +778,17 @@ export async function setPaymentStatus(formData: FormData) {
     await prisma.appointment.update({
       where: { id },
       data: { paymentStatus: paymentStatus as PaymentStatus },
+    });
+  }
+
+  if (isSecretaryRole(session.role)) {
+    await recordBackofficeAudit({
+      actorId: session.user.id,
+      actorRole: session.role,
+      action: "reception.payment.status_updated",
+      entity: "Appointment",
+      entityId: id,
+      meta: { from: appt.paymentStatus, to: paymentStatus, patientId: appt.patientId },
     });
   }
 
@@ -582,24 +1077,18 @@ export async function saveAnamnesisStructured(_prev: ActionState, formData: Form
   const title = String(formData.get("title") || "").trim();
   const description = String(formData.get("description") || "").trim();
   const questionsRaw = String(formData.get("questionsJson") || "[]");
+  const shareScorePresent = formData.has("shareScoreWithPatientPresent");
+  const shareScoreWithPatient = formData.get("shareScoreWithPatient") === "on";
+  const activePresent = formData.has("activePresent");
+  const active = activePresent ? formData.get("active") === "on" : true;
 
   if (!title) return { ok: false, message: "Informe um título para o formulário de anamnese." };
 
-  let questions: Array<{ id: string; label: string; type: string }> = [];
+  let questions: ReturnType<typeof normalizeFormQuestions> = [];
   try {
     const parsed = JSON.parse(questionsRaw);
     if (!Array.isArray(parsed)) throw new Error("invalid");
-    questions = parsed
-      .map((q, idx) => ({
-        id:
-          String(q?.id || "")
-            .trim()
-            .toLowerCase()
-            .replace(/[^a-z0-9_]+/g, "_") || `pergunta_${idx + 1}`,
-        label: String(q?.label || "").trim(),
-        type: String(q?.type || "text").trim() || "text",
-      }))
-      .filter((q) => q.label.length > 0);
+    questions = normalizeFormQuestions(parsed);
   } catch {
     return { ok: false, message: "Formato inválido na lista de perguntas." };
   }
@@ -608,14 +1097,70 @@ export async function saveAnamnesisStructured(_prev: ActionState, formData: Form
     return { ok: false, message: "Adicione pelo menos uma pergunta antes de salvar." };
   }
 
-  const data = { title, description, questions, active: true };
+  const data = {
+    title,
+    description,
+    questions: questions as unknown as Prisma.InputJsonValue,
+    active,
+    ...(shareScorePresent ? { shareScoreWithPatient } : {}),
+  };
   if (id) await prisma.anamnesisForm.update({ where: { id }, data });
   else await prisma.anamnesisForm.create({ data });
 
   revalidatePath("/admin/anamnese");
   revalidatePath("/admin/setup");
   revalidatePath("/conta/anamnese");
-  return { ok: true, message: `Anamnese salva com ${questions.length} pergunta(s).` };
+  return { ok: true, message: `Formulário salvo com ${questions.length} pergunta(s).` };
+}
+
+export async function importClinicalQuestionnaireAction(formData: FormData) {
+  await staff();
+  const templateKey = String(formData.get("templateKey") || "").trim();
+  if (!isClinicalQuestionnaireKey(templateKey)) {
+    redirect("/admin/anamnese");
+  }
+  const payload = buildImportFormPayload(templateKey);
+  const created = await prisma.anamnesisForm.create({
+    data: {
+      title: payload.title,
+      description: payload.description,
+      questions: payload.questions as unknown as Prisma.InputJsonValue,
+      templateKey: payload.templateKey,
+      scoringConfig: payload.scoringConfig as unknown as Prisma.InputJsonValue,
+      shareScoreWithPatient: payload.shareScoreWithPatient,
+      active: true,
+    },
+    select: { id: true },
+  });
+  revalidatePath("/admin/anamnese");
+  revalidatePath("/conta/anamnese");
+  redirect(`/admin/anamnese?form=${created.id}&imported=${templateKey}`);
+}
+
+export async function toggleAnamnesisShareScoreAction(formData: FormData) {
+  await staff();
+  const id = String(formData.get("id") || "").trim();
+  const next = formData.get("shareScoreWithPatient") === "true";
+  if (!id) return;
+  await prisma.anamnesisForm.update({
+    where: { id },
+    data: { shareScoreWithPatient: next },
+  });
+  revalidatePath("/admin/anamnese");
+  revalidatePath("/conta/anamnese");
+}
+
+export async function toggleAnamnesisActiveAction(formData: FormData) {
+  await staff();
+  const id = String(formData.get("id") || "").trim();
+  const next = formData.get("active") === "true";
+  if (!id) return;
+  await prisma.anamnesisForm.update({
+    where: { id },
+    data: { active: next },
+  });
+  revalidatePath("/admin/anamnese");
+  revalidatePath("/conta/anamnese");
 }
 
 export async function saveFlowStructured(_prev: ActionState, formData: FormData): Promise<ActionState> {
@@ -681,20 +1226,181 @@ export async function saveAnamnesisForm(formData: FormData) {
 export async function saveNote(formData: FormData) {
   const session = await staff();
   const patientId = String(formData.get("patientId"));
+  const body = String(formData.get("body") || "").trim();
+  const rawAppointmentId = String(formData.get("appointmentId") || "").trim();
+  if (!patientId || !body) return;
+  await assertClinicalPatientAccess(session, patientId);
+
+  let appointmentId: string | null = null;
+  if (rawAppointmentId) {
+    const appt = await prisma.appointment.findFirst({
+      where: { id: rawAppointmentId, patientId },
+      select: { id: true },
+    });
+    if (appt) appointmentId = appt.id;
+  }
+
   await prisma.clinicalNote.create({
     data: {
       patientId,
       authorId: session.user.id,
-      body: String(formData.get("body")),
+      appointmentId,
+      body,
       private: true,
     },
   });
   revalidatePath(`/admin/pacientes/${patientId}`);
 }
 
+export async function saveStructuredClinicalNoteAction(input: {
+  patientId: string;
+  body: string;
+  appointmentId?: string | null;
+}): Promise<{
+  ok: boolean;
+  note?: { id: string; body: string; createdAtLabel: string };
+  error?: string;
+}> {
+  const session = await staff();
+  const patientId = String(input.patientId || "").trim();
+  const body = String(input.body || "").trim();
+  const rawAppointmentId = String(input.appointmentId || "").trim();
+
+  if (!patientId) return { ok: false, error: "Paciente inválido." };
+  if (!body) return { ok: false, error: "O texto da nota clínica não pode ficar vazio." };
+  try {
+    await assertClinicalPatientAccess(session, patientId);
+  } catch {
+    return { ok: false, error: "Sem permissão clínica para este paciente." };
+  }
+  if (body.length > 50_000) {
+    return { ok: false, error: "A nota clínica excede o tamanho máximo permitido." };
+  }
+
+  const patient = await prisma.user.findUnique({
+    where: { id: patientId },
+    select: { id: true, deletedAt: true },
+  });
+  if (!patient || patient.deletedAt) {
+    return { ok: false, error: "Paciente não encontrado." };
+  }
+
+  let appointmentId: string | null = null;
+  if (rawAppointmentId) {
+    const appt = await prisma.appointment.findFirst({
+      where: { id: rawAppointmentId, patientId },
+      select: { id: true },
+    });
+    if (!appt) {
+      return { ok: false, error: "A consulta selecionada não pertence a este paciente." };
+    }
+    appointmentId = appt.id;
+  }
+
+  const created = await prisma.clinicalNote.create({
+    data: {
+      patientId,
+      authorId: session.user.id,
+      appointmentId,
+      body,
+      private: true,
+    },
+  });
+
+  revalidatePath(`/admin/pacientes/${patientId}`);
+  return {
+    ok: true,
+    note: {
+      id: created.id,
+      body: created.body,
+      createdAtLabel: created.createdAt.toLocaleString("pt-BR"),
+    },
+  };
+}
+
+export async function mergePatientClinicalAlertsAction(input: {
+  patientId: string;
+  suggestedAllergies?: string[];
+  suggestedRestrictions?: string[];
+}): Promise<{
+  ok: boolean;
+  allergies?: string | null;
+  restrictions?: string | null;
+  error?: string;
+}> {
+  const session = await staff();
+  const patientId = String(input.patientId || "").trim();
+  if (!patientId) return { ok: false, error: "Paciente inválido." };
+  try {
+    await assertClinicalPatientAccess(session, patientId);
+  } catch {
+    return { ok: false, error: "Sem permissão clínica para este paciente." };
+  }
+
+  const allergiesToAdd = (input.suggestedAllergies || []).map((s) => s.trim()).filter(Boolean);
+  const restrictionsToAdd = (input.suggestedRestrictions || []).map((s) => s.trim()).filter(Boolean);
+  if (allergiesToAdd.length === 0 && restrictionsToAdd.length === 0) {
+    return { ok: false, error: "Nenhuma sugestão de alergia ou restrição para aplicar." };
+  }
+
+  const patient = await prisma.user.findUnique({
+    where: { id: patientId },
+    include: { profile: true },
+  });
+  if (!patient || patient.deletedAt) {
+    return { ok: false, error: "Paciente não encontrado." };
+  }
+
+  const mergedAllergies =
+    allergiesToAdd.length > 0
+      ? mergeClinicalListField(patient.profile?.allergies, allergiesToAdd)
+      : patient.profile?.allergies || null;
+  const mergedRestrictions =
+    restrictionsToAdd.length > 0
+      ? mergeClinicalListField(patient.profile?.restrictions, restrictionsToAdd)
+      : patient.profile?.restrictions || null;
+
+  await prisma.patientProfile.upsert({
+    where: { userId: patientId },
+    update: {
+      allergies: mergedAllergies || null,
+      restrictions: mergedRestrictions || null,
+    },
+    create: {
+      userId: patientId,
+      allergies: mergedAllergies || null,
+      restrictions: mergedRestrictions || null,
+    },
+  });
+
+  await prisma.auditLog
+    .create({
+      data: {
+        userId: session.user.id,
+        actorRole: session.role,
+        action: "clinical.profile_alerts_merged",
+        entity: "PatientProfile",
+        entityId: patientId,
+        meta: {
+          addedAllergiesCount: allergiesToAdd.length,
+          addedRestrictionsCount: restrictionsToAdd.length,
+        },
+      },
+    })
+    .catch(() => null);
+
+  revalidatePath(`/admin/pacientes/${patientId}`);
+  return {
+    ok: true,
+    allergies: mergedAllergies || null,
+    restrictions: mergedRestrictions || null,
+  };
+}
+
 export async function saveMeasurement(formData: FormData) {
-  await staff();
+  const session = await staff();
   const patientId = String(formData.get("patientId"));
+  await assertClinicalPatientAccess(session, patientId);
   const user = await prisma.user.findUnique({ where: { id: patientId }, include: { profile: true } });
 
   const weightKg = numOrNull(formData.get("weightKg"));
@@ -847,8 +1553,9 @@ export async function saveMeasurement(formData: FormData) {
 }
 
 export async function saveEnergyCalculation(formData: FormData) {
-  await staff();
+  const session = await staff();
   const patientId = String(formData.get("patientId"));
+  await assertClinicalPatientAccess(session, patientId);
   const formula = String(formData.get("formula") || "MIFFLIN_ST_JEOR") as EnergyFormula;
   const sex = String(formData.get("sex") || "FEMALE") as "MALE" | "FEMALE";
   const weightKg = Number(formData.get("weightKg"));
@@ -908,38 +1615,49 @@ export async function saveEnergyCalculation(formData: FormData) {
 }
 
 export async function saveGoal(formData: FormData) {
-  await staff();
+  const session = await staff();
   const patientId = String(formData.get("patientId"));
+  const title = String(formData.get("title") || "").trim();
+  if (!patientId || !title) return;
+  await assertClinicalPatientAccess(session, patientId);
+  const rawFreq = String(formData.get("frequency") || "daily").trim();
+  const frequency = ["daily", "weekly", "custom"].includes(rawFreq) ? rawFreq : "daily";
+  const icon = String(formData.get("icon") || "").trim().slice(0, 16) || null;
   await prisma.goal.create({
     data: {
       patientId,
-      title: String(formData.get("title")),
-      target: String(formData.get("target") || "") || null,
+      title,
+      target: String(formData.get("target") || "").trim() || null,
+      frequency,
+      icon,
     },
   });
   revalidatePath(`/admin/pacientes/${patientId}`);
+  revalidatePath("/conta");
+  revalidatePath("/conta/evolucao");
 }
 
 export async function saveMealPlan(formData: FormData) {
-  await staff();
+  const session = await staff();
   const patientId = String(formData.get("patientId"));
+  await assertClinicalPatientAccess(session, patientId);
   const published = formData.get("publish") === "on";
-  const plan = await prisma.$transaction(async (tx) => {
-    if (published) {
-      await tx.mealPlan.updateMany({
-        where: { patientId, isTemplate: false, isActive: true },
-        data: { isActive: false },
-      });
-    }
-    return tx.mealPlan.create({
-      data: {
-        patientId,
-        title: String(formData.get("title")),
-        bodyMd: String(formData.get("bodyMd") || "") || null,
-        isActive: published,
-        publishedAt: published ? new Date() : null,
-      },
-    });
+  const variantLabel = String(formData.get("variantLabel") || "").trim().slice(0, 60) || null;
+  const weekdaysRaw = formData.getAll("weekdays").map((v) => Number(v));
+  const weekdays = [...new Set(weekdaysRaw.filter((n) => Number.isInteger(n) && n >= 0 && n <= 6))].sort(
+    (a, b) => a - b,
+  );
+  const plan = await prisma.mealPlan.create({
+    data: {
+      patientId,
+      nutritionistId: session.user.id,
+      title: String(formData.get("title")),
+      variantLabel,
+      weekdays,
+      bodyMd: String(formData.get("bodyMd") || "") || null,
+      isActive: published,
+      publishedAt: published ? new Date() : null,
+    },
   });
   if (published) {
     await emitWebhookEvent("mealplan.published", { mealPlanId: plan.id, patientId, title: plan.title });
@@ -951,10 +1669,20 @@ export async function saveMealPlan(formData: FormData) {
 }
 
 export async function createStructuredMealPlan(formData: FormData) {
-  await staff();
+  const session = await staff();
   const patientId = String(formData.get("patientId") || "") || null;
+  if (patientId) {
+    await assertClinicalPatientAccess(session, patientId);
+  }
   const isTemplate = formData.get("isTemplate") === "true" || !patientId;
   const title = String(formData.get("title") || (isTemplate ? "Novo template de cardápio" : "Plano alimentar"));
+  const variantLabel = String(formData.get("variantLabel") || "").trim().slice(0, 60) || null;
+  const weekdaysRaw = formData.getAll("weekdays").map((v) => Number(v));
+  const weekdays = [...new Set(weekdaysRaw.filter((n) => Number.isInteger(n) && n >= 0 && n <= 6))].sort(
+    (a, b) => a - b,
+  );
+  const displayOrderRaw = Number(formData.get("displayOrder") ?? 0);
+  const displayOrder = Number.isInteger(displayOrderRaw) ? Math.max(0, Math.min(99, displayOrderRaw)) : 0;
   const templateId = String(formData.get("templateId") || "");
   const calculationId = String(formData.get("calculationId") || "") || null;
 
@@ -974,9 +1702,13 @@ export async function createStructuredMealPlan(formData: FormData) {
   const created = await prisma.mealPlan.create({
     data: {
       patientId,
+      nutritionistId: isTemplate ? null : session.user.id,
       isTemplate,
       calculationId: calc?.id || null,
       title,
+      variantLabel: isTemplate ? null : variantLabel,
+      weekdays: isTemplate ? [] : weekdays,
+      displayOrder: isTemplate ? 0 : displayOrder,
       notes: sourceTemplate?.notes || null,
       targetKcal: calc?.targetKcal ?? sourceTemplate?.targetKcal ?? 1900,
       targetProteinG: calc?.proteinG ?? sourceTemplate?.targetProteinG ?? 130,
@@ -993,7 +1725,15 @@ export async function createStructuredMealPlan(formData: FormData) {
               sortOrder: m.sortOrder,
               items: {
                 create: m.items.map((it) => ({
+                  mode: it.mode,
                   foodId: it.foodId,
+                  substitutionGroupId: it.substitutionGroupId,
+                  qualitativeText: it.qualitativeText,
+                  estimatedKcal: it.estimatedKcal,
+                  estimatedProteinG: it.estimatedProteinG,
+                  estimatedCarbsG: it.estimatedCarbsG,
+                  estimatedFatG: it.estimatedFatG,
+                  estimatedFiberG: it.estimatedFiberG,
                   measureId: it.measureId,
                   quantity: it.quantity,
                   grams: it.grams,
@@ -1063,7 +1803,15 @@ export async function savePlanAsTemplate(formData: FormData) {
           sortOrder: m.sortOrder,
           items: {
             create: m.items.map((it) => ({
+              mode: it.mode,
               foodId: it.foodId,
+              substitutionGroupId: it.substitutionGroupId,
+              qualitativeText: it.qualitativeText,
+              estimatedKcal: it.estimatedKcal,
+              estimatedProteinG: it.estimatedProteinG,
+              estimatedCarbsG: it.estimatedCarbsG,
+              estimatedFatG: it.estimatedFatG,
+              estimatedFiberG: it.estimatedFiberG,
               measureId: it.measureId,
               quantity: it.quantity,
               grams: it.grams,
@@ -1087,8 +1835,9 @@ export async function savePlanAsTemplate(formData: FormData) {
 }
 
 export async function saveProfile(formData: FormData) {
-  await staff();
+  const session = await staff();
   const userId = String(formData.get("patientId"));
+  await assertClinicalPatientAccess(session, userId);
   const sexRaw = String(formData.get("biologicalSex") || "");
   const biologicalSex = sexRaw === "MALE" || sexRaw === "FEMALE" ? (sexRaw as BiologicalSex) : null;
   const dobRaw = String(formData.get("dateOfBirth") || "");

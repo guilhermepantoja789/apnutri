@@ -1,19 +1,52 @@
-import { CalendarClock, CalendarOff, Trash2 } from "lucide-react";
+import Link from "next/link";
+import { CalendarClock, CalendarOff, Trash2, Stethoscope } from "lucide-react";
 import { AdminShell } from "@/components/admin-shell";
 import { EmptyState, PageHeader, SectionCard, StatusBadge } from "@/components/admin/ui";
-import { prisma, minutesToLabel } from "@apnutri/db";
-import { requireStaff } from "@/lib/session";
+import { prisma, minutesToLabel, listActiveProfessionals } from "@apnutri/db";
+import { requireReceptionAccess } from "@/lib/session";
 import { deleteAvailability, deleteBlock } from "@/app/admin/actions";
 import { WEEKDAYS_FULL, WEEKDAYS_SHORT } from "@/lib/admin-labels";
 import { AddAvailabilityButton, AddBlockButton } from "./ui";
 
 export const dynamic = "force-dynamic";
 
-export default async function DisponibilidadePage() {
-  await requireStaff();
+export default async function DisponibilidadePage({
+  searchParams,
+}: {
+  searchParams: Promise<{ profissional?: string }>;
+}) {
+  const session = await requireReceptionAccess();
+  const canSwitchProfessional = session.role === "ADMIN" || session.role === "SECRETARY";
+  const { profissional } = await searchParams;
+  const activeProfessionals = await listActiveProfessionals();
+
+  const selectedProf = canSwitchProfessional
+    ? activeProfessionals.find((p) => p.id === profissional) ||
+      activeProfessionals.find((p) => p.id === session.user.id) ||
+      activeProfessionals[0] ||
+      null
+    : activeProfessionals.find((p) => p.id === session.user.id) || {
+        id: session.user.id,
+        name: session.user.name || "Profissional",
+      };
+
+  const singleProfessional = activeProfessionals.length <= 1;
+  const ownerWhere = selectedProf
+    ? singleProfessional
+      ? { OR: [{ nutritionistId: selectedProf.id }, { nutritionistId: null }] }
+      : { nutritionistId: selectedProf.id }
+    : {};
+
   const [rules, blocks] = await Promise.all([
-    prisma.availabilityRule.findMany({ orderBy: [{ weekday: "asc" }, { startMin: "asc" }] }),
-    prisma.blockedSlot.findMany({ orderBy: { start: "asc" }, take: 50 }),
+    prisma.availabilityRule.findMany({
+      where: ownerWhere,
+      orderBy: [{ weekday: "asc" }, { startMin: "asc" }],
+    }),
+    prisma.blockedSlot.findMany({
+      where: ownerWhere,
+      orderBy: { start: "asc" },
+      take: 50,
+    }),
   ]);
 
   const byWeekday = Array.from({ length: 7 }, (_, day) => ({
@@ -27,7 +60,11 @@ export default async function DisponibilidadePage() {
     <AdminShell>
       <PageHeader
         title="Horários & Bloqueios"
-        description="Defina suas faixas semanais de atendimento e bloqueie datas específicas (feriados, férias ou compromissos)."
+        description={
+          activeProfessionals.length > 1 && selectedProf
+            ? `Gerenciando a grade semanal e bloqueios de ${selectedProf.name}.`
+            : "Defina suas faixas semanais de atendimento e bloqueie datas específicas (feriados, férias ou compromissos)."
+        }
         breadcrumbs={[{ label: "Painel", href: "/admin" }, { label: "Horários & Bloqueios" }]}
         badge={
           <StatusBadge tone={rules.length > 0 ? "success" : "warning"} dot>
@@ -36,11 +73,39 @@ export default async function DisponibilidadePage() {
         }
         actions={
           <>
-            <AddBlockButton />
-            <AddAvailabilityButton />
+            <AddBlockButton
+              nutritionistId={selectedProf?.id ?? null}
+              nutritionistName={activeProfessionals.length > 1 ? selectedProf?.name : null}
+            />
+            <AddAvailabilityButton
+              nutritionistId={selectedProf?.id ?? null}
+              nutritionistName={activeProfessionals.length > 1 ? selectedProf?.name : null}
+            />
           </>
         }
       />
+
+      {canSwitchProfessional && activeProfessionals.length > 1 && (
+        <div className="mb-5 flex flex-wrap items-center gap-2">
+          <span className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--muted)] mr-1">
+            <Stethoscope className="h-3.5 w-3.5" />
+            Profissional:
+          </span>
+          {activeProfessionals.map((prof) => (
+            <Link
+              key={prof.id}
+              href={`/admin/disponibilidade?profissional=${prof.id}`}
+              className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
+                selectedProf?.id === prof.id
+                  ? "bg-[var(--brand)] text-white shadow-sm"
+                  : "border border-[color-mix(in_oklab,var(--ink)_10%,transparent)] bg-[var(--surface)] text-[var(--ink)] hover:bg-white"
+              }`}
+            >
+              {prof.name}
+            </Link>
+          ))}
+        </div>
+      )}
 
       <div className="space-y-6">
         <SectionCard
@@ -105,7 +170,12 @@ export default async function DisponibilidadePage() {
         <SectionCard
           title="Bloqueios Pontuais"
           description="Impede agendamentos em períodos específicos. Eventos do Google Calendar também aparecem aqui."
-          actions={<AddBlockButton />}
+          actions={
+            <AddBlockButton
+              nutritionistId={selectedProf?.id ?? null}
+              nutritionistName={activeProfessionals.length > 1 ? selectedProf?.name : null}
+            />
+          }
         >
           {blocks.length === 0 ? (
             <EmptyState

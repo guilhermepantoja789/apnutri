@@ -14,11 +14,18 @@ import {
 import { isProductionEnvironment, resolveTrustedOrigins } from "./env";
 
 const isProd = process.env.NODE_ENV === "production";
+const isBuildPhase = process.env.NEXT_PHASE === "phase-production-build";
 const appUrl = (process.env.APP_URL || "http://localhost:3000").replace(/\/$/, "");
 const betterAuthUrl = (process.env.BETTER_AUTH_URL || appUrl).replace(/\/$/, "");
 const googleAuthConfig = getGoogleAuthConfig();
 
-if (isProd && (!process.env.BETTER_AUTH_SECRET || process.env.BETTER_AUTH_SECRET.length < 32 || process.env.BETTER_AUTH_SECRET === "troque-por-um-segredo-longo")) {
+if (
+  isProd &&
+  !isBuildPhase &&
+  (!process.env.BETTER_AUTH_SECRET ||
+    process.env.BETTER_AUTH_SECRET.length < 32 ||
+    process.env.BETTER_AUTH_SECRET === "troque-por-um-segredo-longo")
+) {
   console.error("[security] BETTER_AUTH_SECRET ausente ou fraco em produção. Gere com: openssl rand -base64 48");
 }
 
@@ -101,7 +108,9 @@ export const auth = betterAuth({
       }
     },
   },
-  secret: process.env.BETTER_AUTH_SECRET,
+  secret:
+    process.env.BETTER_AUTH_SECRET ||
+    (isBuildPhase ? "next-build-placeholder-".padEnd(32, "0") : undefined),
   baseURL: betterAuthUrl,
   trustedOrigins,
   onAPIError: {

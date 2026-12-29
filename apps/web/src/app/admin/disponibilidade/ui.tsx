@@ -7,7 +7,15 @@ import { WEEKDAYS_FULL } from "@/lib/admin-labels";
 import { ResponsiveDialog } from "@/components/ui/responsive-dialog";
 import { FormField } from "@/components/admin/form-controls";
 
-export function AddAvailabilityButton({ label = "Adicionar faixa" }: { label?: string }) {
+export function AddAvailabilityButton({
+  label = "Adicionar faixa",
+  nutritionistId,
+  nutritionistName,
+}: {
+  label?: string;
+  nutritionistId?: string | null;
+  nutritionistName?: string | null;
+}) {
   const [open, setOpen] = useState(false);
 
   return (
@@ -22,9 +30,15 @@ export function AddAvailabilityButton({ label = "Adicionar faixa" }: { label?: s
         onClose={() => setOpen(false)}
         size="sm"
         title="Adicionar faixa semanal"
-        description="Escolha o dia da semana e o horário de início e término do atendimento."
+        description={
+          nutritionistName
+            ? `Defina uma faixa semanal de atendimento para ${nutritionistName}.`
+            : "Escolha o dia da semana e o horário de início e término do atendimento."
+        }
       >
         <form action={saveAvailability} onSubmit={() => setOpen(false)} className="space-y-4">
+          {nutritionistId && <input type="hidden" name="nutritionistId" value={nutritionistId} />}
+
           <FormField label="Dia da semana" required>
             <select name="weekday" className="input" defaultValue="1">
               {WEEKDAYS_FULL.map((d, i) => (
@@ -58,7 +72,13 @@ export function AddAvailabilityButton({ label = "Adicionar faixa" }: { label?: s
   );
 }
 
-export function AddBlockButton() {
+export function AddBlockButton({
+  nutritionistId,
+  nutritionistName,
+}: {
+  nutritionistId?: string | null;
+  nutritionistName?: string | null;
+}) {
   const [open, setOpen] = useState(false);
 
   return (
@@ -73,9 +93,15 @@ export function AddBlockButton() {
         onClose={() => setOpen(false)}
         size="md"
         title="Novo bloqueio pontual"
-        description="Impede agendamentos em feriados, férias ou compromissos específicos."
+        description={
+          nutritionistName
+            ? `Impede agendamentos para ${nutritionistName} em feriados, férias ou compromissos específicos.`
+            : "Impede agendamentos em feriados, férias ou compromissos específicos."
+        }
       >
         <form action={saveBlock} onSubmit={() => setOpen(false)} className="space-y-4">
+          {nutritionistId && <input type="hidden" name="nutritionistId" value={nutritionistId} />}
+
           <div className="grid gap-3 sm:grid-cols-2">
             <FormField label="Início" required>
               <input className="input" type="datetime-local" name="start" required />

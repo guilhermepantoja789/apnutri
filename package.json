@@ -28,7 +28,7 @@
     "prisma": "^6.13.0",
     "tsx": "^4.20.3",
     "typescript": "^5.9.2",
-    "vitest": "^3.2.4"
+    "vitest": "^5.1.2"
   },
   "prisma": {
     "schema": "packages/db/prisma/schema.prisma"

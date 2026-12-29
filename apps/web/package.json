@@ -17,7 +17,7 @@
     "@googleapis/calendar": "^9.7.0",
     "@react-pdf/renderer": "^4.3.0",
     "bcryptjs": "^3.0.3",
-    "better-auth": "^1.7.0",
+    "better-auth": "^1.7.32",
     "bullmq": "^5.81.3",
     "clsx": "^2.1.1",
     "html5-qrcode": "^2.3.9",

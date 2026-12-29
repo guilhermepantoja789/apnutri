@@ -49,12 +49,23 @@ export async function upsertAppointmentEvent(appointmentId: string) {
     include: { patient: true, type: true },
   });
   if (!appt) return;
-  const admin = await prisma.user.findFirst({ where: { role: "ADMIN" } });
-  if (!admin) return;
-  const conn = await prisma.googleCalendarConnection.findUnique({ where: { userId: admin.id } });
-  if (!conn) return;
 
-  const { calendar } = await authedCalendar(admin.id);
+  // Prefer the assigned professional's Google Calendar; fallback to first connected admin for legacy appointments
+  let ownerUserId = appt.nutritionistId;
+  let conn = ownerUserId
+    ? await prisma.googleCalendarConnection.findUnique({ where: { userId: ownerUserId } })
+    : null;
+
+  if (!conn) {
+    const admin = await prisma.user.findFirst({ where: { role: "ADMIN", deletedAt: null } });
+    if (admin) {
+      ownerUserId = admin.id;
+      conn = await prisma.googleCalendarConnection.findUnique({ where: { userId: admin.id } });
+    }
+  }
+  if (!conn || !ownerUserId) return;
+
+  const { calendar } = await authedCalendar(ownerUserId);
   const tz = process.env.TZ || "America/Sao_Paulo";
   // Minimize PII/PHI synced to external Google Calendar (LGPD Art. 6 III / Art. 11)
   const firstName = appt.patient.name.split(/\s+/)[0] || "Paciente";
@@ -126,10 +137,10 @@ export async function pullBusyFromGoogle(adminUserId: string) {
   }
 
   await prisma.$transaction(async (tx) => {
-    await tx.blockedSlot.deleteMany({ where: { source: "google" } });
+    await tx.blockedSlot.deleteMany({ where: { source: "google", nutritionistId: adminUserId } });
     if (validSlots.length > 0) {
       await tx.blockedSlot.createMany({
-        data: validSlots.map((s) => ({ ...s, source: "google" })),
+        data: validSlots.map((s) => ({ ...s, source: "google", nutritionistId: adminUserId })),
         skipDuplicates: true,
       });
     }

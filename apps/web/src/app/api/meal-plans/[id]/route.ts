@@ -1,22 +1,90 @@
 import { NextRequest, NextResponse } from "next/server";
-import { revalidatePath } from "next/cache";
 import { getAuthenticatedApiUser } from "@/lib/session";
-import { isStaffRole } from "@/lib/admin-labels";
+import { isSecretaryRole, isStaffRole } from "@/lib/admin-labels";
 import { prisma } from "@apnutri/db";
 import { emitWebhookEvent } from "@/lib/webhooks";
-import { invalidatePatientPlanSnapshotCache } from "@/lib/cache";
-import { invalidateMealPlanPdfCache } from "@/lib/pdf-cache";
+import { revalidateMealPlanPaths } from "@/lib/meal-plan-revalidation";
 import {
   activatePatientMealPlan,
+  cloneMealPlanAsVariant,
   deactivatePatientMealPlan,
   deleteMealPlanById,
   duplicateMealPlan,
+  normalizeWeekdays,
   renameMealPlan,
+  updateMealPlanVariantConfig,
 } from "@/lib/meal-plans";
 import { z } from "zod";
 
+const WeekdaySchema = z.number().int().min(0).max(6);
+
+const MealItemModeSchema = z.enum(["QUANTITATIVE", "EQUIVALENT_GROUP", "QUALITATIVE"]);
+
+const SaveMealItemSchema = z
+  .object({
+    mode: MealItemModeSchema.optional().default("QUANTITATIVE"),
+    foodId: z.string().min(1).optional().nullable(),
+    substitutionGroupId: z.string().min(1).optional().nullable(),
+    qualitativeText: z.string().max(1000).optional().nullable(),
+    estimatedKcal: z.number().min(0).optional().nullable(),
+    estimatedProteinG: z.number().min(0).optional().nullable(),
+    estimatedCarbsG: z.number().min(0).optional().nullable(),
+    estimatedFatG: z.number().min(0).optional().nullable(),
+    estimatedFiberG: z.number().min(0).optional().nullable(),
+    measureId: z.string().optional().nullable(),
+    quantity: z.number().min(0).optional().default(1),
+    grams: z.number().min(0).optional().default(0),
+    notes: z.string().optional().nullable(),
+    substitutions: z
+      .array(
+        z.object({
+          foodId: z.string().min(1),
+          measureId: z.string().optional().nullable(),
+          quantity: z.number().positive(),
+          grams: z.number().positive(),
+        }),
+      )
+      .optional(),
+  })
+  .superRefine((it, ctx) => {
+    if (it.mode === "QUANTITATIVE") {
+      if (!it.foodId) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: "foodId obrigatório no modo quantitativo", path: ["foodId"] });
+      }
+      if (!it.grams || it.grams <= 0) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: "grams deve ser > 0 no modo quantitativo", path: ["grams"] });
+      }
+    } else if (it.mode === "EQUIVALENT_GROUP") {
+      if (!it.substitutionGroupId) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "substitutionGroupId obrigatório no modo lista de equivalentes",
+          path: ["substitutionGroupId"],
+        });
+      }
+      if (!it.quantity || it.quantity <= 0) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "quantity (porções) deve ser > 0 no modo lista de equivalentes",
+          path: ["quantity"],
+        });
+      }
+    } else if (it.mode === "QUALITATIVE") {
+      if (!it.qualitativeText || !it.qualitativeText.trim()) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "qualitativeText obrigatório no modo qualitativo",
+          path: ["qualitativeText"],
+        });
+      }
+    }
+  });
+
 const SavePlanSchema = z.object({
   title: z.string().min(1),
+  variantLabel: z.string().max(60).optional().nullable(),
+  weekdays: z.array(WeekdaySchema).max(7).optional(),
+  displayOrder: z.number().int().min(0).max(99).optional(),
   notes: z.string().optional().nullable(),
   isTemplate: z.boolean().optional(),
   publish: z.boolean().optional(),
@@ -33,25 +101,7 @@ const SavePlanSchema = z.object({
       name: z.string().min(1),
       time: z.string().optional().nullable(),
       notes: z.string().optional().nullable(),
-      items: z.array(
-        z.object({
-          foodId: z.string().min(1),
-          measureId: z.string().optional().nullable(),
-          quantity: z.number().positive(),
-          grams: z.number().positive(),
-          notes: z.string().optional().nullable(),
-          substitutions: z
-            .array(
-              z.object({
-                foodId: z.string().min(1),
-                measureId: z.string().optional().nullable(),
-                quantity: z.number().positive(),
-                grams: z.number().positive(),
-              }),
-            )
-            .optional(),
-        }),
-      ),
+      items: z.array(SaveMealItemSchema),
     }),
   ),
 });
@@ -61,26 +111,29 @@ const PatchPlanSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("deactivate") }),
   z.object({ action: z.literal("duplicate"), title: z.string().optional() }),
   z.object({ action: z.literal("rename"), title: z.string().min(1).max(140) }),
+  z.object({
+    action: z.literal("update_variant"),
+    title: z.string().min(1).max(140).optional(),
+    variantLabel: z.string().max(60).optional().nullable(),
+    weekdays: z.array(WeekdaySchema).max(7).optional(),
+    displayOrder: z.number().int().min(0).max(99).optional(),
+  }),
+  z.object({
+    action: z.literal("clone_variant"),
+    title: z.string().max(140).optional(),
+    variantLabel: z.string().max(60).optional().nullable(),
+    weekdays: z.array(WeekdaySchema).max(7).optional(),
+    displayOrder: z.number().int().min(0).max(99).optional(),
+    activate: z.boolean().optional(),
+  }),
 ]);
-
-function revalidateMealPlanPaths(patientId?: string | null, planId?: string) {
-  if (planId) {
-    void invalidateMealPlanPdfCache(planId);
-  }
-  if (patientId) {
-    void invalidatePatientPlanSnapshotCache(patientId);
-    revalidatePath(`/admin/pacientes/${patientId}`);
-    if (planId) revalidatePath(`/admin/pacientes/${patientId}/planos/${planId}`);
-  }
-  revalidatePath("/admin/templates");
-  revalidatePath("/conta");
-  revalidatePath("/conta/plano");
-  revalidatePath("/conta/diario");
-}
 
 export async function GET(_req: NextRequest, context: { params: Promise<{ id: string }> }) {
   const auth = await getAuthenticatedApiUser();
   if (!auth) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
+  if (isSecretaryRole(auth.user.role)) {
+    return NextResponse.json({ error: "Acesso restrito à equipe clínica" }, { status: 403 });
+  }
   const { id } = await context.params;
   const plan = await prisma.mealPlan.findUnique({
     where: { id },
@@ -93,6 +146,16 @@ export async function GET(_req: NextRequest, context: { params: Promise<{ id: st
             orderBy: { sortOrder: "asc" },
             include: {
               food: { include: { measures: true, substitutionGroup: true } },
+              substitutionGroup: {
+                include: {
+                  foods: {
+                    where: { active: true, verified: true },
+                    orderBy: [{ priority: "desc" }, { name: "asc" }],
+                    take: 10,
+                    include: { measures: { orderBy: [{ isDefault: "desc" }, { grams: "asc" }] } },
+                  },
+                },
+              },
               measure: true,
               substitutions: { include: { food: { include: { measures: true } }, measure: true } },
             },
@@ -142,24 +205,20 @@ export async function PUT(req: NextRequest, context: { params: Promise<{ id: str
     isActive = false;
   }
 
-  await prisma.$transaction(async (tx) => {
-    if (isActive && isPatientPlan && existing.patientId) {
-      await tx.mealPlan.updateMany({
-        where: {
-          patientId: existing.patientId,
-          isTemplate: false,
-          id: { not: id },
-          isActive: true,
-        },
-        data: { isActive: false },
-      });
-    }
+  const variantLabelUpdate =
+    d.variantLabel !== undefined ? (d.variantLabel || "").trim().slice(0, 60) || null : existing.variantLabel;
+  const weekdaysUpdate = d.weekdays !== undefined ? normalizeWeekdays(d.weekdays) : existing.weekdays;
+  const displayOrderUpdate = d.displayOrder !== undefined ? d.displayOrder : existing.displayOrder;
 
+  await prisma.$transaction(async (tx) => {
     await tx.meal.deleteMany({ where: { mealPlanId: id } });
     await tx.mealPlan.update({
       where: { id },
       data: {
         title: d.title,
+        variantLabel: variantLabelUpdate,
+        weekdays: weekdaysUpdate,
+        displayOrder: displayOrderUpdate,
         notes: d.notes ?? null,
         isTemplate: d.isTemplate ?? existing.isTemplate,
         targetKcal: d.targetKcal ?? existing.targetKcal,
@@ -187,18 +246,27 @@ export async function PUT(req: NextRequest, context: { params: Promise<{ id: str
       });
       for (let ii = 0; ii < m.items.length; ii++) {
         const it = m.items[ii];
+        const mode = it.mode ?? "QUANTITATIVE";
         const createdItem = await tx.mealItem.create({
           data: {
             mealId: createdMeal.id,
-            foodId: it.foodId,
-            measureId: it.measureId || null,
-            quantity: it.quantity,
-            grams: it.grams,
+            mode,
+            foodId: mode === "QUANTITATIVE" ? it.foodId || null : null,
+            substitutionGroupId: mode === "EQUIVALENT_GROUP" ? it.substitutionGroupId || null : null,
+            qualitativeText: mode === "QUALITATIVE" ? (it.qualitativeText || "").trim() : null,
+            estimatedKcal: mode === "EQUIVALENT_GROUP" ? (it.estimatedKcal ?? null) : null,
+            estimatedProteinG: mode === "EQUIVALENT_GROUP" ? (it.estimatedProteinG ?? null) : null,
+            estimatedCarbsG: mode === "EQUIVALENT_GROUP" ? (it.estimatedCarbsG ?? null) : null,
+            estimatedFatG: mode === "EQUIVALENT_GROUP" ? (it.estimatedFatG ?? null) : null,
+            estimatedFiberG: mode === "EQUIVALENT_GROUP" ? (it.estimatedFiberG ?? null) : null,
+            measureId: mode === "QUANTITATIVE" ? it.measureId || null : null,
+            quantity: mode === "QUALITATIVE" ? 1 : it.quantity,
+            grams: mode === "QUANTITATIVE" ? it.grams : 0,
             notes: it.notes || null,
             sortOrder: ii,
           },
         });
-        if (it.substitutions && it.substitutions.length > 0) {
+        if (mode === "QUANTITATIVE" && it.substitutions && it.substitutions.length > 0) {
           await tx.mealItemSubstitution.createMany({
             data: it.substitutions.map((s) => ({
               mealItemId: createdItem.id,
@@ -233,6 +301,16 @@ export async function PUT(req: NextRequest, context: { params: Promise<{ id: str
             orderBy: { sortOrder: "asc" },
             include: {
               food: { include: { measures: true, substitutionGroup: true } },
+              substitutionGroup: {
+                include: {
+                  foods: {
+                    where: { active: true, verified: true },
+                    orderBy: [{ priority: "desc" }, { name: "asc" }],
+                    take: 10,
+                    include: { measures: { orderBy: [{ isDefault: "desc" }, { grams: "asc" }] } },
+                  },
+                },
+              },
               measure: true,
               substitutions: { include: { food: { include: { measures: true } }, measure: true } },
             },
@@ -281,6 +359,31 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ id: s
 
   if (body.action === "duplicate") {
     const res = await duplicateMealPlan(id, body.title);
+    if (!res.ok) return NextResponse.json({ error: res.error }, { status: res.status });
+    revalidateMealPlanPaths(res.plan.patientId, res.plan.id);
+    return NextResponse.json({ ok: true, plan: res.plan });
+  }
+
+  if (body.action === "update_variant") {
+    const res = await updateMealPlanVariantConfig(id, {
+      title: body.title,
+      variantLabel: body.variantLabel,
+      weekdays: body.weekdays,
+      displayOrder: body.displayOrder,
+    });
+    if (!res.ok) return NextResponse.json({ error: res.error }, { status: res.status });
+    revalidateMealPlanPaths(res.plan.patientId, id);
+    return NextResponse.json({ ok: true, plan: res.plan });
+  }
+
+  if (body.action === "clone_variant") {
+    const res = await cloneMealPlanAsVariant(id, {
+      title: body.title,
+      variantLabel: body.variantLabel,
+      weekdays: body.weekdays,
+      displayOrder: body.displayOrder,
+      activate: body.activate,
+    });
     if (!res.ok) return NextResponse.json({ error: res.error }, { status: res.status });
     revalidateMealPlanPaths(res.plan.patientId, res.plan.id);
     return NextResponse.json({ ok: true, plan: res.plan });

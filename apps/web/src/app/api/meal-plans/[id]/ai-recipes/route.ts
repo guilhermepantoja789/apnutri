@@ -28,7 +28,7 @@ export async function POST(_req: NextRequest, context: { params: Promise<{ id: s
         patient: { include: { profile: true } },
         meals: {
           orderBy: { sortOrder: "asc" },
-          include: { items: { include: { food: true, measure: true } } },
+          include: { items: { include: { food: true, substitutionGroup: true, measure: true } } },
         },
       },
     }),
@@ -48,7 +48,11 @@ export async function POST(_req: NextRequest, context: { params: Promise<{ id: s
     plan.meals.map((m) => ({
       name: m.name,
       items: m.items.map((it) => ({
-        foodName: it.food.name,
+        foodName:
+          it.food?.name ||
+          (it.mode === "EQUIVALENT_GROUP"
+            ? `${it.quantity} porção(ões) de ${it.substitutionGroup?.name || "Equivalentes"}`
+            : it.qualitativeText || "Orientação qualitativa"),
         grams: it.grams,
         measureLabel: it.measure ? `${it.quantity} × ${it.measure.label}` : undefined,
       })),

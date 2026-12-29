@@ -1,24 +1,39 @@
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { AdminShell } from "@/components/admin-shell";
 import { MealPlanBuilder } from "@/components/meal-plan-builder";
+import { computeSubstitutionGroupPortionEstimate } from "@/lib/equivalent-groups";
 import { prisma } from "@apnutri/db";
-import { requireStaff } from "@/lib/session";
+import { requireClinicalAccess } from "@/lib/session";
+import { canClinicalUserAccessPatient } from "@/lib/rbac";
+import { getSettings } from "@/lib/settings";
+
+function computeAgeYears(dateOfBirth: Date | null | undefined): number | null {
+  if (!dateOfBirth) return null;
+  const now = new Date();
+  let age = now.getFullYear() - dateOfBirth.getFullYear();
+  const monthDiff = now.getMonth() - dateOfBirth.getMonth();
+  if (monthDiff < 0 || (monthDiff === 0 && now.getDate() < dateOfBirth.getDate())) {
+    age -= 1;
+  }
+  return age >= 0 ? age : null;
+}
 
 export default async function PatientMealPlanBuilderPage({
   params,
 }: {
   params: Promise<{ id: string; planId: string }>;
 }) {
-  await requireStaff();
+  const staffSession = await requireClinicalAccess();
   const { id, planId } = await params;
 
-  const [plan, templates] = await Promise.all([
+  const [plan, templates, rawGroups, settings] = await Promise.all([
     prisma.mealPlan.findUnique({
       where: { id: planId },
       include: {
         patient: {
           include: {
+            profile: true,
             measurements: { orderBy: { recordedAt: "desc" }, take: 1 },
             energyCalculations: { orderBy: { createdAt: "desc" }, take: 1 },
           },
@@ -35,6 +50,18 @@ export default async function PatientMealPlanBuilderPage({
                     substitutionGroup: true,
                   },
                 },
+                substitutionGroup: {
+                  include: {
+                    foods: {
+                      where: { active: true, verified: true },
+                      orderBy: [{ priority: "desc" }, { name: "asc" }],
+                      take: 10,
+                      include: {
+                        measures: { orderBy: [{ isDefault: "desc" }, { grams: "asc" }] },
+                      },
+                    },
+                  },
+                },
                 measure: true,
                 substitutions: { include: { food: { include: { measures: true } }, measure: true } },
               },
@@ -49,10 +76,36 @@ export default async function PatientMealPlanBuilderPage({
       orderBy: { updatedAt: "desc" },
       take: 30,
     }),
+    prisma.substitutionGroup.findMany({
+      orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
+      include: {
+        foods: {
+          where: { active: true, verified: true },
+          orderBy: [{ priority: "desc" }, { name: "asc" }],
+          take: 10,
+          include: {
+            measures: { orderBy: [{ isDefault: "desc" }, { grams: "asc" }] },
+          },
+        },
+      },
+    }),
+    getSettings(),
   ]);
 
   if (!plan) notFound();
+  if (
+    plan.patient &&
+    !canClinicalUserAccessPatient({
+      actorId: staffSession.user.id,
+      actorRole: staffSession.role,
+      primaryNutritionistId: plan.patient.profile?.primaryNutritionistId ?? null,
+      sharePatientsAcrossClinic: Boolean(settings.integrations.sharePatientsAcrossClinic),
+    })
+  ) {
+    redirect("/admin/pacientes?erro=restrito");
+  }
   const latestCalc = plan.patient?.energyCalculations[0] || null;
+  const substitutionGroups = rawGroups.map((g) => computeSubstitutionGroupPortionEstimate(g));
 
   return (
     <AdminShell>
@@ -66,6 +119,11 @@ export default async function PatientMealPlanBuilderPage({
         patientId={plan.patientId}
         patientName={plan.patient?.name}
         patientWeightKg={plan.patient?.measurements[0]?.weightKg ?? null}
+        patientSex={plan.patient?.profile?.biologicalSex ?? null}
+        patientAgeYears={computeAgeYears(plan.patient?.dateOfBirth)}
+        patientAllergies={plan.patient?.profile?.allergies ?? null}
+        patientRestrictions={plan.patient?.profile?.restrictions ?? null}
+        substitutionGroups={substitutionGroups}
         templates={templates.map((t) => ({
           id: t.id,
           title: t.title,
@@ -87,6 +145,9 @@ export default async function PatientMealPlanBuilderPage({
         }
         initialPlan={{
           title: plan.title,
+          variantLabel: plan.variantLabel,
+          weekdays: plan.weekdays,
+          displayOrder: plan.displayOrder,
           notes: plan.notes,
           isTemplate: plan.isTemplate,
           isActive: plan.isActive,
@@ -106,8 +167,19 @@ export default async function PatientMealPlanBuilderPage({
             time: m.time,
             notes: m.notes,
             items: m.items.map((it) => ({
+              mode: it.mode,
               foodId: it.foodId,
               food: it.food,
+              substitutionGroupId: it.substitutionGroupId,
+              substitutionGroup: it.substitutionGroup
+                ? computeSubstitutionGroupPortionEstimate(it.substitutionGroup)
+                : null,
+              qualitativeText: it.qualitativeText,
+              estimatedKcal: it.estimatedKcal,
+              estimatedProteinG: it.estimatedProteinG,
+              estimatedCarbsG: it.estimatedCarbsG,
+              estimatedFatG: it.estimatedFatG,
+              estimatedFiberG: it.estimatedFiberG,
               measureId: it.measureId,
               measure: it.measure,
               quantity: it.quantity,

@@ -1,9 +1,10 @@
 import Link from "next/link";
-import { CalendarDays, Clock, CheckCircle2 } from "lucide-react";
+import { CalendarDays, Clock, CheckCircle2, Stethoscope } from "lucide-react";
 import { PatientShell } from "@/components/patient-shell";
-import { prisma, getAvailableSlots, formatBRL } from "@apnutri/db";
+import { prisma, getAvailableSlots, formatBRL, listActiveProfessionals } from "@apnutri/db";
 import { requirePatient } from "@/lib/session";
 import { getSettings } from "@/lib/settings";
+import { shouldShowProfessionalSelector } from "@/lib/rbac";
 import { bookAppointment, joinWaitlist } from "@/app/conta/actions";
 
 function parseDayPill(isoDate: string) {
@@ -23,20 +24,51 @@ function formatTimeOnly(date: Date) {
 export default async function AgendaPage({
   searchParams,
 }: {
-  searchParams: Promise<{ tipo?: string; dia?: string }>;
+  searchParams: Promise<{ tipo?: string; dia?: string; profissional?: string }>;
 }) {
-  await requirePatient();
+  const session = await requirePatient();
   const sp = await searchParams;
-  const [types, settings] = await Promise.all([
+  const [types, settings, activeProfessionals, patientProfile] = await Promise.all([
     prisma.appointmentType.findMany({ where: { active: true }, orderBy: { sortOrder: "asc" } }),
     getSettings(),
+    listActiveProfessionals(),
+    prisma.patientProfile.findUnique({
+      where: { userId: session.user.id },
+      select: { primaryNutritionistId: true },
+    }),
   ]);
   const pixEnabled = Boolean(settings.pix.enabled && settings.pix.key);
+  const showProfessionalSelector = shouldShowProfessionalSelector(activeProfessionals.length);
+  const selectedProfessional =
+    activeProfessionals.find((p) => p.id === sp.profissional) ||
+    activeProfessionals.find((p) => p.id === patientProfile?.primaryNutritionistId) ||
+    activeProfessionals[0] ||
+    null;
+
   const type = types.find((t) => t.id === sp.tipo) || types[0];
-  const slots = type ? await getAvailableSlots({ typeId: type.id, from: new Date(), days: 14 }) : [];
+  const slots = type
+    ? await getAvailableSlots({
+        typeId: type.id,
+        from: new Date(),
+        days: 14,
+        nutritionistId: selectedProfessional?.id ?? null,
+        includeUnassignedFallback: !showProfessionalSelector,
+      })
+    : [];
   const days = [...new Set(slots.map((s) => s.label.slice(0, 10)))];
   const day = sp.dia && days.includes(sp.dia) ? sp.dia : days[0];
   const daySlots = slots.filter((s) => s.label.startsWith(day || ""));
+
+  const buildHref = (params: { tipo?: string; dia?: string; profissional?: string }) => {
+    const q = new URLSearchParams();
+    if (params.tipo) q.set("tipo", params.tipo);
+    if (showProfessionalSelector && params.profissional) q.set("profissional", params.profissional);
+    if (params.dia) q.set("dia", params.dia);
+    const qs = q.toString();
+    return qs ? `/conta/agenda?${qs}` : "/conta/agenda";
+  };
+
+  let stepNum = 1;
 
   return (
     <PatientShell>
@@ -48,16 +80,54 @@ export default async function AgendaPage({
           </p>
         </div>
 
-        {/* Step 1: Consultation Type */}
+        {/* Optional Step: Professional Selector (shown ONLY when >= 2 active professionals) */}
+        {showProfessionalSelector && (
+          <section className="space-y-2.5">
+            <p className="text-xs font-bold uppercase tracking-wider text-[var(--muted)]">
+              {stepNum++}. Escolha o nutricionista
+            </p>
+            <div className="grid gap-2.5 sm:grid-cols-2">
+              {activeProfessionals.map((prof) => {
+                const selected = prof.id === selectedProfessional?.id;
+                return (
+                  <Link
+                    key={prof.id}
+                    href={buildHref({ tipo: type?.id, profissional: prof.id })}
+                    className={`card card-interactive flex items-center justify-between gap-3 p-4 ${
+                      selected
+                        ? "!border-[var(--brand)] !bg-[color-mix(in_oklab,var(--brand)_8%,var(--surface))] ring-1 ring-[var(--brand)]"
+                        : ""
+                    }`}
+                  >
+                    <div className="flex min-w-0 items-center gap-3">
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[color-mix(in_oklab,var(--brand)_14%,transparent)] text-[var(--brand)]">
+                        <Stethoscope className="h-4 w-4" />
+                      </span>
+                      <div className="min-w-0">
+                        <p className="truncate font-semibold text-sm text-[var(--ink)]">{prof.name}</p>
+                        <p className="truncate text-xs text-[var(--muted)]">Nutricionista</p>
+                      </div>
+                    </div>
+                    {selected && <CheckCircle2 className="h-5 w-5 shrink-0 text-[var(--brand)]" />}
+                  </Link>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        {/* Consultation Type */}
         <section className="space-y-2.5">
-          <p className="text-xs font-bold uppercase tracking-wider text-[var(--muted)]">1. Tipo de atendimento</p>
+          <p className="text-xs font-bold uppercase tracking-wider text-[var(--muted)]">
+            {stepNum++}. Tipo de atendimento
+          </p>
           <div className="grid gap-2.5 sm:grid-cols-2">
             {types.map((t) => {
               const selected = t.id === type?.id;
               return (
                 <Link
                   key={t.id}
-                  href={`/conta/agenda?tipo=${t.id}`}
+                  href={buildHref({ tipo: t.id, profissional: selectedProfessional?.id })}
                   className={`card card-interactive flex items-center justify-between gap-3 p-4 ${
                     selected
                       ? "!border-[var(--brand)] !bg-[color-mix(in_oklab,var(--brand)_8%,var(--surface))] ring-1 ring-[var(--brand)]"
@@ -80,20 +150,27 @@ export default async function AgendaPage({
         {days.length === 0 ? (
           <form action={joinWaitlist} className="card p-6 text-center space-y-3">
             <input type="hidden" name="typeId" value={type?.id || ""} />
+            {selectedProfessional && (
+              <input type="hidden" name="nutritionistId" value={selectedProfessional.id} />
+            )}
             <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[color-mix(in_oklab,var(--accent)_14%,transparent)] text-[var(--accent)]">
               <CalendarDays className="h-6 w-6" />
             </div>
             <h2 className="font-heading text-2xl">Sem vagas nos próximos 14 dias</h2>
             <p className="mx-auto max-w-sm text-sm text-[var(--muted)]">
-              Entre na lista de espera e avisaremos automaticamente assim que surgir um horário disponível.
+              Entre na lista de espera
+              {showProfessionalSelector && selectedProfessional ? ` com ${selectedProfessional.name}` : ""} e avisaremos
+              automaticamente assim que surgir um horário disponível.
             </p>
             <button className="btn btn-primary">Entrar na lista de espera</button>
           </form>
         ) : (
           <>
-            {/* Step 2: Day Selector */}
+            {/* Day Selector */}
             <section className="space-y-2.5">
-              <p className="text-xs font-bold uppercase tracking-wider text-[var(--muted)]">2. Escolha o dia</p>
+              <p className="text-xs font-bold uppercase tracking-wider text-[var(--muted)]">
+                {stepNum++}. Escolha o dia
+              </p>
               <div className="no-scrollbar flex gap-2 overflow-x-auto pb-1 snap-x snap-mandatory">
                 {days.map((d) => {
                   const pill = parseDayPill(d);
@@ -101,7 +178,7 @@ export default async function AgendaPage({
                   return (
                     <Link
                       key={d}
-                      href={`/conta/agenda?tipo=${type.id}&dia=${d}`}
+                      href={buildHref({ tipo: type.id, profissional: selectedProfessional?.id, dia: d })}
                       className={`snap-start flex min-w-[68px] shrink-0 flex-col items-center justify-center rounded-2xl border px-3 py-2.5 text-center transition active:scale-95 ${
                         selected
                           ? "border-[var(--brand)] bg-[var(--brand)] text-white shadow-sm"
@@ -121,10 +198,10 @@ export default async function AgendaPage({
               </div>
             </section>
 
-            {/* Step 3: Time Slots */}
+            {/* Time Slots */}
             <section className="space-y-2.5">
               <p className="text-xs font-bold uppercase tracking-wider text-[var(--muted)]">
-                3. Horários disponíveis ({daySlots.length})
+                {stepNum++}. Horários disponíveis ({daySlots.length})
               </p>
               {pixEnabled && type && type.priceCents > 0 && (
                 <p className="rounded-2xl border border-[color-mix(in_oklab,var(--brand)_22%,transparent)] bg-[color-mix(in_oklab,var(--brand)_7%,var(--surface))] px-4 py-2.5 text-xs text-[var(--ink)]">
@@ -135,6 +212,9 @@ export default async function AgendaPage({
                 {daySlots.map((s) => (
                   <form key={s.start.toISOString()} action={bookAppointment}>
                     <input type="hidden" name="typeId" value={type.id} />
+                    {selectedProfessional && (
+                      <input type="hidden" name="nutritionistId" value={selectedProfessional.id} />
+                    )}
                     <input type="hidden" name="start" value={s.start.toISOString()} />
                     <button
                       type="submit"

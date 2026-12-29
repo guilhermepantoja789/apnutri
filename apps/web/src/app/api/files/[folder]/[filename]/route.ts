@@ -5,7 +5,7 @@ import path from "path";
 import { Readable } from "stream";
 import { hashIp, prisma, verifyFileAccessToken } from "@apnutri/db";
 import { getAuthenticatedApiUser } from "@/lib/session";
-import { isStaffRole } from "@/lib/admin-labels";
+import { canAccessFileFolder, isSecretaryRole, isStaffRole } from "@/lib/rbac";
 import { uploadRoot } from "@/lib/uploads";
 import { getClientIp } from "@/lib/rate-limit";
 import {
@@ -134,6 +134,17 @@ async function patientOwnsFile(userId: string, folder: string, filename: string)
       select: { id: true },
     });
     return Boolean(m);
+  }
+  if (folder === "lab-exams") {
+    const exam = await prisma.labExamRecord.findFirst({
+      where: {
+        patientId: userId,
+        attachmentPath: { in: candidates },
+        OR: [{ releasedToPatient: true }, { uploadedByPatient: true }],
+      },
+      select: { id: true },
+    });
+    return Boolean(exam);
   }
   if (folder === "meals") {
     const f = await prisma.foodLogEntry.findFirst({
@@ -278,7 +289,32 @@ export async function GET(
     }
 
     const isStaff = isStaffRole(auth.user.role);
-    if (folder === "foods") {
+    const isSecretary = isSecretaryRole(auth.user.role);
+    if (isSecretary) {
+      if (!canAccessFileFolder(auth.user.role, folder)) {
+        return NextResponse.json(
+          { error: "Acesso restrito à equipe clínica" },
+          { status: 403 },
+        );
+      }
+      if (!NON_CLINICAL_AUDIT_EXEMPT_FOLDERS.has(folder)) {
+        void prisma.auditLog
+          .create({
+            data: {
+              userId: auth.user.id,
+              actorRole: auth.user.role,
+              ipHash: hashIp(getClientIp(req)),
+              userAgent: req.headers.get("user-agent")?.slice(0, 200) || null,
+              action: "file.download",
+              entity: "UploadFile",
+              entityId: `${folder}/${filename}`,
+            },
+          })
+          .catch((err) => {
+            console.error("[files] falha ao registrar AuditLog de download:", err);
+          });
+      }
+    } else if (folder === "foods") {
       // Catalog food thumbnails are shared non-PII assets readable by any authenticated user
     } else if (!isStaff) {
       const owns = await patientOwnsFile(auth.user.id, folder, filename);

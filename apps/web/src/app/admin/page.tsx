@@ -12,11 +12,14 @@ import {
   CheckCircle2,
   AlertTriangle,
   Stethoscope,
+  CalendarClock,
+  UserRound,
 } from "lucide-react";
 import { AdminShell } from "@/components/admin-shell";
 import { EmptyState, PageHeader, SectionCard, StatCard, StatusBadge } from "@/components/admin/ui";
 import { prisma, formatWhen } from "@apnutri/db";
-import { requireStaff } from "@/lib/session";
+import { requireReceptionAccess } from "@/lib/session";
+import { isSecretaryRole } from "@/lib/rbac";
 import { getSystemDiagnostics } from "@/lib/setup-diagnostics";
 import {
   APPOINTMENT_STATUS_META,
@@ -28,8 +31,9 @@ import {
 export const dynamic = "force-dynamic";
 
 export default async function AdminHome() {
-  const session = await requireStaff();
+  const session = await requireReceptionAccess();
   const isAdmin = session.role === "ADMIN";
+  const isSecretary = isSecretaryRole(session.role);
 
   const [
     upcoming,
@@ -56,10 +60,16 @@ export default async function AdminHome() {
     prisma.waitlistEntry.count({ where: { status: "ACTIVE" } }),
     prisma.user.count({ where: { role: "PATIENT", deletedAt: null } }),
     isAdmin ? prisma.user.count({ where: { deletedAt: null } }) : Promise.resolve(0),
-    prisma.directThread.aggregate({ _sum: { unreadByAdmin: true } }),
+    isSecretary
+      ? Promise.resolve({ _sum: { unreadByAdmin: 0 } })
+      : prisma.directThread.aggregate({ _sum: { unreadByAdmin: true } }),
     prisma.appointment.findMany({
       where: { start: { gte: new Date() }, status: { in: ["REQUESTED", "SCHEDULED", "CONFIRMED"] } },
-      include: { patient: true, type: true },
+      include: {
+        patient: { select: { id: true, name: true } },
+        nutritionist: { select: { id: true, name: true } },
+        type: true,
+      },
       orderBy: { start: "asc" },
       take: 6,
     }),
@@ -76,21 +86,30 @@ export default async function AdminHome() {
         { href: "/admin/pix", label: "Configurar Pix", sub: "Chave e QR Code EMV", icon: QrCode },
         { href: "/admin/feed", label: "Feed & Cardápio", sub: "Acervo de pratos e dicas", icon: Newspaper },
       ]
-    : [
-        { href: "/admin/agenda", label: "Abrir Agenda", sub: "Consultas e confirmações", icon: CalendarDays },
-        { href: "/admin/pacientes", label: "Prontuários", sub: "Medidas, metas e planos", icon: Stethoscope },
-        { href: "/admin/mensagens", label: "Mensagens 1:1", sub: "Responder pacientes", icon: MessageSquare },
-        { href: "/admin/feed", label: "Feed & Cardápio", sub: "Acervo de pratos e dicas", icon: Newspaper },
-      ];
+    : isSecretary
+      ? [
+          { href: "/admin/agenda", label: "Abrir Agenda", sub: "Agendar, remarcar e dar baixa Pix", icon: CalendarDays },
+          { href: "/admin/espera", label: "Lista de Espera", sub: "Gerenciar fila de vagas", icon: Clock3 },
+          { href: "/admin/pacientes", label: "Cadastro de Pacientes", sub: "Contatos e profissional", icon: UserRound },
+          { href: "/admin/disponibilidade", label: "Horários & Bloqueios", sub: "Faixas por profissional", icon: CalendarClock },
+        ]
+      : [
+          { href: "/admin/agenda", label: "Abrir Agenda", sub: "Consultas e confirmações", icon: CalendarDays },
+          { href: "/admin/pacientes", label: "Prontuários", sub: "Medidas, metas e planos", icon: Stethoscope },
+          { href: "/admin/mensagens", label: "Mensagens 1:1", sub: "Responder pacientes", icon: MessageSquare },
+          { href: "/admin/feed", label: "Feed & Cardápio", sub: "Acervo de pratos e dicas", icon: Newspaper },
+        ];
 
   return (
     <AdminShell>
       <PageHeader
-        title={isAdmin ? "Painel Administrativo" : "Painel Clínico"}
+        title={isAdmin ? "Painel Administrativo" : isSecretary ? "Painel de Recepção" : "Painel Clínico"}
         description={
           isAdmin
             ? "Visão geral da saúde da aplicação, gestão de usuários e operação diária da clínica."
-            : "Visão geral da agenda, pacientes, prontuários e mensagens da clínica."
+            : isSecretary
+              ? "Gestão operacional de agenda, confirmações, lista de espera, cadastros básicos e recebimentos Pix."
+              : "Visão geral da agenda, pacientes, prontuários e mensagens da clínica."
         }
         actions={
           isAdmin && diagnostics ? (
@@ -104,6 +123,11 @@ export default async function AdminHome() {
                 Novo usuário
               </Link>
             </>
+          ) : isSecretary ? (
+            <Link href="/admin/agenda" className="btn btn-primary btn-sm">
+              <CalendarDays className="h-4 w-4" />
+              Abrir Agenda
+            </Link>
           ) : (
             <Link href="/admin/pacientes" className="btn btn-primary btn-sm">
               <Stethoscope className="h-4 w-4" />
@@ -167,7 +191,7 @@ export default async function AdminHome() {
       )}
 
       {/* KPIs */}
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+      <div className={`grid gap-3 sm:grid-cols-2 ${isSecretary ? "lg:grid-cols-4" : "lg:grid-cols-5"}`}>
         {isAdmin ? (
           <StatCard
             label="Usuários ativos"
@@ -181,8 +205,8 @@ export default async function AdminHome() {
           <StatCard
             label="Pacientes ativos"
             value={patients}
-            hint="Com prontuário"
-            icon={<Stethoscope className="h-4 w-4" />}
+            hint={isSecretary ? "Cadastro básico" : "Com prontuário"}
+            icon={isSecretary ? <UserRound className="h-4 w-4" /> : <Stethoscope className="h-4 w-4" />}
             href="/admin/pacientes"
             tone="brand"
           />
@@ -202,13 +226,15 @@ export default async function AdminHome() {
           href="/admin/agenda?payment=pending"
           tone={pendingPix > 0 ? "warning" : "default"}
         />
-        <StatCard
-          label="Mensagens 1:1"
-          value={unreadMessages}
-          hint={unreadMessages > 0 ? "Não lidas" : "Inbox em dia"}
-          icon={<MessageSquare className="h-4 w-4" />}
-          href="/admin/mensagens"
-        />
+        {!isSecretary && (
+          <StatCard
+            label="Mensagens 1:1"
+            value={unreadMessages}
+            hint={unreadMessages > 0 ? "Não lidas" : "Inbox em dia"}
+            icon={<MessageSquare className="h-4 w-4" />}
+            href="/admin/mensagens"
+          />
+        )}
         <StatCard
           label="Lista de espera"
           value={wait}
@@ -236,7 +262,7 @@ export default async function AdminHome() {
               title="Nenhuma consulta futura agendada"
               description="Assim que os pacientes agendarem pelo site ou WhatsApp, as próximas consultas aparecerão aqui com status e confirmação de pagamento."
               action={{ label: "Configurar horários", href: "/admin/disponibilidade" }}
-              secondaryAction={{ label: "Ver tipos de consulta", href: "/admin/tipos" }}
+              secondaryAction={!isSecretary ? { label: "Ver tipos de consulta", href: "/admin/tipos" } : undefined}
             />
           ) : (
             <div className="divide-y divide-[color-mix(in_oklab,var(--ink)_7%,transparent)]">
@@ -251,14 +277,19 @@ export default async function AdminHome() {
                 return (
                   <div key={a.id} className="flex flex-wrap items-center justify-between gap-3 py-3.5 first:pt-0 last:pb-0">
                     <div>
-                      <Link
-                        href={`/admin/pacientes/${a.patientId}`}
-                        className="font-semibold text-sm text-[var(--ink)] hover:text-[var(--brand)] hover:underline"
-                      >
-                        {a.patient.name}
-                      </Link>
+                      {isSecretary ? (
+                        <p className="font-semibold text-sm text-[var(--ink)]">{a.patient.name}</p>
+                      ) : (
+                        <Link
+                          href={`/admin/pacientes/${a.patientId}`}
+                          className="font-semibold text-sm text-[var(--ink)] hover:text-[var(--brand)] hover:underline"
+                        >
+                          {a.patient.name}
+                        </Link>
+                      )}
                       <p className="text-xs text-[var(--muted)]">
                         {formatWhen(a.start)} · {a.type.name}
+                        {a.nutritionist ? ` · ${a.nutritionist.name}` : ""}
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5">

@@ -1,18 +1,22 @@
 import { cache } from "react";
 import { prisma } from "@apnutri/db";
-import { requireStaff } from "@/lib/session";
+import { requireReceptionAccess } from "@/lib/session";
 import { getSettings } from "@/lib/settings";
 import { getQuickSetupPendingCount } from "@/lib/setup-diagnostics";
 import { AdminNav } from "@/components/admin/admin-nav";
+import type { BackofficeRole } from "@/lib/rbac";
 
-const getAdminShellData = cache(async (userId: string, role: "ADMIN" | "NUTRITIONIST") => {
+const getAdminShellData = cache(async (userId: string, role: BackofficeRole) => {
+  const isSecretary = role === "SECRETARY";
   const [settings, user, unreadAgg, pendingPix, activeWaitlist, setupPending] = await Promise.all([
     getSettings(),
     prisma.user.findUnique({
       where: { id: userId },
       select: { name: true, email: true, twoFactorEnabled: true },
     }),
-    prisma.directThread.aggregate({ _sum: { unreadByAdmin: true } }).catch(() => ({ _sum: { unreadByAdmin: 0 } })),
+    isSecretary
+      ? Promise.resolve({ _sum: { unreadByAdmin: 0 } })
+      : prisma.directThread.aggregate({ _sum: { unreadByAdmin: true } }).catch(() => ({ _sum: { unreadByAdmin: 0 } })),
     prisma.appointment
       .count({
         where: {
@@ -32,14 +36,16 @@ const getAdminShellData = cache(async (userId: string, role: "ADMIN" | "NUTRITIO
     clinicName: settings.branding.clinicName || "Apnutri",
     logoUrl: settings.branding.logoUrl || "",
     user: {
-      name: user?.name || (role === "ADMIN" ? "Administrador" : "Nutricionista"),
+      name:
+        user?.name ||
+        (role === "ADMIN" ? "Administrador" : role === "SECRETARY" ? "Secretária" : "Nutricionista"),
       email: user?.email || "",
       role,
       twoFactorEnabled: Boolean(user?.twoFactorEnabled),
     },
     badges: {
       setupPending,
-      unreadMessages: unreadAgg._sum.unreadByAdmin || 0,
+      unreadMessages: isSecretary ? 0 : unreadAgg._sum.unreadByAdmin || 0,
       pendingPix,
       activeWaitlist,
     },
@@ -53,7 +59,7 @@ export async function AdminShell({
   children: React.ReactNode;
   allowWithout2fa?: boolean;
 }) {
-  const session = await requireStaff({ allowWithout2fa });
+  const session = await requireReceptionAccess({ allowWithout2fa });
   const data = await getAdminShellData(session.user.id, session.role);
 
   return (

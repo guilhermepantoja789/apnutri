@@ -19,14 +19,22 @@ import {
   ShoppingBag,
   Star,
   Ticket,
+  FlaskConical,
+  Pill,
 } from "lucide-react";
 import { PatientShell } from "@/components/patient-shell";
 import { EnablePush } from "@/components/enable-push";
 import { QuickHydrationCard } from "@/components/quick-hydration-card";
+import { DailyGoalsCheckIn, type DailyGoalCheckInItem } from "@/components/patient/daily-goals-checkin";
 import { FoodCollageStrip, MacroSplitBar, ProgressRing } from "@/components/visual-rings";
 import { OptimizedImage } from "@/components/optimized-image";
 import { requirePatient } from "@/lib/session";
-import { activeMealPlanWhere } from "@/lib/meal-plans";
+import {
+  getActiveMealPlans,
+  getPlanVariantDisplayName,
+  getWeekdayInTimezone,
+  selectActiveMealPlanForWeekday,
+} from "@/lib/meal-plans";
 import {
   buildDailyRecommendationMenu,
   getCurrentMealSlot,
@@ -34,7 +42,7 @@ import {
   type MealSlotKey,
 } from "@/lib/dish-feed";
 import { RECOMMENDATION_CATEGORY_MAP, type RecommendationCategoryKey } from "@/lib/vitrine";
-import { prisma, formatWhen } from "@apnutri/db";
+import { computeGoalStreak, getLocalDateParts, prisma, formatWhen } from "@apnutri/db";
 
 const FEED_KIND_META: Record<string, { label: string; badgeClass: string; Icon: typeof Sparkles }> = {
   DISH: { label: "Prato", badgeClass: "bg-emerald-50 text-emerald-800", Icon: UtensilsCrossed },
@@ -61,7 +69,7 @@ export default async function ContaHome() {
     currentUser,
     nextConfirmed,
     nextRequested,
-    plan,
+    activePlans,
     todayLogs,
     todayWater,
     latestPost,
@@ -69,10 +77,14 @@ export default async function ContaHome() {
     vitrineHighlights,
     thread,
     pendingPixCount,
+    labExamsCount,
+    labOrdersCount,
+    activePrescriptionsCount,
+    activeGoals,
   ] = await Promise.all([
       prisma.user.findUnique({
         where: { id: session.user.id },
-        select: { lgpdConsentAt: true },
+        select: { lgpdConsentAt: true, timezone: true },
       }),
       prisma.appointment.findFirst({
         where: {
@@ -92,23 +104,7 @@ export default async function ContaHome() {
         include: { type: true },
         orderBy: { start: "asc" },
       }),
-      prisma.mealPlan.findFirst({
-        where: activeMealPlanWhere(session.user.id),
-        include: {
-          meals: {
-            orderBy: { sortOrder: "asc" },
-            include: {
-              items: {
-                orderBy: { sortOrder: "asc" },
-                include: {
-                  food: { select: { id: true, name: true, imagePath: true, category: true } },
-                },
-              },
-            },
-          },
-        },
-        orderBy: [{ publishedAt: "desc" }, { updatedAt: "desc" }],
-      }),
+      getActiveMealPlans(session.user.id),
       prisma.foodLogEntry.findMany({
         where: { patientId: session.user.id, loggedAt: { gte: startOfDay } },
         include: {
@@ -170,8 +166,53 @@ export default async function ContaHome() {
           status: { not: "CANCELLED" },
         },
       }),
+      prisma.labExamRecord.count({
+        where: {
+          patientId: session.user.id,
+          releasedToPatient: true,
+        },
+      }),
+      prisma.labExamOrder.count({
+        where: { patientId: session.user.id },
+      }),
+      prisma.prescription.count({
+        where: { patientId: session.user.id, isActive: true },
+      }),
+      prisma.goal.findMany({
+        where: { patientId: session.user.id, status: "active" },
+        include: {
+          checkIns: {
+            where: { completed: true },
+            select: { date: true },
+            orderBy: { date: "desc" },
+            take: 180,
+          },
+        },
+        orderBy: { createdAt: "asc" },
+      }),
     ]);
 
+  const todayWeekday = getWeekdayInTimezone(now, currentUser?.timezone);
+  const todayYmd = getLocalDateParts(now, currentUser?.timezone).ymd;
+  const dailyGoals: DailyGoalCheckInItem[] = activeGoals.map((g) => {
+    const streak = computeGoalStreak(
+      g.checkIns.map((c) => c.date),
+      todayYmd,
+    );
+    return {
+      id: g.id,
+      title: g.title,
+      target: g.target,
+      frequency: g.frequency,
+      icon: g.icon,
+      completedToday: streak.completedToday,
+      currentStreak: streak.currentStreak,
+      longestStreak: streak.longestStreak,
+      last7DaysCount: streak.last7DaysCount,
+      last14DaysRate: streak.last14DaysRate,
+    };
+  });
+  const plan = selectActiveMealPlanForWeekday(activePlans, todayWeekday);
   const next = nextConfirmed || nextRequested;
 
   const kcalToday = Math.round(todayLogs.reduce((a, b) => a + b.energyKcal, 0));
@@ -220,6 +261,7 @@ export default async function ContaHome() {
     const items: Array<{ id: string; name: string; imagePath?: string | null; category?: string | null }> = [];
     for (const meal of plan.meals) {
       for (const it of meal.items) {
+        if (!it.food) continue;
         if (seen.has(it.food.id)) continue;
         seen.add(it.food.id);
         items.push({
@@ -364,6 +406,9 @@ export default async function ContaHome() {
 
           <QuickHydrationCard initialWaterMl={waterToday} goalMl={waterGoal} />
         </div>
+
+        {/* Interactive Daily Goals / Habits Check-in Widget */}
+        <DailyGoalsCheckIn initialGoals={dailyGoals} todayYmd={todayYmd} />
 
         {/* Today's Visual Plate Strip (shown whenever there are real food/plate photos today) */}
         {todayVisualMeals.length > 0 && (
@@ -578,7 +623,11 @@ export default async function ContaHome() {
                   <UtensilsCrossed className="h-5 w-5" />
                 </div>
                 <div className="min-w-0 flex-1">
-                  <p className="text-xs font-medium text-[var(--muted)]">Plano alimentar ativo</p>
+                  <p className="text-xs font-medium text-[var(--muted)]">
+                    {activePlans.length > 1 && plan
+                      ? `Plano de hoje · ${getPlanVariantDisplayName(plan)}`
+                      : "Plano alimentar ativo"}
+                  </p>
                   <p className="font-heading line-clamp-2 break-words text-lg leading-snug text-[var(--ink)]">
                     {plan?.title || "Ainda não publicado"}
                   </p>
@@ -641,6 +690,53 @@ export default async function ContaHome() {
               </Link>
             </div>
           </div>
+        </div>
+
+        {/* Prescriptions & Lab Exams Quick Entry Cards */}
+        <div className="grid gap-3 md:grid-cols-2">
+          <Link
+            href="/conta/prescricoes"
+            className="card card-interactive group flex items-center justify-between gap-3 p-4 sm:px-5"
+          >
+            <div className="flex min-w-0 items-center gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-violet-50 text-violet-700">
+                <Pill className="h-5 w-5" />
+              </div>
+              <div className="min-w-0">
+                <p className="font-heading text-base leading-snug text-[var(--ink)]">
+                  Minhas Prescrições / Suplementos
+                </p>
+                <p className="truncate text-xs text-[var(--muted)]">
+                  {activePrescriptionsCount > 0
+                    ? `${activePrescriptionsCount} receituário(s) ativo(s) · posologia por horário e PDF`
+                    : "Suplementos, manipulados e receituário digital em PDF"}
+                </p>
+              </div>
+            </div>
+            <ChevronRight className="h-5 w-5 shrink-0 text-[var(--muted)] transition group-hover:translate-x-0.5" />
+          </Link>
+
+          <Link
+            href="/conta/exames"
+            className="card card-interactive group flex items-center justify-between gap-3 p-4 sm:px-5"
+          >
+            <div className="flex min-w-0 items-center gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-teal-50 text-teal-700">
+                <FlaskConical className="h-5 w-5" />
+              </div>
+              <div className="min-w-0">
+                <p className="font-heading text-base leading-snug text-[var(--ink)]">
+                  Exames Laboratoriais
+                </p>
+                <p className="truncate text-xs text-[var(--muted)]">
+                  {labOrdersCount > 0 || labExamsCount > 0
+                    ? `${labOrdersCount} pedido(s) em PDF · ${labExamsCount} exame(s) liberado(s)`
+                    : "Pedidos de exames em PDF, resultados e envio de laudos"}
+                </p>
+              </div>
+            </div>
+            <ChevronRight className="h-5 w-5 shrink-0 text-[var(--muted)] transition group-hover:translate-x-0.5" />
+          </Link>
         </div>
 
         {/* Clinic Feed Highlight (showcasing real coverPath when available) */}
