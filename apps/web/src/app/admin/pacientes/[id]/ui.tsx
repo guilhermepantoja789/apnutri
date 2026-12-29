@@ -9,12 +9,15 @@ import {
   BookmarkPlus,
   Calculator,
   Calendar,
+  CalendarDays,
   CheckCircle2,
   Copy,
+  Layers,
   MessageCircle,
   PauseCircle,
   Pencil,
   Plus,
+  SlidersHorizontal,
   StickyNote,
   Target,
   Trash2,
@@ -58,11 +61,25 @@ import {
   type PrescriptionTemplateDto,
 } from "@/components/admin/patient-prescriptions";
 import type { VitrineQuickPickItem } from "@/components/admin/prescription-item-editor";
-import { getMealPlanStatus, sortPatientMealPlans } from "@/lib/meal-plan-utils";
+import {
+  formatWeekdaysLabel,
+  getComplementaryWeekdays,
+  getMealPlanStatus,
+  getPlanVariantDisplayName,
+  normalizeWeekdays,
+  selectActiveMealPlanForWeekday,
+  sortPatientMealPlans,
+  suggestCloneVariantLabel,
+  VARIANT_LABEL_PRESETS,
+  WEEKDAY_OPTIONS,
+} from "@/lib/meal-plan-utils";
 
 export interface PatientMealPlanSummary {
   id: string;
   title: string;
+  variantLabel: string | null;
+  weekdays: number[];
+  displayOrder: number;
   isActive: boolean;
   published: boolean;
   publishedAt: string | null;
@@ -194,6 +211,15 @@ export function PatientChartClient({ data }: { data: PatientChartData }) {
   const [deleteTarget, setDeleteTarget] = useState<PatientMealPlanSummary | null>(null);
   const [renameTarget, setRenameTarget] = useState<PatientMealPlanSummary | null>(null);
   const [renameValue, setRenameValue] = useState("");
+  const [variantTarget, setVariantTarget] = useState<PatientMealPlanSummary | null>(null);
+  const [variantLabelInput, setVariantLabelInput] = useState("");
+  const [variantWeekdaysInput, setVariantWeekdaysInput] = useState<number[]>([]);
+  const [variantOrderInput, setVariantOrderInput] = useState(0);
+  const [cloneTarget, setCloneTarget] = useState<PatientMealPlanSummary | null>(null);
+  const [cloneTitleInput, setCloneTitleInput] = useState("");
+  const [cloneLabelInput, setCloneLabelInput] = useState("");
+  const [cloneWeekdaysInput, setCloneWeekdaysInput] = useState<number[]>([]);
+  const [cloneActivateInput, setCloneActivateInput] = useState(true);
 
   const [profileOpen, setProfileOpen] = useState(false);
   const [newPlanOpen, setNewPlanOpen] = useState(false);
@@ -212,13 +238,40 @@ export function PatientChartClient({ data }: { data: PatientChartData }) {
     return () => clearTimeout(t);
   }, [planFeedback]);
 
-  const activePlan = mealPlans.find((p) => p.isActive && p.published) || null;
+  const activePlans = mealPlans.filter((p) => p.isActive && p.published);
+  const primaryActivePlan = activePlans[0] || null;
   const draftPlansCount = mealPlans.filter((p) => getMealPlanStatus(p) === "draft").length;
   const historyPlansCount = mealPlans.filter((p) => getMealPlanStatus(p) === "history").length;
   const filteredMealPlans = mealPlans.filter((p) => {
     if (planFilter === "all") return true;
     return getMealPlanStatus(p) === planFilter;
   });
+
+  function toggleWeekdayInList(list: number[], day: number): number[] {
+    return list.includes(day) ? list.filter((d) => d !== day) : [...list, day].sort((a, b) => a - b);
+  }
+
+  function openVariantConfig(plan: PatientMealPlanSummary) {
+    setVariantTarget(plan);
+    setVariantLabelInput(plan.variantLabel || "");
+    setVariantWeekdaysInput(normalizeWeekdays(plan.weekdays));
+    setVariantOrderInput(plan.displayOrder ?? 0);
+  }
+
+  function openCloneAsVariant(plan: PatientMealPlanSummary) {
+    const suggestedLabel = suggestCloneVariantLabel(plan.variantLabel || plan.title);
+    const complementaryDays = getComplementaryWeekdays(plan.weekdays);
+    const baseTitle = plan.variantLabel
+      ? plan.title
+          .replace(new RegExp(`\\s*[—–-]\\s*${plan.variantLabel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i"), "")
+          .trim() || plan.title
+      : plan.title;
+    setCloneTarget(plan);
+    setCloneLabelInput(suggestedLabel);
+    setCloneTitleInput(`${baseTitle} — ${suggestedLabel}`);
+    setCloneWeekdaysInput(complementaryDays);
+    setCloneActivateInput(plan.isActive);
+  }
 
   async function handleActivatePlan(plan: PatientMealPlanSummary) {
     setPlanBusyId(plan.id);
@@ -248,11 +301,102 @@ export function PatientChartClient({ data }: { data: PatientChartData }) {
                   updatedAt: nowIso,
                   updatedAtLabel: todayLabel,
                 }
-              : { ...p, isActive: false },
+              : p,
           ),
         ),
       );
-      setPlanFeedback({ tone: "ok", text: `"${plan.title}" agora é o plano alimentar ativo do paciente.` });
+      setPlanFeedback({
+        tone: "ok",
+        text: `"${plan.title}" está ativo no app do paciente (outros planos ativos foram preservados).`,
+      });
+      router.refresh();
+    } finally {
+      setPlanBusyId(null);
+    }
+  }
+
+  async function handleSaveVariantConfig() {
+    if (!variantTarget) return;
+    setPlanBusyId(variantTarget.id);
+    try {
+      const res = await fetch(`/api/meal-plans/${variantTarget.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "update_variant",
+          variantLabel: variantLabelInput.trim() || null,
+          weekdays: variantWeekdaysInput,
+          displayOrder: Math.max(0, Math.min(99, Math.trunc(Number(variantOrderInput) || 0))),
+        }),
+      });
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setPlanFeedback({ tone: "err", text: payload.error || "Erro ao configurar variação." });
+        return;
+      }
+      const updatedLabel = variantLabelInput.trim() || null;
+      const updatedDays = normalizeWeekdays(variantWeekdaysInput);
+      const updatedOrder = Math.max(0, Math.min(99, Math.trunc(Number(variantOrderInput) || 0)));
+      setMealPlans((prev) =>
+        sortPatientMealPlans(
+          prev.map((p) =>
+            p.id === variantTarget.id
+              ? { ...p, variantLabel: updatedLabel, weekdays: updatedDays, displayOrder: updatedOrder }
+              : p,
+          ),
+        ),
+      );
+      setPlanFeedback({ tone: "ok", text: `Configuração de rotina salva para "${variantTarget.title}".` });
+      setVariantTarget(null);
+      router.refresh();
+    } finally {
+      setPlanBusyId(null);
+    }
+  }
+
+  async function handleCloneAsVariant() {
+    if (!cloneTarget) return;
+    setPlanBusyId(cloneTarget.id);
+    try {
+      const res = await fetch(`/api/meal-plans/${cloneTarget.id}/clone-variant`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: cloneTitleInput.trim() || undefined,
+          variantLabel: cloneLabelInput.trim() || null,
+          weekdays: cloneWeekdaysInput,
+          displayOrder: Math.min(99, (cloneTarget.displayOrder ?? 0) + 1),
+          activate: cloneActivateInput,
+        }),
+      });
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok || !payload.plan) {
+        setPlanFeedback({ tone: "err", text: payload.error || "Erro ao clonar variação." });
+        return;
+      }
+      const nowIso = new Date().toISOString();
+      const todayLabel = new Date().toLocaleDateString("pt-BR");
+      const cloned: PatientMealPlanSummary = {
+        ...cloneTarget,
+        id: payload.plan.id,
+        title: payload.plan.title,
+        variantLabel: payload.plan.variantLabel ?? null,
+        weekdays: Array.isArray(payload.plan.weekdays) ? payload.plan.weekdays : [],
+        displayOrder: payload.plan.displayOrder ?? cloneTarget.displayOrder + 1,
+        isActive: Boolean(payload.plan.isActive),
+        published: Boolean(payload.plan.publishedAt),
+        publishedAt: payload.plan.publishedAt ? new Date(payload.plan.publishedAt).toISOString() : null,
+        publishedAtLabel: payload.plan.publishedAt ? todayLabel : null,
+        sentWhatsappAtLabel: null,
+        updatedAt: nowIso,
+        updatedAtLabel: todayLabel,
+      };
+      setMealPlans((prev) => sortPatientMealPlans([cloned, ...prev]));
+      setCloneTarget(null);
+      setPlanFeedback({
+        tone: "ok",
+        text: `Variação "${cloned.title}" criada${cloned.isActive ? " e ativada" : " em rascunho"}!`,
+      });
       router.refresh();
     } finally {
       setPlanBusyId(null);
@@ -542,9 +686,16 @@ export function PatientChartClient({ data }: { data: PatientChartData }) {
           )}
         </div>
         <div className="card p-4">
-          <p className="text-xs text-[var(--muted)]">Plano ativo</p>
-          <p className="font-heading mt-1 truncate text-xl leading-snug sm:text-2xl" title={activePlan?.title}>
-            {activePlan ? activePlan.title : "Nenhum"}
+          <p className="text-xs text-[var(--muted)]">{activePlans.length > 1 ? "Planos ativos" : "Plano ativo"}</p>
+          <p
+            className="font-heading mt-1 truncate text-xl leading-snug sm:text-2xl"
+            title={activePlans.map((p) => getPlanVariantDisplayName(p)).join(" · ")}
+          >
+            {activePlans.length === 0
+              ? "Nenhum"
+              : activePlans.length === 1
+                ? primaryActivePlan?.title
+                : `${activePlans.length} variações ativas`}
           </p>
           <p className="text-[11px] text-[var(--muted)]">
             {mealPlans.length} plano(s) no total
@@ -624,10 +775,10 @@ export function PatientChartClient({ data }: { data: PatientChartData }) {
               <p className="text-sm text-[var(--muted)]">Nenhum plano alimentar ainda.</p>
             ) : (
               <div className="space-y-2">
-                {!activePlan && (
+                {activePlans.length === 0 && (
                   <div className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50/75 px-3 py-2 text-xs text-amber-900">
                     <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-                    <span>Nenhum plano ativo no app do paciente. Ative um plano abaixo.</span>
+                    <span>Nenhum plano ativo no app do paciente. Ative um ou mais planos abaixo.</span>
                   </div>
                 )}
                 {mealPlans.slice(0, 4).map((p) => {
@@ -645,6 +796,11 @@ export function PatientChartClient({ data }: { data: PatientChartData }) {
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <p className="truncate font-semibold">{p.title}</p>
+                          {p.variantLabel && (
+                            <span className="rounded-full bg-[color-mix(in_oklab,var(--brand)_12%,transparent)] px-2 py-0.5 text-[10px] font-bold text-[var(--brand)]">
+                              {p.variantLabel}
+                            </span>
+                          )}
                           <span
                             className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
                               st === "active"
@@ -658,6 +814,7 @@ export function PatientChartClient({ data }: { data: PatientChartData }) {
                           </span>
                         </div>
                         <p className="text-xs text-[var(--muted)]">
+                          {p.weekdays.length > 0 ? `${formatWeekdaysLabel(p.weekdays)} · ` : ""}
                           {p.mealsCount} refeições
                           {p.targetKcal ? ` · ${Math.round(p.targetKcal)} kcal` : ""} · {p.updatedAtLabel}
                         </p>
@@ -771,56 +928,117 @@ export function PatientChartClient({ data }: { data: PatientChartData }) {
       {/* TAB: PLANOS */}
       {tab === "planos" && (
         <div className="space-y-4">
-          {/* Active Plan Banner */}
-          {activePlan ? (
-            <div className="card border-emerald-200/90 bg-gradient-to-br from-emerald-50/60 via-white to-white p-5">
+          {/* Active Plans Routine Banner */}
+          {activePlans.length > 0 ? (
+            <div className="card border-emerald-200/90 bg-gradient-to-br from-emerald-50/60 via-white to-white p-5 space-y-4">
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div className="min-w-0 space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-2.5 py-0.5 text-[11px] font-bold text-white">
                       <CheckCircle2 className="h-3 w-3" />
-                      Plano ativo no app do paciente
+                      {activePlans.length === 1
+                        ? "Plano ativo no app do paciente"
+                        : `${activePlans.length} variações ativas simultaneamente`}
                     </span>
-                    {activePlan.sentWhatsappAtLabel && (
-                      <span className="rounded-full bg-white px-2 py-0.5 text-[11px] font-medium text-[var(--muted)] border border-[color-mix(in_oklab,var(--ink)_10%,transparent)]">
-                        WhatsApp em {activePlan.sentWhatsappAtLabel}
-                      </span>
-                    )}
                   </div>
-                  <h3 className="font-heading text-2xl text-[var(--ink)]">{activePlan.title}</h3>
-                  <p className="text-xs text-[var(--muted)]">
-                    {activePlan.mealsCount} refeição(ões) · {activePlan.itemsCount} alimento(s)
-                    {activePlan.targetKcal ? ` · Meta ${Math.round(activePlan.targetKcal)} kcal` : ""}
-                    {activePlan.targetProteinG != null && activePlan.targetCarbsG != null && activePlan.targetFatG != null
-                      ? ` (P ${Math.round(activePlan.targetProteinG)}g · C ${Math.round(activePlan.targetCarbsG)}g · G ${Math.round(activePlan.targetFatG)}g)`
-                      : ""}
-                    {activePlan.publishedAtLabel ? ` · Publicado em ${activePlan.publishedAtLabel}` : ""}
-                  </p>
+                  <h3 className="font-heading text-2xl text-[var(--ink)]">
+                    {activePlans.length === 1
+                      ? activePlans[0].title
+                      : activePlans.map((p) => getPlanVariantDisplayName(p)).join(" · ")}
+                  </h3>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  <Link
-                    href={`/admin/pacientes/${patient.id}/planos/${activePlan.id}`}
-                    className="btn btn-primary btn-sm"
-                  >
-                    <UtensilsCrossed className="h-3.5 w-3.5" />
-                    Abrir Construtor
-                  </Link>
-                  <PdfActionButton
-                    href={`/api/meal-plans/${activePlan.id}/pdf`}
-                    shareTitle={activePlan.title}
-                    className="btn btn-outline btn-sm"
-                  />
-                  <button
-                    type="button"
-                    disabled={planBusyId === activePlan.id}
-                    onClick={() => handleDeactivatePlan(activePlan)}
-                    className="btn btn-outline btn-sm"
-                  >
-                    <PauseCircle className="h-3.5 w-3.5" />
-                    Desativar
-                  </button>
+                  {activePlans.length > 1 ? (
+                    <PdfActionButton
+                      href={`/api/meal-plans/consolidated/pdf?patientId=${patient.id}`}
+                      shareTitle={`Planejamento consolidado — ${patient.name}`}
+                      label="PDF consolidado"
+                      className="btn btn-primary btn-sm"
+                    />
+                  ) : (
+                    <>
+                      <Link
+                        href={`/admin/pacientes/${patient.id}/planos/${activePlans[0].id}`}
+                        className="btn btn-primary btn-sm"
+                      >
+                        <UtensilsCrossed className="h-3.5 w-3.5" />
+                        Abrir Construtor
+                      </Link>
+                      <PdfActionButton
+                        href={`/api/meal-plans/${activePlans[0].id}/pdf`}
+                        shareTitle={activePlans[0].title}
+                        className="btn btn-outline btn-sm"
+                      />
+                    </>
+                  )}
                 </div>
+              </div>
+
+              {/* Weekly coverage bar when multiple active plans exist or weekdays are configured */}
+              {(activePlans.length > 1 || activePlans.some((p) => p.weekdays.length > 0)) && (
+                <div className="grid grid-cols-7 gap-1.5 rounded-2xl border border-emerald-200/70 bg-white/90 p-2.5">
+                  {WEEKDAY_OPTIONS.map((wd) => {
+                    const matched = selectActiveMealPlanForWeekday(activePlans, wd.value);
+                    return (
+                      <div
+                        key={wd.value}
+                        className="flex flex-col items-center rounded-xl bg-[var(--paper)]/70 px-1.5 py-1.5 text-center"
+                        title={matched ? `${wd.label}: ${getPlanVariantDisplayName(matched)}` : wd.label}
+                      >
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--muted)]">
+                          {wd.short}
+                        </span>
+                        <span className="mt-0.5 line-clamp-1 w-full text-[11px] font-semibold text-[var(--brand)]">
+                          {matched ? getPlanVariantDisplayName(matched) : "—"}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              <div className="grid gap-2 sm:grid-cols-2">
+                {activePlans.map((ap) => (
+                  <div
+                    key={ap.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200/80 bg-white px-3.5 py-2.5 text-xs"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-semibold text-[var(--ink)]">{ap.title}</span>
+                        {ap.variantLabel && (
+                          <span className="rounded-full bg-[color-mix(in_oklab,var(--brand)_12%,transparent)] px-2 py-0.5 text-[10px] font-bold text-[var(--brand)]">
+                            {ap.variantLabel}
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-0.5 text-[11px] text-[var(--muted)]">
+                        {formatWeekdaysLabel(ap.weekdays)}
+                        {ap.targetKcal ? ` · ${Math.round(ap.targetKcal)} kcal` : ""}
+                        {ap.targetProteinG != null && ap.targetCarbsG != null && ap.targetFatG != null
+                          ? ` (P${Math.round(ap.targetProteinG)} C${Math.round(ap.targetCarbsG)} G${Math.round(ap.targetFatG)})`
+                          : ""}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <Link
+                        href={`/admin/pacientes/${patient.id}/planos/${ap.id}`}
+                        className="btn btn-outline btn-sm !min-h-[30px] !px-2.5 !text-[11px]"
+                      >
+                        Editar
+                      </Link>
+                      <button
+                        type="button"
+                        disabled={planBusyId === ap.id}
+                        onClick={() => handleDeactivatePlan(ap)}
+                        className="btn btn-ghost btn-sm !min-h-[30px] !px-2.5 !text-[11px]"
+                      >
+                        Desativar
+                      </button>
+                    </div>
+                  </div>
+                ))}
               </div>
             </div>
           ) : (
@@ -830,8 +1048,8 @@ export function PatientChartClient({ data }: { data: PatientChartData }) {
                 <div>
                   <p className="font-semibold">Nenhum plano alimentar ativo no momento</p>
                   <p className="text-xs text-amber-900/80">
-                    O paciente não verá um cardápio no aplicativo até que você clique em <strong>Definir como ativo</strong>{" "}
-                    em um dos planos abaixo ou crie um novo plano.
+                    O paciente não verá um cardápio no aplicativo até que você clique em <strong>Ativar</strong> em um
+                    ou mais planos abaixo ou crie um novo plano.
                   </p>
                 </div>
               </div>
@@ -848,7 +1066,8 @@ export function PatientChartClient({ data }: { data: PatientChartData }) {
               <div>
                 <h2 className="font-heading text-2xl">Todos os planos ({mealPlans.length})</h2>
                 <p className="text-xs text-[var(--muted)]">
-                  Apenas um plano fica ativo por vez no app do paciente. Os demais permanecem salvos como rascunho ou histórico.
+                  Você pode manter múltiplos planos ativos simultaneamente (ex.: Dia de Treino + Dia de Descanso) com
+                  dias da semana configurados e lista de compras semanal ponderada automaticamente.
                 </p>
               </div>
               <button type="button" onClick={() => setNewPlanOpen(true)} className="btn btn-primary btn-sm">
@@ -862,7 +1081,7 @@ export function PatientChartClient({ data }: { data: PatientChartData }) {
                 {(
                   [
                     ["all", `Todos (${mealPlans.length})`],
-                    ["active", `Ativo (${activePlan ? 1 : 0})`],
+                    ["active", `Ativos (${activePlans.length})`],
                     ["draft", `Rascunhos (${draftPlansCount})`],
                     ["history", `Histórico (${historyPlansCount})`],
                   ] as const
@@ -911,6 +1130,12 @@ export function PatientChartClient({ data }: { data: PatientChartData }) {
                         <div className="min-w-0 space-y-1">
                           <div className="flex flex-wrap items-center gap-2">
                             <p className="font-semibold text-[var(--ink)]">{p.title}</p>
+                            {p.variantLabel && (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-[color-mix(in_oklab,var(--brand)_12%,transparent)] px-2.5 py-0.5 text-[10px] font-bold text-[var(--brand)]">
+                                <Layers className="h-3 w-3" />
+                                {p.variantLabel}
+                              </span>
+                            )}
                             <span
                               className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${
                                 st === "active"
@@ -923,6 +1148,12 @@ export function PatientChartClient({ data }: { data: PatientChartData }) {
                               {st === "active" && <CheckCircle2 className="h-3 w-3" />}
                               {st === "active" ? "Ativo" : st === "history" ? "Histórico" : "Rascunho"}
                             </span>
+                            {p.weekdays.length > 0 && (
+                              <span className="inline-flex items-center gap-1 rounded-full border border-[color-mix(in_oklab,var(--ink)_10%,transparent)] bg-white px-2 py-0.5 text-[10px] font-semibold text-[var(--ink)]">
+                                <CalendarDays className="h-3 w-3 text-[var(--accent)]" />
+                                {formatWeekdaysLabel(p.weekdays)}
+                              </span>
+                            )}
                             {p.sentWhatsappAtLabel && (
                               <span className="rounded-full bg-[var(--paper)] px-2 py-0.5 text-[10px] font-medium text-[var(--muted)]">
                                 Enviado em {p.sentWhatsappAtLabel}
@@ -945,7 +1176,7 @@ export function PatientChartClient({ data }: { data: PatientChartData }) {
                               className="btn btn-sm border border-emerald-300 bg-emerald-600 text-white hover:bg-emerald-700"
                             >
                               <CheckCircle2 className="h-3.5 w-3.5" />
-                              {isBusy ? "Ativando…" : "Definir como ativo"}
+                              {isBusy ? "Ativando…" : "Ativar"}
                             </button>
                           ) : (
                             <button
@@ -966,6 +1197,24 @@ export function PatientChartClient({ data }: { data: PatientChartData }) {
                       </div>
 
                       <div className="flex flex-wrap items-center gap-1.5 border-t border-[color-mix(in_oklab,var(--ink)_6%,transparent)] pt-2.5">
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => openVariantConfig(p)}
+                          className="btn btn-outline btn-sm !min-h-[32px] !px-3 !text-xs"
+                        >
+                          <SlidersHorizontal className="h-3.5 w-3.5" />
+                          Rotina / Dias
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => openCloneAsVariant(p)}
+                          className="btn btn-outline btn-sm !min-h-[32px] !px-3 !text-xs text-[var(--brand)] hover:border-[var(--brand)]"
+                        >
+                          <Layers className="h-3.5 w-3.5" />
+                          Clonar como variação
+                        </button>
                         <PdfActionButton
                           href={`/api/meal-plans/${p.id}/pdf`}
                           shareTitle={p.title}
@@ -1398,6 +1647,22 @@ export function PatientChartClient({ data }: { data: PatientChartData }) {
           <FormField label="Título do plano" required>
             <input className="input" name="title" defaultValue="Plano alimentar" required />
           </FormField>
+          <FormField label="Rótulo da variação (opcional)" hint="Ex.: Dia de Treino, Dia de Descanso, Fim de Semana.">
+            <input className="input" name="variantLabel" placeholder="Ex.: Dia de Treino" maxLength={60} />
+          </FormField>
+          <FormField label="Dias da semana (opcional)" hint="Deixe desmarcado se valer para todos os dias.">
+            <div className="flex flex-wrap gap-1.5">
+              {WEEKDAY_OPTIONS.map((wd) => (
+                <label
+                  key={wd.value}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[color-mix(in_oklab,var(--ink)_12%,transparent)] bg-[var(--paper)]/70 px-3 py-1.5 text-xs font-semibold text-[var(--ink)] has-[:checked]:border-[var(--brand)] has-[:checked]:bg-[var(--brand)] has-[:checked]:text-white"
+                >
+                  <input type="checkbox" name="weekdays" value={wd.value} className="sr-only" />
+                  <span>{wd.short}</span>
+                </label>
+              ))}
+            </div>
+          </FormField>
           {data.templates.length > 0 && (
             <FormField label="Partir de um template" hint="Opcional — você pode editar tudo depois.">
               <select className="input" name="templateId" defaultValue="">
@@ -1726,6 +1991,215 @@ export function PatientChartClient({ data }: { data: PatientChartData }) {
             </button>
           </div>
         </form>
+      </ResponsiveDialog>
+
+      {/* MODAL: Configurar Variação & Dias da Semana */}
+      <ResponsiveDialog
+        open={Boolean(variantTarget)}
+        onClose={() => !planBusyId && setVariantTarget(null)}
+        size="md"
+        title="Configurar variação e dias da semana"
+        description={
+          variantTarget
+            ? `Defina o rótulo de rotina e os dias em que "${variantTarget.title}" entra automaticamente no app.`
+            : undefined
+        }
+        footer={
+          <>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              disabled={Boolean(planBusyId)}
+              onClick={() => setVariantTarget(null)}
+            >
+              Cancelar
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              disabled={Boolean(planBusyId)}
+              onClick={handleSaveVariantConfig}
+            >
+              Salvar configuração
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-4">
+          <FormField label="Rótulo da variação" hint="Aparece nas abas do paciente e na lista de compras ponderada.">
+            <input
+              className="input"
+              value={variantLabelInput}
+              onChange={(e) => setVariantLabelInput(e.target.value)}
+              placeholder="Ex.: Dia de Treino"
+              maxLength={60}
+            />
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {VARIANT_LABEL_PRESETS.map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => setVariantLabelInput(preset)}
+                  className="rounded-full bg-[var(--paper)] px-2.5 py-1 text-[11px] font-semibold text-[var(--muted)] hover:text-[var(--ink)]"
+                >
+                  {preset}
+                </button>
+              ))}
+            </div>
+          </FormField>
+          <FormField label="Dias da semana" hint="Deixe vazio para aplicar em todos os dias sem variação específica.">
+            <div className="flex flex-wrap gap-1.5">
+              {WEEKDAY_OPTIONS.map((wd) => {
+                const selected = variantWeekdaysInput.includes(wd.value);
+                return (
+                  <button
+                    key={wd.value}
+                    type="button"
+                    onClick={() => setVariantWeekdaysInput((prev) => toggleWeekdayInList(prev, wd.value))}
+                    className={`rounded-full border px-3 py-1.5 text-xs font-semibold transition ${
+                      selected
+                        ? "border-[var(--brand)] bg-[var(--brand)] text-white"
+                        : "border-[color-mix(in_oklab,var(--ink)_12%,transparent)] bg-[var(--paper)]/70 text-[var(--ink)]"
+                    }`}
+                  >
+                    {wd.short}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="mt-2 flex flex-wrap gap-1.5 text-[11px]">
+              <button
+                type="button"
+                onClick={() => setVariantWeekdaysInput([1, 2, 3, 4, 5])}
+                className="text-[var(--brand)] hover:underline"
+              >
+                Seg a Sex
+              </button>
+              <span>·</span>
+              <button
+                type="button"
+                onClick={() => setVariantWeekdaysInput([0, 6])}
+                className="text-[var(--brand)] hover:underline"
+              >
+                Sáb e Dom
+              </button>
+              <span>·</span>
+              <button
+                type="button"
+                onClick={() => setVariantWeekdaysInput([])}
+                className="text-[var(--muted)] hover:underline"
+              >
+                Limpar (todos)
+              </button>
+            </div>
+          </FormField>
+          <FormField label="Ordem de exibição" hint="Menor número aparece primeiro nas abas e vence empates.">
+            <input
+              type="number"
+              min={0}
+              max={99}
+              className="input w-28"
+              value={variantOrderInput}
+              onChange={(e) => setVariantOrderInput(Number(e.target.value) || 0)}
+            />
+          </FormField>
+        </div>
+      </ResponsiveDialog>
+
+      {/* MODAL: Clonar como Variação */}
+      <ResponsiveDialog
+        open={Boolean(cloneTarget)}
+        onClose={() => !planBusyId && setCloneTarget(null)}
+        size="md"
+        title="Clonar plano como nova variação"
+        description={
+          cloneTarget
+            ? `Duplica todas as refeições, itens, substituições e metas de "${cloneTarget.title}" com os dias complementares.`
+            : undefined
+        }
+        footer={
+          <>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              disabled={Boolean(planBusyId)}
+              onClick={() => setCloneTarget(null)}
+            >
+              Cancelar
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              disabled={Boolean(planBusyId)}
+              onClick={handleCloneAsVariant}
+            >
+              <Layers className="h-3.5 w-3.5" />
+              {planBusyId ? "Clonando…" : "Criar variação"}
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-4">
+          <FormField label="Rótulo da nova variação">
+            <input
+              className="input"
+              value={cloneLabelInput}
+              onChange={(e) => setCloneLabelInput(e.target.value)}
+              placeholder="Ex.: Dia de Descanso"
+              maxLength={60}
+            />
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {VARIANT_LABEL_PRESETS.map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => setCloneLabelInput(preset)}
+                  className="rounded-full bg-[var(--paper)] px-2.5 py-1 text-[11px] font-semibold text-[var(--muted)] hover:text-[var(--ink)]"
+                >
+                  {preset}
+                </button>
+              ))}
+            </div>
+          </FormField>
+          <FormField label="Título do novo plano">
+            <input
+              className="input"
+              value={cloneTitleInput}
+              onChange={(e) => setCloneTitleInput(e.target.value)}
+              maxLength={140}
+            />
+          </FormField>
+          <FormField label="Dias da semana da nova variação">
+            <div className="flex flex-wrap gap-1.5">
+              {WEEKDAY_OPTIONS.map((wd) => {
+                const selected = cloneWeekdaysInput.includes(wd.value);
+                return (
+                  <button
+                    key={wd.value}
+                    type="button"
+                    onClick={() => setCloneWeekdaysInput((prev) => toggleWeekdayInList(prev, wd.value))}
+                    className={`rounded-full border px-3 py-1.5 text-xs font-semibold transition ${
+                      selected
+                        ? "border-[var(--brand)] bg-[var(--brand)] text-white"
+                        : "border-[color-mix(in_oklab,var(--ink)_12%,transparent)] bg-[var(--paper)]/70 text-[var(--ink)]"
+                    }`}
+                  >
+                    {wd.short}
+                  </button>
+                );
+              })}
+            </div>
+          </FormField>
+          <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-[var(--ink)]">
+            <input
+              type="checkbox"
+              checked={cloneActivateInput}
+              onChange={(e) => setCloneActivateInput(e.target.checked)}
+              className="h-4 w-4 rounded accent-[var(--brand)]"
+            />
+            <span>Já ativar no aplicativo junto com os planos ativos atuais</span>
+          </label>
+        </div>
       </ResponsiveDialog>
 
       {/* MODAL: Renomear Plano */}

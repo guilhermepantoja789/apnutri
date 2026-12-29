@@ -28,7 +28,12 @@ import { QuickHydrationCard } from "@/components/quick-hydration-card";
 import { FoodCollageStrip, MacroSplitBar, ProgressRing } from "@/components/visual-rings";
 import { OptimizedImage } from "@/components/optimized-image";
 import { requirePatient } from "@/lib/session";
-import { activeMealPlanWhere } from "@/lib/meal-plans";
+import {
+  getActiveMealPlans,
+  getPlanVariantDisplayName,
+  getWeekdayInTimezone,
+  selectActiveMealPlanForWeekday,
+} from "@/lib/meal-plans";
 import {
   buildDailyRecommendationMenu,
   getCurrentMealSlot,
@@ -63,7 +68,7 @@ export default async function ContaHome() {
     currentUser,
     nextConfirmed,
     nextRequested,
-    plan,
+    activePlans,
     todayLogs,
     todayWater,
     latestPost,
@@ -77,7 +82,7 @@ export default async function ContaHome() {
   ] = await Promise.all([
       prisma.user.findUnique({
         where: { id: session.user.id },
-        select: { lgpdConsentAt: true },
+        select: { lgpdConsentAt: true, timezone: true },
       }),
       prisma.appointment.findFirst({
         where: {
@@ -97,23 +102,7 @@ export default async function ContaHome() {
         include: { type: true },
         orderBy: { start: "asc" },
       }),
-      prisma.mealPlan.findFirst({
-        where: activeMealPlanWhere(session.user.id),
-        include: {
-          meals: {
-            orderBy: { sortOrder: "asc" },
-            include: {
-              items: {
-                orderBy: { sortOrder: "asc" },
-                include: {
-                  food: { select: { id: true, name: true, imagePath: true, category: true } },
-                },
-              },
-            },
-          },
-        },
-        orderBy: [{ publishedAt: "desc" }, { updatedAt: "desc" }],
-      }),
+      getActiveMealPlans(session.user.id),
       prisma.foodLogEntry.findMany({
         where: { patientId: session.user.id, loggedAt: { gte: startOfDay } },
         include: {
@@ -189,6 +178,8 @@ export default async function ContaHome() {
       }),
     ]);
 
+  const todayWeekday = getWeekdayInTimezone(now, currentUser?.timezone);
+  const plan = selectActiveMealPlanForWeekday(activePlans, todayWeekday);
   const next = nextConfirmed || nextRequested;
 
   const kcalToday = Math.round(todayLogs.reduce((a, b) => a + b.energyKcal, 0));
@@ -595,7 +586,11 @@ export default async function ContaHome() {
                   <UtensilsCrossed className="h-5 w-5" />
                 </div>
                 <div className="min-w-0 flex-1">
-                  <p className="text-xs font-medium text-[var(--muted)]">Plano alimentar ativo</p>
+                  <p className="text-xs font-medium text-[var(--muted)]">
+                    {activePlans.length > 1 && plan
+                      ? `Plano de hoje · ${getPlanVariantDisplayName(plan)}`
+                      : "Plano alimentar ativo"}
+                  </p>
                   <p className="font-heading line-clamp-2 break-words text-lg leading-snug text-[var(--ink)]">
                     {plan?.title || "Ainda não publicado"}
                   </p>

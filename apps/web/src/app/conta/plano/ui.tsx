@@ -14,21 +14,44 @@ import {
   RotateCcw,
   Droplets,
   Flame,
+  CalendarDays,
+  Layers,
 } from "lucide-react";
 import { requestWakeLock, shareContent, vibrateLight, type WakeLockSentinel } from "@/lib/device";
 import { FoodThumbnail } from "@/components/food-thumbnail";
 import { FoodCollageStrip, MacroSplitBar } from "@/components/visual-rings";
 import { PdfActionButton } from "@/components/pdf-action-button";
 import { ResponsiveDialog } from "@/components/ui/responsive-dialog";
-import { formatQuantityPtBr } from "@/lib/meal-plan-utils";
+import {
+  formatQuantityPtBr,
+  formatShoppingBreakdown,
+  formatWeekdaysLabel,
+  getPlanVariantDisplayName,
+} from "@/lib/meal-plan-utils";
 
-interface ViewerPlan {
+export interface ShoppingGroup {
+  category: string;
+  items: Array<{
+    foodId: string;
+    name: string;
+    displayAmount: string;
+    imagePath?: string | null;
+    category?: string | null;
+  }>;
+}
+
+export interface ViewerPlanVariant {
   id: string;
   title: string;
+  variantLabel?: string | null;
+  weekdays?: number[];
+  displayOrder?: number;
   notes?: string | null;
   bodyMd?: string | null;
   filePath?: string | null;
   waterMl?: number | null;
+  summary: { kcal: number; proteinG: number; carbsG: number; fatG: number; fiberG: number } | null;
+  shopping: ShoppingGroup[];
   recipes: Array<{ title: string; prepTimeMin: number; ingredients: string[]; steps: string[]; tip?: string }>;
   meals: Array<{
     id: string;
@@ -61,45 +84,52 @@ interface ViewerPlan {
   }>;
 }
 
-interface ShoppingGroup {
-  category: string;
-  items: Array<{
-    foodId: string;
-    name: string;
-    displayAmount: string;
-    imagePath?: string | null;
-    category?: string | null;
-  }>;
-}
-
 export function PatientPlanViewer({
-  plan,
-  summary,
-  shopping,
+  plans,
+  defaultPlanId,
+  consolidatedShopping,
+  shoppingBreakdown,
 }: {
-  plan: ViewerPlan;
-  summary: { kcal: number; proteinG: number; carbsG: number; fatG: number; fiberG: number } | null;
-  shopping: ShoppingGroup[];
+  plans: ViewerPlanVariant[];
+  defaultPlanId: string;
+  consolidatedShopping: ShoppingGroup[];
+  shoppingBreakdown: Array<{ planId: string; label: string; days: number }>;
 }) {
+  const [selectedPlanId, setSelectedPlanId] = useState(defaultPlanId);
   const [tab, setTab] = useState<"meals" | "shopping" | "recipes">("meals");
+  const [shoppingScope, setShoppingScope] = useState<"consolidated" | "single">("consolidated");
   const [checkedShop, setCheckedShop] = useState<Record<string, boolean>>({});
   const [doneMeals, setDoneMeals] = useState<Record<string, boolean>>({});
   const [loggedMealEntryIds, setLoggedMealEntryIds] = useState<Record<string, string[]>>({});
   const [doneRecipeSteps, setDoneRecipeSteps] = useState<Record<string, boolean>>({});
-  const [subItem, setSubItem] = useState<ViewerPlan["meals"][number]["items"][number] | null>(null);
+  const [subItem, setSubItem] = useState<ViewerPlanVariant["meals"][number]["items"][number] | null>(null);
   const [wakeLock, setWakeLock] = useState<WakeLockSentinel | null>(null);
   const [toast, setToast] = useState("");
   const [loggingMealId, setLoggingMealId] = useState<string | null>(null);
 
+  const hasMultiplePlans = plans.length > 1;
+  const plan = plans.find((p) => p.id === selectedPlanId) || plans[0];
+  const summary = plan.summary;
+  const activeShopping =
+    hasMultiplePlans && shoppingScope === "consolidated" ? consolidatedShopping : plan.shopping;
+  const shopStorageKey =
+    hasMultiplePlans && shoppingScope === "consolidated"
+      ? `apnutri_shop_consolidated_${plans.map((p) => p.id).join("_")}`
+      : `apnutri_shop_${plan.id}`;
+  const breakdownText = formatShoppingBreakdown(shoppingBreakdown);
+
   useEffect(() => {
     fetch("/api/patient/plan-snapshot").catch(() => null);
+  }, []);
+
+  useEffect(() => {
     try {
-      const saved = localStorage.getItem(`apnutri_shop_${plan.id}`);
-      if (saved) setCheckedShop(JSON.parse(saved));
+      const saved = localStorage.getItem(shopStorageKey);
+      setCheckedShop(saved ? JSON.parse(saved) : {});
     } catch {
-      /* ignore */
+      setCheckedShop({});
     }
-  }, [plan.id]);
+  }, [shopStorageKey]);
 
   useEffect(() => {
     if (!toast) return;
@@ -120,7 +150,11 @@ export function PatientPlanViewer({
     vibrateLight(10);
     setCheckedShop((prev) => {
       const next = { ...prev, [foodId]: !prev[foodId] };
-      localStorage.setItem(`apnutri_shop_${plan.id}`, JSON.stringify(next));
+      try {
+        localStorage.setItem(shopStorageKey, JSON.stringify(next));
+      } catch {
+        /* ignore */
+      }
       return next;
     });
   }
@@ -128,7 +162,11 @@ export function PatientPlanViewer({
   function clearShopChecks() {
     vibrateLight(12);
     setCheckedShop({});
-    localStorage.removeItem(`apnutri_shop_${plan.id}`);
+    try {
+      localStorage.removeItem(shopStorageKey);
+    } catch {
+      /* ignore */
+    }
   }
 
   function toggleRecipeStep(key: string) {
@@ -136,7 +174,7 @@ export function PatientPlanViewer({
     setDoneRecipeSteps((prev) => ({ ...prev, [key]: !prev[key] }));
   }
 
-  async function logMealDone(meal: ViewerPlan["meals"][number]) {
+  async function logMealDone(meal: ViewerPlanVariant["meals"][number]) {
     if (loggingMealId) return;
     setLoggingMealId(meal.id);
     vibrateLight([18, 36, 18]);
@@ -169,7 +207,7 @@ export function PatientPlanViewer({
     }
   }
 
-  async function undoMealDone(meal: ViewerPlan["meals"][number]) {
+  async function undoMealDone(meal: ViewerPlanVariant["meals"][number]) {
     if (loggingMealId) return;
     const ids = loggedMealEntryIds[meal.id] || [];
     setLoggingMealId(meal.id);
@@ -202,10 +240,22 @@ export function PatientPlanViewer({
   }
 
   async function shareShoppingList() {
-    const text = shopping
-      .map((g) => `${g.category}:\n${g.items.map((i) => `- ${i.name} (${i.displayAmount})`).join("\n")}`)
-      .join("\n\n");
-    const status = await shareContent({ title: `Lista de compras — ${plan.title}`, text });
+    const header =
+      hasMultiplePlans && shoppingScope === "consolidated" && breakdownText
+        ? `Lista semanal (${breakdownText})\n\n`
+        : "";
+    const text =
+      header +
+      activeShopping
+        .map((g) => `${g.category}:\n${g.items.map((i) => `- ${i.name} (${i.displayAmount})`).join("\n")}`)
+        .join("\n\n");
+    const status = await shareContent({
+      title:
+        hasMultiplePlans && shoppingScope === "consolidated"
+          ? "Lista de compras semanal (consolidada)"
+          : `Lista de compras — ${plan.title}`,
+      text,
+    });
     if (status === "copied") setToast("Lista copiada para a área de transferência!");
     else if (status === "shared") setToast("Lista compartilhada!");
   }
@@ -227,8 +277,8 @@ export function PatientPlanViewer({
     }
   }
 
-  const totalShopItems = shopping.reduce((acc, g) => acc + g.items.length, 0);
-  const checkedShopCount = shopping.reduce(
+  const totalShopItems = activeShopping.reduce((acc, g) => acc + g.items.length, 0);
+  const checkedShopCount = activeShopping.reduce(
     (acc, g) => acc + g.items.filter((i) => checkedShop[i.foodId]).length,
     0,
   );
@@ -236,6 +286,60 @@ export function PatientPlanViewer({
 
   return (
     <div className="space-y-4">
+      {/* Fast 1-Tap Variant Switcher (only shown when patient has >1 active plan) */}
+      {hasMultiplePlans && (
+        <div
+          className="no-scrollbar flex items-stretch gap-2 overflow-x-auto pb-1"
+          role="tablist"
+          aria-label="Variações do plano alimentar"
+        >
+          {plans.map((variant) => {
+            const isSelected = variant.id === plan.id;
+            const isTodayDefault = variant.id === defaultPlanId;
+            const label = getPlanVariantDisplayName(variant);
+            const daysText = formatWeekdaysLabel(variant.weekdays);
+            return (
+              <button
+                key={variant.id}
+                type="button"
+                role="tab"
+                aria-selected={isSelected}
+                onClick={() => {
+                  vibrateLight(10);
+                  setSelectedPlanId(variant.id);
+                }}
+                className={`flex min-w-[148px] shrink-0 flex-col items-start justify-between gap-1 rounded-2xl border px-3.5 py-2.5 text-left transition active:scale-[0.98] ${
+                  isSelected
+                    ? "border-[var(--brand)] bg-[var(--brand)] text-white shadow-sm"
+                    : "border-[color-mix(in_oklab,var(--ink)_10%,transparent)] bg-[var(--surface)] text-[var(--ink)] hover:border-[var(--brand)]/50"
+                }`}
+              >
+                <div className="flex w-full items-center justify-between gap-2">
+                  <span className="line-clamp-1 text-xs font-bold">{label}</span>
+                  {isTodayDefault && (
+                    <span
+                      className={`shrink-0 rounded-full px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider ${
+                        isSelected ? "bg-white/20 text-white" : "bg-emerald-100 text-emerald-800"
+                      }`}
+                    >
+                      Hoje
+                    </span>
+                  )}
+                </div>
+                <span
+                  className={`inline-flex items-center gap-1 text-[10px] font-medium ${
+                    isSelected ? "text-white/85" : "text-[var(--muted)]"
+                  }`}
+                >
+                  <CalendarDays className="h-3 w-3 shrink-0" />
+                  <span className="truncate">{daysText}</span>
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       {/* Plan Header & Visual Macro Breakdown */}
       <div className="card relative overflow-hidden p-4 sm:p-5 space-y-4">
         <div
@@ -244,7 +348,23 @@ export function PatientPlanViewer({
         />
 
         <div className="relative flex items-start justify-between gap-3">
-          <div className="min-w-0 flex-1">
+          <div className="min-w-0 flex-1 space-y-1">
+            {(plan.variantLabel || (plan.weekdays && plan.weekdays.length > 0)) && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {plan.variantLabel && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-[color-mix(in_oklab,var(--brand)_12%,transparent)] px-2.5 py-0.5 text-[10px] font-bold text-[var(--brand)]">
+                    <Layers className="h-3 w-3" />
+                    {plan.variantLabel}
+                  </span>
+                )}
+                {plan.weekdays && plan.weekdays.length > 0 && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-[var(--paper)] px-2.5 py-0.5 text-[10px] font-semibold text-[var(--muted)]">
+                    <CalendarDays className="h-3 w-3 text-[var(--accent)]" />
+                    {formatWeekdaysLabel(plan.weekdays)}
+                  </span>
+                )}
+              </div>
+            )}
             <h2 className="font-heading break-words [overflow-wrap:anywhere] text-2xl leading-tight text-[var(--ink)]">
               {plan.title}
             </h2>
@@ -254,14 +374,27 @@ export function PatientPlanViewer({
               </p>
             )}
           </div>
-          <PdfActionButton
-            href={`/api/meal-plans/${plan.id}/pdf`}
-            shareTitle={plan.title}
-            className="btn btn-ghost btn-sm shrink-0"
-            iconClassName="h-4 w-4"
-            title="Baixar PDF do plano"
-            onStatus={(s) => setToast(s.message)}
-          />
+          <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+            {hasMultiplePlans && (
+              <PdfActionButton
+                href="/api/meal-plans/consolidated/pdf"
+                shareTitle="Planejamento alimentar completo"
+                label="PDF completo"
+                className="btn btn-outline btn-sm shrink-0"
+                iconClassName="h-3.5 w-3.5"
+                title="Baixar PDF consolidado com todas as variações e lista de compras semanal"
+                onStatus={(s) => setToast(s.message)}
+              />
+            )}
+            <PdfActionButton
+              href={`/api/meal-plans/${plan.id}/pdf`}
+              shareTitle={plan.title}
+              className="btn btn-ghost btn-sm shrink-0"
+              iconClassName="h-4 w-4"
+              title="Baixar PDF desta variação"
+              onStatus={(s) => setToast(s.message)}
+            />
+          </div>
         </div>
 
         {summary && plan.meals.length > 0 && (
@@ -490,11 +623,21 @@ export function PatientPlanViewer({
           {tab === "shopping" && (
             <div className="card p-4 sm:p-5 space-y-4">
               <div className="flex flex-wrap items-start justify-between gap-3">
-                <div className="min-w-0 flex-1">
-                  <h3 className="font-heading text-xl">Lista de compras (7 dias)</h3>
-                  <p className="text-xs leading-snug text-[var(--muted)]">
-                    Salva no aparelho — funciona no mercado mesmo sem sinal.
-                  </p>
+                <div className="min-w-0 flex-1 space-y-1">
+                  <h3 className="font-heading text-xl">
+                    {hasMultiplePlans && shoppingScope === "consolidated"
+                      ? "Lista de compras consolidada (7 dias)"
+                      : "Lista de compras (7 dias)"}
+                  </h3>
+                  {hasMultiplePlans && shoppingScope === "consolidated" && breakdownText ? (
+                    <p className="inline-flex flex-wrap items-center gap-1 rounded-full bg-[color-mix(in_oklab,var(--brand)_10%,transparent)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--brand)]">
+                      {breakdownText}
+                    </p>
+                  ) : (
+                    <p className="text-xs leading-snug text-[var(--muted)]">
+                      Salva no aparelho — funciona no mercado mesmo sem sinal.
+                    </p>
+                  )}
                 </div>
                 <div className="flex shrink-0 items-center gap-1.5">
                   {checkedShopCount > 0 && (
@@ -514,6 +657,39 @@ export function PatientPlanViewer({
                 </div>
               </div>
 
+              {hasMultiplePlans && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      vibrateLight(8);
+                      setShoppingScope("consolidated");
+                    }}
+                    className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
+                      shoppingScope === "consolidated"
+                        ? "bg-[var(--brand)] text-white"
+                        : "bg-[var(--paper)] text-[var(--muted)] hover:text-[var(--ink)]"
+                    }`}
+                  >
+                    Semana consolidada (7d)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      vibrateLight(8);
+                      setShoppingScope("single");
+                    }}
+                    className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
+                      shoppingScope === "single"
+                        ? "bg-[var(--brand)] text-white"
+                        : "bg-[var(--paper)] text-[var(--muted)] hover:text-[var(--ink)]"
+                    }`}
+                  >
+                    Só {getPlanVariantDisplayName(plan)} (7d)
+                  </button>
+                </div>
+              )}
+
               {totalShopItems > 0 && (
                 <div className="space-y-1.5">
                   <div className="flex justify-between text-xs font-semibold text-[var(--muted)]">
@@ -532,7 +708,7 @@ export function PatientPlanViewer({
               )}
 
               <div className="space-y-4">
-                {shopping.map((g) => (
+                {activeShopping.map((g) => (
                   <div key={g.category}>
                     <p className="mb-1.5 text-[11px] font-bold uppercase tracking-wider text-[var(--accent)]">
                       {g.category}
@@ -653,7 +829,7 @@ export function PatientPlanViewer({
                         </p>
                         <ol className="mt-2 space-y-2">
                           {r.steps.map((st, si) => {
-                            const stepKey = `${i}-${si}`;
+                            const stepKey = `${plan.id}-${i}-${si}`;
                             const checked = Boolean(doneRecipeSteps[stepKey]);
                             return (
                               <li key={si}>

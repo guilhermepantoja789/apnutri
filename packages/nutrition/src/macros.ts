@@ -216,23 +216,32 @@ export function formatMass(grams: number): string {
   return `${Math.round(grams)} g`;
 }
 
-export function buildShoppingList(meals: MealCalcInput[], days = 7): ShoppingListGroup[] {
-  const mult = Math.max(1, days);
+export interface WeightedShoppingVariant {
+  meals: MealCalcInput[];
+  days: number;
+}
+
+export function buildWeightedShoppingList(variants: WeightedShoppingVariant[]): ShoppingListGroup[] {
   const byFood = new Map<string, { foodId: string; name: string; category: string; totalGrams: number }>();
 
-  for (const meal of meals) {
-    for (const item of meal.items) {
-      const prev = byFood.get(item.food.id);
-      const added = item.grams * mult;
-      if (prev) {
-        prev.totalGrams += added;
-      } else {
-        byFood.set(item.food.id, {
-          foodId: item.food.id,
-          name: item.food.name,
-          category: item.food.category || "Outros",
-          totalGrams: added,
-        });
+  for (const variant of variants) {
+    const mult = Number.isFinite(variant.days) ? Math.max(0, variant.days) : 0;
+    if (mult <= 0) continue;
+
+    for (const meal of variant.meals) {
+      for (const item of meal.items) {
+        const prev = byFood.get(item.food.id);
+        const added = item.grams * mult;
+        if (prev) {
+          prev.totalGrams += added;
+        } else {
+          byFood.set(item.food.id, {
+            foodId: item.food.id,
+            name: item.food.name,
+            category: item.food.category || "Outros",
+            totalGrams: added,
+          });
+        }
       }
     }
   }
@@ -254,4 +263,8 @@ export function buildShoppingList(meals: MealCalcInput[], days = 7): ShoppingLis
       category,
       items: items.sort((a, b) => a.name.localeCompare(b.name, "pt-BR")),
     }));
+}
+
+export function buildShoppingList(meals: MealCalcInput[], days = 7): ShoppingListGroup[] {
+  return buildWeightedShoppingList([{ meals, days: Math.max(1, days) }]);
 }

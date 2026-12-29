@@ -10,6 +10,7 @@ import {
   Flame,
   ImagePlus,
   Images,
+  Layers,
   Lock,
   Pencil,
   Plus,
@@ -24,6 +25,7 @@ import { FoodThumbnail } from "@/components/food-thumbnail";
 import { OptimizedImage } from "@/components/optimized-image";
 import { ProgressRing } from "@/components/visual-rings";
 import { ResponsiveDialog } from "@/components/ui/responsive-dialog";
+import { getWeekdayFromIsoDate, selectActiveMealPlanForWeekday } from "@/lib/meal-plan-utils";
 
 interface DiaryEntry {
   id: string;
@@ -107,16 +109,33 @@ interface AiQuotaInfo {
   timezone?: string;
 }
 
+export interface DiaryPlanVariantTarget {
+  id: string;
+  label: string;
+  weekdays: number[];
+  displayOrder: number;
+  kcal: number;
+  proteinG: number;
+  carbsG: number;
+  fatG: number;
+  waterMl: number;
+}
+
 export function PatientDiaryClient({
   targets,
+  planVariants = [],
+  defaultPlanId = null,
   hasAssignedMealPlan = false,
   initialAiQuota = null,
 }: {
   targets: { kcal: number; proteinG: number; carbsG: number; fatG: number; waterMl: number };
+  planVariants?: DiaryPlanVariantTarget[];
+  defaultPlanId?: string | null;
   hasAssignedMealPlan?: boolean;
   initialAiQuota?: AiQuotaInfo | null;
 }) {
   const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [manualVariantByDate, setManualVariantByDate] = useState<Record<string, string>>({});
   const [entries, setEntries] = useState<DiaryEntry[]>([]);
   const [waterMl, setWaterMl] = useState(0);
   const [aiQuota, setAiQuota] = useState<AiQuotaInfo | null>(initialAiQuota);
@@ -523,6 +542,31 @@ export function PatientDiaryClient({
     }
   }
 
+  const activeVariant = useMemo(() => {
+    if (planVariants.length === 0) return null;
+    const manualId = manualVariantByDate[date];
+    if (manualId) {
+      const found = planVariants.find((v) => v.id === manualId);
+      if (found) return found;
+    }
+    const weekday = getWeekdayFromIsoDate(date);
+    return (
+      selectActiveMealPlanForWeekday(planVariants, weekday) ||
+      planVariants.find((v) => v.id === defaultPlanId) ||
+      planVariants[0]
+    );
+  }, [planVariants, manualVariantByDate, date, defaultPlanId]);
+
+  const effectiveTargets = activeVariant
+    ? {
+        kcal: activeVariant.kcal,
+        proteinG: activeVariant.proteinG,
+        carbsG: activeVariant.carbsG,
+        fatG: activeVariant.fatG,
+        waterMl: activeVariant.waterMl,
+      }
+    : targets;
+
   const totals = entries.reduce(
     (acc, e) => ({
       kcal: acc.kcal + e.energyKcal,
@@ -533,8 +577,8 @@ export function PatientDiaryClient({
     { kcal: 0, proteinG: 0, carbsG: 0, fatG: 0 },
   );
 
-  const kcalPct = Math.min(100, Math.round((totals.kcal / Math.max(1, targets.kcal)) * 100));
-  const waterPct = Math.min(100, Math.round((waterMl / Math.max(500, targets.waterMl)) * 100));
+  const kcalPct = Math.min(100, Math.round((totals.kcal / Math.max(1, effectiveTargets.kcal)) * 100));
+  const waterPct = Math.min(100, Math.round((waterMl / Math.max(500, effectiveTargets.waterMl)) * 100));
 
   // Deduplicated real plate photos logged on this date for the visual gallery
   const dayPlateGallery = useMemo(() => {
@@ -620,6 +664,36 @@ export function PatientDiaryClient({
         </button>
       </div>
 
+      {/* Active Routine Variant Target Switcher (when patient has >1 active plan) */}
+      {planVariants.length > 1 && (
+        <div className="flex flex-wrap items-center gap-1.5 rounded-2xl border border-[color-mix(in_oklab,var(--ink)_8%,transparent)] bg-[var(--surface)] px-3 py-2">
+          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--muted)] mr-1">
+            <Layers className="h-3.5 w-3.5 text-[var(--brand)]" />
+            Meta do dia:
+          </span>
+          {planVariants.map((v) => {
+            const selected = activeVariant?.id === v.id;
+            return (
+              <button
+                key={v.id}
+                type="button"
+                onClick={() => {
+                  vibrateLight(8);
+                  setManualVariantByDate((prev) => ({ ...prev, [date]: v.id }));
+                }}
+                className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
+                  selected
+                    ? "bg-[var(--brand)] text-white shadow-2xs"
+                    : "bg-[var(--paper)] text-[var(--muted)] hover:text-[var(--ink)]"
+                }`}
+              >
+                {v.label} ({v.kcal} kcal)
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       {/* Visual Energy Ring & Hydration Ring Bento */}
       <div className="grid gap-3 md:grid-cols-2">
         <div className="card space-y-3 p-4">
@@ -632,7 +706,7 @@ export function PatientDiaryClient({
               <p className="font-heading text-2xl leading-tight text-[var(--ink)] tabular-nums">
                 {Math.round(totals.kcal)}{" "}
                 <span className="font-body text-xs font-normal text-[var(--muted)]">
-                  / {Math.round(targets.kcal)} kcal
+                  / {Math.round(effectiveTargets.kcal)} kcal
                 </span>
               </p>
             </div>
@@ -649,9 +723,9 @@ export function PatientDiaryClient({
 
           <div className="grid grid-cols-3 gap-2.5">
             {[
-              { label: "Prot.", val: totals.proteinG, goal: targets.proteinG, color: "bg-emerald-500" },
-              { label: "Carbo", val: totals.carbsG, goal: targets.carbsG, color: "bg-amber-400" },
-              { label: "Gord.", val: totals.fatG, goal: targets.fatG, color: "bg-rose-400" },
+              { label: "Prot.", val: totals.proteinG, goal: effectiveTargets.proteinG, color: "bg-emerald-500" },
+              { label: "Carbo", val: totals.carbsG, goal: effectiveTargets.carbsG, color: "bg-amber-400" },
+              { label: "Gord.", val: totals.fatG, goal: effectiveTargets.fatG, color: "bg-rose-400" },
             ].map((m) => {
               const p = Math.min(100, Math.round((m.val / Math.max(1, m.goal)) * 100));
               return (
@@ -679,7 +753,7 @@ export function PatientDiaryClient({
               <p className="font-heading text-2xl leading-tight text-[var(--ink)] tabular-nums">
                 {(waterMl / 1000).toFixed(2)} L{" "}
                 <span className="font-body text-xs font-normal text-[var(--muted)]">
-                  / {(targets.waterMl / 1000).toFixed(1)} L
+                  / {(effectiveTargets.waterMl / 1000).toFixed(1)} L
                 </span>
               </p>
             </div>

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildShoppingList,
+  buildWeightedShoppingList,
   calculateBiaComposition,
   calculateBmi,
   calculateBmr,
@@ -216,6 +217,22 @@ describe("Substitutions, Macro Summary & Shopping List", () => {
     );
     expect(shopping[0].items[0].totalGrams).toBe(1750);
     expect(shopping[0].items[0].displayAmount).toBe("1,75 kg");
+
+    const weighted = buildWeightedShoppingList([
+      {
+        days: 4,
+        meals: [{ name: "Almoço", items: [{ food: rice, grams: 200 }, { food: potato, grams: 100 }] }],
+      },
+      {
+        days: 3,
+        meals: [{ name: "Almoço", items: [{ food: rice, grams: 100 }] }],
+      },
+    ]);
+    const weightedItems = new Map(weighted.flatMap((g) => g.items).map((i) => [i.foodId, i]));
+    expect(weightedItems.get("rice")?.totalGrams).toBe(1100);
+    expect(weightedItems.get("rice")?.displayAmount).toBe("1,1 kg");
+    expect(weightedItems.get("potato")?.totalGrams).toBe(400);
+    expect(weightedItems.get("potato")?.displayAmount).toBe("400 g");
   });
 });
 
