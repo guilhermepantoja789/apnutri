@@ -3,6 +3,7 @@ import { hash } from "bcryptjs";
 import { randomBytes } from "crypto";
 import { importFoodsDatabase } from "./importers/import-foods";
 import { seedLabBiomarkers } from "./lab-biomarkers-catalog";
+import { seedPrescriptionTemplates } from "./prescription-templates-catalog";
 
 const prisma = new PrismaClient();
 
@@ -518,6 +519,9 @@ async function main() {
 
   const seededBiomarkers = await seedLabBiomarkers(prisma);
   console.log(`Catálogo de biomarcadores sincronizado: ${seededBiomarkers} itens.`);
+
+  const seededPrescriptionTemplates = await seedPrescriptionTemplates(prisma);
+  console.log(`Biblioteca de fórmulas sincronizada: ${seededPrescriptionTemplates} templates.`);
 
   console.log("Seed ok");
 }

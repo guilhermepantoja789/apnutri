@@ -3,13 +3,18 @@ import { AdminShell } from "@/components/admin-shell";
 import { prisma, formatWhen } from "@apnutri/db";
 import { requireStaff } from "@/lib/session";
 import { ensureLabBiomarkersSeeded, normalizeOrderItems } from "@/lib/lab-exams";
+import {
+  ensurePrescriptionTemplatesSeeded,
+  normalizeComposition,
+  normalizeTemplateItems,
+} from "@/lib/prescriptions";
 import { PatientChartClient } from "./ui";
 
 export default async function PacientePage({ params }: { params: Promise<{ id: string }> }) {
   const staffSession = await requireStaff();
   const { id } = await params;
-  await ensureLabBiomarkersSeeded();
-  const [user, templates, labBiomarkers] = await Promise.all([
+  await Promise.all([ensureLabBiomarkersSeeded(), ensurePrescriptionTemplatesSeeded()]);
+  const [user, templates, labBiomarkers, prescriptionTemplates, vitrineItems] = await Promise.all([
     prisma.user.findUnique({
       where: { id },
       include: {
@@ -44,6 +49,15 @@ export default async function PacientePage({ params }: { params: Promise<{ id: s
           orderBy: [{ issuedAt: "desc" }, { createdAt: "desc" }],
           take: 40,
         },
+        prescriptions: {
+          orderBy: [{ isActive: "desc" }, { issuedAt: "desc" }, { createdAt: "desc" }],
+          take: 40,
+          include: {
+            items: {
+              orderBy: { sortOrder: "asc" },
+            },
+          },
+        },
       },
     }),
     prisma.mealPlan.findMany({
@@ -55,6 +69,25 @@ export default async function PacientePage({ params }: { params: Promise<{ id: s
     prisma.labBiomarker.findMany({
       where: { active: true },
       orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
+    }),
+    prisma.prescriptionTemplate.findMany({
+      where: { active: true },
+      orderBy: [{ clinicalGoal: "asc" }, { title: "asc" }],
+      take: 100,
+    }),
+    prisma.recommendationItem.findMany({
+      where: { published: true, archived: false },
+      select: {
+        id: true,
+        title: true,
+        brand: true,
+        category: true,
+        dosageNote: true,
+        timingLabel: true,
+        cautionNote: true,
+      },
+      orderBy: [{ featured: "desc" }, { title: "asc" }],
+      take: 80,
     }),
   ]);
 
@@ -263,6 +296,51 @@ export default async function PacientePage({ params }: { params: Promise<{ id: s
             issuedAtLabel: o.issuedAt.toLocaleDateString("pt-BR"),
             sentWhatsappAtLabel: o.sentWhatsappAt ? o.sentWhatsappAt.toLocaleDateString("pt-BR") : null,
           })),
+          prescriptions: user.prescriptions.map((rx) => ({
+            id: rx.id,
+            patientId: rx.patientId,
+            appointmentId: rx.appointmentId,
+            title: rx.title,
+            validityDays: rx.validityDays,
+            validUntil: rx.validUntil ? rx.validUntil.toISOString() : null,
+            validUntilLabel: rx.validUntil ? rx.validUntil.toLocaleDateString("pt-BR") : null,
+            durationLabel: rx.durationLabel,
+            generalNotes: rx.generalNotes,
+            professionalName: rx.professionalName,
+            professionalCrn: rx.professionalCrn,
+            isActive: rx.isActive,
+            issuedAt: rx.issuedAt.toISOString(),
+            issuedAtLabel: rx.issuedAt.toLocaleDateString("pt-BR"),
+            sentWhatsappAtLabel: rx.sentWhatsappAt ? rx.sentWhatsappAt.toLocaleDateString("pt-BR") : null,
+            items: rx.items.map((item) => ({
+              id: item.id,
+              type: item.type,
+              name: item.name,
+              composition: normalizeComposition(item.compositionJson),
+              dose: item.dose,
+              posology: item.posology,
+              timingLabel: item.timingLabel,
+              route: item.route,
+              quantityLabel: item.quantityLabel,
+              duration: item.duration,
+              suggestedBrand: item.suggestedBrand,
+              recommendationItemId: item.recommendationItemId,
+              notes: item.notes,
+              sortOrder: item.sortOrder,
+            })),
+          })),
+          prescriptionTemplates: prescriptionTemplates.map((t) => ({
+            id: t.id,
+            slug: t.slug,
+            title: t.title,
+            clinicalGoal: t.clinicalGoal,
+            description: t.description,
+            generalNotes: t.generalNotes,
+            items: normalizeTemplateItems(t.itemsJson),
+            active: t.active,
+            isSystem: t.isSystem,
+          })),
+          vitrineItems,
         }}
       />
     </AdminShell>
