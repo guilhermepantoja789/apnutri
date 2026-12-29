@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AdminShell } from "@/components/admin-shell";
 import { MealPlanBuilder } from "@/components/meal-plan-builder";
+import { computeSubstitutionGroupPortionEstimate } from "@/lib/equivalent-groups";
 import { prisma } from "@apnutri/db";
 import { requireStaff } from "@/lib/session";
 
@@ -9,7 +10,7 @@ export default async function TemplateBuilderPage({ params }: { params: Promise<
   await requireStaff();
   const { id } = await params;
 
-  const [plan, templates] = await Promise.all([
+  const [plan, templates, rawGroups] = await Promise.all([
     prisma.mealPlan.findUnique({
       where: { id },
       include: {
@@ -23,6 +24,18 @@ export default async function TemplateBuilderPage({ params }: { params: Promise<
                   include: {
                     measures: { orderBy: [{ isDefault: "desc" }, { grams: "asc" }] },
                     substitutionGroup: true,
+                  },
+                },
+                substitutionGroup: {
+                  include: {
+                    foods: {
+                      where: { active: true, verified: true },
+                      orderBy: [{ priority: "desc" }, { name: "asc" }],
+                      take: 10,
+                      include: {
+                        measures: { orderBy: [{ isDefault: "desc" }, { grams: "asc" }] },
+                      },
+                    },
                   },
                 },
                 measure: true,
@@ -39,9 +52,23 @@ export default async function TemplateBuilderPage({ params }: { params: Promise<
       orderBy: { updatedAt: "desc" },
       take: 30,
     }),
+    prisma.substitutionGroup.findMany({
+      orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
+      include: {
+        foods: {
+          where: { active: true, verified: true },
+          orderBy: [{ priority: "desc" }, { name: "asc" }],
+          take: 10,
+          include: {
+            measures: { orderBy: [{ isDefault: "desc" }, { grams: "asc" }] },
+          },
+        },
+      },
+    }),
   ]);
 
   if (!plan) notFound();
+  const substitutionGroups = rawGroups.map((g) => computeSubstitutionGroupPortionEstimate(g));
 
   return (
     <AdminShell>
@@ -52,6 +79,7 @@ export default async function TemplateBuilderPage({ params }: { params: Promise<
       </div>
       <MealPlanBuilder
         planId={plan.id}
+        substitutionGroups={substitutionGroups}
         templates={templates.map((t) => ({
           id: t.id,
           title: t.title,
@@ -79,8 +107,19 @@ export default async function TemplateBuilderPage({ params }: { params: Promise<
             time: m.time,
             notes: m.notes,
             items: m.items.map((it) => ({
+              mode: it.mode,
               foodId: it.foodId,
               food: it.food,
+              substitutionGroupId: it.substitutionGroupId,
+              substitutionGroup: it.substitutionGroup
+                ? computeSubstitutionGroupPortionEstimate(it.substitutionGroup)
+                : null,
+              qualitativeText: it.qualitativeText,
+              estimatedKcal: it.estimatedKcal,
+              estimatedProteinG: it.estimatedProteinG,
+              estimatedCarbsG: it.estimatedCarbsG,
+              estimatedFatG: it.estimatedFatG,
+              estimatedFiberG: it.estimatedFiberG,
               measureId: it.measureId,
               measure: it.measure,
               quantity: it.quantity,

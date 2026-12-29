@@ -7,3 +7,5 @@ export * from "./bia-scale";
 export * from "./regionalization";
 export * from "./lab-exams";
 export * from "./questionnaires";
+export * from "./dri";
+export * from "./clinical-filters";

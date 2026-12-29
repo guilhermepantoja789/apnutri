@@ -18,6 +18,68 @@ import { z } from "zod";
 
 const WeekdaySchema = z.number().int().min(0).max(6);
 
+const MealItemModeSchema = z.enum(["QUANTITATIVE", "EQUIVALENT_GROUP", "QUALITATIVE"]);
+
+const SaveMealItemSchema = z
+  .object({
+    mode: MealItemModeSchema.optional().default("QUANTITATIVE"),
+    foodId: z.string().min(1).optional().nullable(),
+    substitutionGroupId: z.string().min(1).optional().nullable(),
+    qualitativeText: z.string().max(1000).optional().nullable(),
+    estimatedKcal: z.number().min(0).optional().nullable(),
+    estimatedProteinG: z.number().min(0).optional().nullable(),
+    estimatedCarbsG: z.number().min(0).optional().nullable(),
+    estimatedFatG: z.number().min(0).optional().nullable(),
+    estimatedFiberG: z.number().min(0).optional().nullable(),
+    measureId: z.string().optional().nullable(),
+    quantity: z.number().min(0).optional().default(1),
+    grams: z.number().min(0).optional().default(0),
+    notes: z.string().optional().nullable(),
+    substitutions: z
+      .array(
+        z.object({
+          foodId: z.string().min(1),
+          measureId: z.string().optional().nullable(),
+          quantity: z.number().positive(),
+          grams: z.number().positive(),
+        }),
+      )
+      .optional(),
+  })
+  .superRefine((it, ctx) => {
+    if (it.mode === "QUANTITATIVE") {
+      if (!it.foodId) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: "foodId obrigatório no modo quantitativo", path: ["foodId"] });
+      }
+      if (!it.grams || it.grams <= 0) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: "grams deve ser > 0 no modo quantitativo", path: ["grams"] });
+      }
+    } else if (it.mode === "EQUIVALENT_GROUP") {
+      if (!it.substitutionGroupId) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "substitutionGroupId obrigatório no modo lista de equivalentes",
+          path: ["substitutionGroupId"],
+        });
+      }
+      if (!it.quantity || it.quantity <= 0) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "quantity (porções) deve ser > 0 no modo lista de equivalentes",
+          path: ["quantity"],
+        });
+      }
+    } else if (it.mode === "QUALITATIVE") {
+      if (!it.qualitativeText || !it.qualitativeText.trim()) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "qualitativeText obrigatório no modo qualitativo",
+          path: ["qualitativeText"],
+        });
+      }
+    }
+  });
+
 const SavePlanSchema = z.object({
   title: z.string().min(1),
   variantLabel: z.string().max(60).optional().nullable(),
@@ -39,25 +101,7 @@ const SavePlanSchema = z.object({
       name: z.string().min(1),
       time: z.string().optional().nullable(),
       notes: z.string().optional().nullable(),
-      items: z.array(
-        z.object({
-          foodId: z.string().min(1),
-          measureId: z.string().optional().nullable(),
-          quantity: z.number().positive(),
-          grams: z.number().positive(),
-          notes: z.string().optional().nullable(),
-          substitutions: z
-            .array(
-              z.object({
-                foodId: z.string().min(1),
-                measureId: z.string().optional().nullable(),
-                quantity: z.number().positive(),
-                grams: z.number().positive(),
-              }),
-            )
-            .optional(),
-        }),
-      ),
+      items: z.array(SaveMealItemSchema),
     }),
   ),
 });
@@ -99,6 +143,16 @@ export async function GET(_req: NextRequest, context: { params: Promise<{ id: st
             orderBy: { sortOrder: "asc" },
             include: {
               food: { include: { measures: true, substitutionGroup: true } },
+              substitutionGroup: {
+                include: {
+                  foods: {
+                    where: { active: true, verified: true },
+                    orderBy: [{ priority: "desc" }, { name: "asc" }],
+                    take: 10,
+                    include: { measures: { orderBy: [{ isDefault: "desc" }, { grams: "asc" }] } },
+                  },
+                },
+              },
               measure: true,
               substitutions: { include: { food: { include: { measures: true } }, measure: true } },
             },
@@ -189,18 +243,27 @@ export async function PUT(req: NextRequest, context: { params: Promise<{ id: str
       });
       for (let ii = 0; ii < m.items.length; ii++) {
         const it = m.items[ii];
+        const mode = it.mode ?? "QUANTITATIVE";
         const createdItem = await tx.mealItem.create({
           data: {
             mealId: createdMeal.id,
-            foodId: it.foodId,
-            measureId: it.measureId || null,
-            quantity: it.quantity,
-            grams: it.grams,
+            mode,
+            foodId: mode === "QUANTITATIVE" ? it.foodId || null : null,
+            substitutionGroupId: mode === "EQUIVALENT_GROUP" ? it.substitutionGroupId || null : null,
+            qualitativeText: mode === "QUALITATIVE" ? (it.qualitativeText || "").trim() : null,
+            estimatedKcal: mode === "EQUIVALENT_GROUP" ? (it.estimatedKcal ?? null) : null,
+            estimatedProteinG: mode === "EQUIVALENT_GROUP" ? (it.estimatedProteinG ?? null) : null,
+            estimatedCarbsG: mode === "EQUIVALENT_GROUP" ? (it.estimatedCarbsG ?? null) : null,
+            estimatedFatG: mode === "EQUIVALENT_GROUP" ? (it.estimatedFatG ?? null) : null,
+            estimatedFiberG: mode === "EQUIVALENT_GROUP" ? (it.estimatedFiberG ?? null) : null,
+            measureId: mode === "QUANTITATIVE" ? it.measureId || null : null,
+            quantity: mode === "QUALITATIVE" ? 1 : it.quantity,
+            grams: mode === "QUANTITATIVE" ? it.grams : 0,
             notes: it.notes || null,
             sortOrder: ii,
           },
         });
-        if (it.substitutions && it.substitutions.length > 0) {
+        if (mode === "QUANTITATIVE" && it.substitutions && it.substitutions.length > 0) {
           await tx.mealItemSubstitution.createMany({
             data: it.substitutions.map((s) => ({
               mealItemId: createdItem.id,
@@ -235,6 +298,16 @@ export async function PUT(req: NextRequest, context: { params: Promise<{ id: str
             orderBy: { sortOrder: "asc" },
             include: {
               food: { include: { measures: true, substitutionGroup: true } },
+              substitutionGroup: {
+                include: {
+                  foods: {
+                    where: { active: true, verified: true },
+                    orderBy: [{ priority: "desc" }, { name: "asc" }],
+                    take: 10,
+                    include: { measures: { orderBy: [{ isDefault: "desc" }, { grams: "asc" }] } },
+                  },
+                },
+              },
               measure: true,
               substitutions: { include: { food: { include: { measures: true } }, measure: true } },
             },

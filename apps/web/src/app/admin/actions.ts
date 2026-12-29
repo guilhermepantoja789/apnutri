@@ -1214,7 +1214,15 @@ export async function createStructuredMealPlan(formData: FormData) {
               sortOrder: m.sortOrder,
               items: {
                 create: m.items.map((it) => ({
+                  mode: it.mode,
                   foodId: it.foodId,
+                  substitutionGroupId: it.substitutionGroupId,
+                  qualitativeText: it.qualitativeText,
+                  estimatedKcal: it.estimatedKcal,
+                  estimatedProteinG: it.estimatedProteinG,
+                  estimatedCarbsG: it.estimatedCarbsG,
+                  estimatedFatG: it.estimatedFatG,
+                  estimatedFiberG: it.estimatedFiberG,
                   measureId: it.measureId,
                   quantity: it.quantity,
                   grams: it.grams,
@@ -1284,7 +1292,15 @@ export async function savePlanAsTemplate(formData: FormData) {
           sortOrder: m.sortOrder,
           items: {
             create: m.items.map((it) => ({
+              mode: it.mode,
               foodId: it.foodId,
+              substitutionGroupId: it.substitutionGroupId,
+              qualitativeText: it.qualitativeText,
+              estimatedKcal: it.estimatedKcal,
+              estimatedProteinG: it.estimatedProteinG,
+              estimatedCarbsG: it.estimatedCarbsG,
+              estimatedFatG: it.estimatedFatG,
+              estimatedFiberG: it.estimatedFiberG,
               measureId: it.measureId,
               quantity: it.quantity,
               grams: it.grams,

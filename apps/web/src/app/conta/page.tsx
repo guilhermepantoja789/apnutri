@@ -261,6 +261,7 @@ export default async function ContaHome() {
     const items: Array<{ id: string; name: string; imagePath?: string | null; category?: string | null }> = [];
     for (const meal of plan.meals) {
       for (const it of meal.items) {
+        if (!it.food) continue;
         if (seen.has(it.food.id)) continue;
         seen.add(it.food.id);
         items.push({

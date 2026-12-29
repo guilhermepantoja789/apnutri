@@ -34,6 +34,18 @@ const FULL_MEAL_PLAN_INCLUDE = {
         orderBy: { sortOrder: "asc" as const },
         include: {
           food: true,
+          substitutionGroup: {
+            include: {
+              foods: {
+                where: { active: true, verified: true },
+                orderBy: [{ priority: "desc" as const }, { name: "asc" as const }],
+                take: 10,
+                include: {
+                  measures: { orderBy: [{ isDefault: "desc" as const }, { grams: "asc" as const }] },
+                },
+              },
+            },
+          },
           measure: true,
           substitutions: { include: { food: true, measure: true } },
         },
@@ -249,7 +261,15 @@ export async function duplicateMealPlan(planId: string, customTitleOrOpts?: stri
           sortOrder: m.sortOrder,
           items: {
             create: m.items.map((it) => ({
+              mode: it.mode,
               foodId: it.foodId,
+              substitutionGroupId: it.substitutionGroupId,
+              qualitativeText: it.qualitativeText,
+              estimatedKcal: it.estimatedKcal,
+              estimatedProteinG: it.estimatedProteinG,
+              estimatedCarbsG: it.estimatedCarbsG,
+              estimatedFatG: it.estimatedFatG,
+              estimatedFiberG: it.estimatedFiberG,
               measureId: it.measureId,
               quantity: it.quantity,
               grams: it.grams,

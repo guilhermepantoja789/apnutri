@@ -65,6 +65,9 @@ export function computeMealPlanPdfHash(planId: string, data: PdfMealPlanData): s
     targetFatG: data.targetFatG ?? null,
     recipesCount: data.recipes?.length ?? 0,
     mealsCount: data.meals.length,
+    itemsSignature: data.meals.map((m) =>
+      m.items.map((it) => `${it.mode || "Q"}:${it.quantity}:${it.grams}:${it.substitutionGroup?.id || ""}:${it.qualitativeText || ""}`),
+    ),
   });
   return createHash("sha256").update(fingerprint).digest("hex").slice(0, 20);
 }

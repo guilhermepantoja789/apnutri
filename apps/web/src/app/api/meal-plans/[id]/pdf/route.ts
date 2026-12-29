@@ -46,6 +46,18 @@ export async function GET(req: NextRequest, context: { params: Promise<{ id: str
                   fiberG: true,
                 },
               },
+              substitutionGroup: {
+                include: {
+                  foods: {
+                    where: { active: true, verified: true },
+                    orderBy: [{ priority: "desc" }, { name: "asc" }],
+                    take: 8,
+                    include: {
+                      measures: { orderBy: [{ isDefault: "desc" }, { grams: "asc" }] },
+                    },
+                  },
+                },
+              },
               measure: { select: { label: true } },
               substitutions: {
                 include: {

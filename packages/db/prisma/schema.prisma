@@ -171,6 +171,12 @@ enum PatientReminderKind {
   HABIT
 }
 
+enum MealItemMode {
+  QUANTITATIVE
+  EQUIVALENT_GROUP
+  QUALITATIVE
+}
+
 model User {
   id               String    @id
   name             String
@@ -595,12 +601,13 @@ model PatientReminder {
 }
 
 model SubstitutionGroup {
-  id           String @id @default(cuid())
-  slug         String @unique
+  id           String     @id @default(cuid())
+  slug         String     @unique
   name         String
-  primaryMacro String @default("kcal")
-  sortOrder    Int    @default(0)
+  primaryMacro String     @default("kcal")
+  sortOrder    Int        @default(0)
   foods        Food[]
+  mealItems    MealItem[]
 }
 
 model Food {
@@ -724,20 +731,30 @@ model Meal {
 }
 
 model MealItem {
-  id            String                 @id @default(cuid())
-  mealId        String
-  meal          Meal                   @relation(fields: [mealId], references: [id], onDelete: Cascade)
-  foodId        String
-  food          Food                   @relation(fields: [foodId], references: [id])
-  measureId     String?
-  measure       HouseholdMeasure?      @relation(fields: [measureId], references: [id], onDelete: SetNull)
-  quantity      Float                  @default(1)
-  grams         Float
-  notes         String?
-  sortOrder     Int                    @default(0)
-  substitutions MealItemSubstitution[]
+  id                  String                 @id @default(cuid())
+  mealId              String
+  meal                Meal                   @relation(fields: [mealId], references: [id], onDelete: Cascade)
+  mode                MealItemMode           @default(QUANTITATIVE)
+  foodId              String?
+  food                Food?                  @relation(fields: [foodId], references: [id])
+  substitutionGroupId String?
+  substitutionGroup   SubstitutionGroup?     @relation(fields: [substitutionGroupId], references: [id], onDelete: SetNull)
+  qualitativeText     String?
+  estimatedKcal       Float?
+  estimatedProteinG   Float?
+  estimatedCarbsG     Float?
+  estimatedFatG       Float?
+  estimatedFiberG     Float?
+  measureId           String?
+  measure             HouseholdMeasure?      @relation(fields: [measureId], references: [id], onDelete: SetNull)
+  quantity            Float                  @default(1)
+  grams               Float                  @default(0)
+  notes               String?
+  sortOrder           Int                    @default(0)
+  substitutions       MealItemSubstitution[]
 
   @@index([mealId, sortOrder])
+  @@index([substitutionGroupId])
 }
 
 model MealItemSubstitution {
