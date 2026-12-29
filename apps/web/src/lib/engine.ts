@@ -10,7 +10,9 @@ import {
   newTxid,
   AppointmentStatus,
   PaymentStatus,
+  Prisma,
 } from "@apnutri/db";
+import { computeAnamnesisScoreSummary } from "./questionnaires";
 import { applyInput, parseDefinition, startSession, type FlowDefinition, type OutgoingMessage } from "@apnutri/flows";
 import { calendarQueue, waitlistQueue } from "./queue";
 import { sendPushToUser } from "./push";
@@ -343,8 +345,16 @@ async function runAction(
     const next = questions[Number(data.qIndex)];
     if (!next) {
       if (user && form) {
+        const scoreSummary = computeAnamnesisScoreSummary(form, answers);
         await prisma.anamnesisResponse.create({
-          data: { formId: form.id, patientId: user.id, answers },
+          data: {
+            formId: form.id,
+            patientId: user.id,
+            answers: answers as unknown as Prisma.InputJsonValue,
+            scoreSummary: scoreSummary
+              ? (scoreSummary as unknown as Prisma.InputJsonValue)
+              : Prisma.DbNull,
+          },
         });
       }
       extraMessages.push({ type: "text", text: "Anamnese concluída. Obrigada!" });

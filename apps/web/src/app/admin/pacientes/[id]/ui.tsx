@@ -64,6 +64,10 @@ import {
 } from "@/components/admin/patient-prescriptions";
 import type { VitrineQuickPickItem } from "@/components/admin/prescription-item-editor";
 import { ConsultationAudioTranscriber } from "@/components/admin/consultation-audio-transcriber";
+import {
+  PatientQuestionnaires,
+  type PatientQuestionnaireResponseDto,
+} from "@/components/admin/patient-questionnaires";
 import { RemindersManager, type PatientReminderDto } from "@/components/patient/reminders-manager";
 import type { BehavioralDiarySummary, GoalStreakSummary } from "@apnutri/db";
 import {
@@ -193,6 +197,7 @@ export interface PatientChartData {
   }>;
   behavioralSummary: BehavioralDiarySummary;
   anamnesisAnswers: Array<[string, string]>;
+  questionnaireResponses: PatientQuestionnaireResponseDto[];
   goals: Array<{
     id: string;
     title: string;
@@ -1604,6 +1609,8 @@ export function PatientChartClient({ data }: { data: PatientChartData }) {
             existingAllergies={patient.profile?.allergies ?? null}
             existingRestrictions={patient.profile?.restrictions ?? null}
           />
+
+          <PatientQuestionnaires responses={data.questionnaireResponses} />
 
           {data.anamnesisAnswers.length > 0 && (
             <div className="card space-y-3 p-5">

@@ -10,11 +10,18 @@ import {
   isSlotBlockingStatus,
   newTxid,
   PaymentStatus,
+  Prisma,
   prisma,
 } from "@apnutri/db";
 import { deletePatientFoodLogs } from "@/lib/diary-deletion";
 import { MEAL_SLOT_MAP, type MealSlotKey } from "@/lib/dish-feed";
 import { normalizeBrazilRegion } from "@apnutri/nutrition";
+import {
+  buildPatientSafeResponseSummary,
+  computeAnamnesisScoreSummary,
+  normalizeFormQuestions,
+  type PatientSafeScoreSummary,
+} from "@/lib/questionnaires";
 import { requirePatient } from "@/lib/session";
 import { getSettings } from "@/lib/settings";
 import { calendarQueue, waitlistQueue } from "@/lib/queue";
@@ -165,11 +172,92 @@ export async function saveAnamnesis(formData: FormData) {
   const session = await requirePatient();
   const formId = String(formData.get("formId"));
   const form = await prisma.anamnesisForm.findUnique({ where: { id: formId } });
-  const questions = (form?.questions as { id: string }[]) || [];
+  if (!form || !form.active) return;
+  const questions = normalizeFormQuestions(form.questions);
   const answers: Record<string, string> = {};
-  for (const q of questions) answers[q.id] = String(formData.get(q.id) || "");
-  await prisma.anamnesisResponse.create({ data: { formId, patientId: session.user.id, answers } });
+  for (const q of questions) {
+    answers[q.id] = String(formData.get(q.id) || "").trim().slice(0, 4000);
+  }
+  const scoreSummary = computeAnamnesisScoreSummary(form, answers);
+  await prisma.anamnesisResponse.create({
+    data: {
+      formId,
+      patientId: session.user.id,
+      answers: answers as unknown as Prisma.InputJsonValue,
+      scoreSummary: scoreSummary
+        ? (scoreSummary as unknown as Prisma.InputJsonValue)
+        : Prisma.DbNull,
+    },
+  });
   revalidatePath("/conta/anamnese");
+  revalidatePath(`/admin/pacientes/${session.user.id}`);
+}
+
+export async function submitPatientAnamnesis(input: {
+  formId: string;
+  answers: Record<string, string>;
+}): Promise<{
+  ok: boolean;
+  message: string;
+  responseId?: string;
+  submittedAt?: string;
+  patientSummary?: PatientSafeScoreSummary | null;
+}> {
+  try {
+    const session = await requirePatient();
+    const formId = String(input.formId || "").trim();
+    if (!formId) {
+      return { ok: false, message: "Formulário inválido." };
+    }
+    const form = await prisma.anamnesisForm.findUnique({
+      where: { id: formId },
+      select: {
+        id: true,
+        active: true,
+        questions: true,
+        templateKey: true,
+        scoringConfig: true,
+        shareScoreWithPatient: true,
+      },
+    });
+    if (!form || !form.active) {
+      return { ok: false, message: "Este questionário não está disponível no momento." };
+    }
+    const questions = normalizeFormQuestions(form.questions);
+    const sanitizedAnswers: Record<string, string> = {};
+    for (const q of questions) {
+      sanitizedAnswers[q.id] = String(input.answers?.[q.id] ?? "").trim().slice(0, 4000);
+    }
+    const scoreSummary = computeAnamnesisScoreSummary(form, sanitizedAnswers);
+    const created = await prisma.anamnesisResponse.create({
+      data: {
+        formId: form.id,
+        patientId: session.user.id,
+        answers: sanitizedAnswers as unknown as Prisma.InputJsonValue,
+        scoreSummary: scoreSummary
+          ? (scoreSummary as unknown as Prisma.InputJsonValue)
+          : Prisma.DbNull,
+      },
+      select: { id: true, submittedAt: true },
+    });
+
+    revalidatePath("/conta/anamnese");
+    revalidatePath(`/admin/pacientes/${session.user.id}`);
+
+    return {
+      ok: true,
+      responseId: created.id,
+      submittedAt: created.submittedAt.toISOString(),
+      message: "Respostas enviadas com sucesso! Sua nutricionista analisará tudo antes da consulta.",
+      patientSummary: buildPatientSafeResponseSummary(scoreSummary, form.shareScoreWithPatient),
+    };
+  } catch (err) {
+    console.error("[submitPatientAnamnesis]", err);
+    return {
+      ok: false,
+      message: "Não foi possível enviar suas respostas agora. Tente novamente.",
+    };
+  }
 }
 
 export async function saveFollowUp(formData: FormData) {

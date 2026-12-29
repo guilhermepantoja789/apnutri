@@ -11,6 +11,7 @@ import {
   isSlotBlockingStatus,
   MeasurementSource,
   PaymentStatus,
+  Prisma,
   prisma,
 } from "@apnutri/db";
 import {
@@ -20,11 +21,13 @@ import {
   calculateEnergyTargets,
   calculateWhr,
   calculateWhtr,
+  isClinicalQuestionnaireKey,
   isValidImpedanceOhm,
   normalizeBrazilRegion,
   type EnergyFormula,
   type SkinfoldProtocol,
 } from "@apnutri/nutrition";
+import { buildImportFormPayload, normalizeFormQuestions } from "@/lib/questionnaires";
 import { requireAdmin, requireStaff } from "@/lib/session";
 import { revalidatePath } from "next/cache";
 import { calendarQueue, waitlistQueue } from "@/lib/queue";
@@ -583,24 +586,18 @@ export async function saveAnamnesisStructured(_prev: ActionState, formData: Form
   const title = String(formData.get("title") || "").trim();
   const description = String(formData.get("description") || "").trim();
   const questionsRaw = String(formData.get("questionsJson") || "[]");
+  const shareScorePresent = formData.has("shareScoreWithPatientPresent");
+  const shareScoreWithPatient = formData.get("shareScoreWithPatient") === "on";
+  const activePresent = formData.has("activePresent");
+  const active = activePresent ? formData.get("active") === "on" : true;
 
   if (!title) return { ok: false, message: "Informe um título para o formulário de anamnese." };
 
-  let questions: Array<{ id: string; label: string; type: string }> = [];
+  let questions: ReturnType<typeof normalizeFormQuestions> = [];
   try {
     const parsed = JSON.parse(questionsRaw);
     if (!Array.isArray(parsed)) throw new Error("invalid");
-    questions = parsed
-      .map((q, idx) => ({
-        id:
-          String(q?.id || "")
-            .trim()
-            .toLowerCase()
-            .replace(/[^a-z0-9_]+/g, "_") || `pergunta_${idx + 1}`,
-        label: String(q?.label || "").trim(),
-        type: String(q?.type || "text").trim() || "text",
-      }))
-      .filter((q) => q.label.length > 0);
+    questions = normalizeFormQuestions(parsed);
   } catch {
     return { ok: false, message: "Formato inválido na lista de perguntas." };
   }
@@ -609,14 +606,70 @@ export async function saveAnamnesisStructured(_prev: ActionState, formData: Form
     return { ok: false, message: "Adicione pelo menos uma pergunta antes de salvar." };
   }
 
-  const data = { title, description, questions, active: true };
+  const data = {
+    title,
+    description,
+    questions: questions as unknown as Prisma.InputJsonValue,
+    active,
+    ...(shareScorePresent ? { shareScoreWithPatient } : {}),
+  };
   if (id) await prisma.anamnesisForm.update({ where: { id }, data });
   else await prisma.anamnesisForm.create({ data });
 
   revalidatePath("/admin/anamnese");
   revalidatePath("/admin/setup");
   revalidatePath("/conta/anamnese");
-  return { ok: true, message: `Anamnese salva com ${questions.length} pergunta(s).` };
+  return { ok: true, message: `Formulário salvo com ${questions.length} pergunta(s).` };
+}
+
+export async function importClinicalQuestionnaireAction(formData: FormData) {
+  await staff();
+  const templateKey = String(formData.get("templateKey") || "").trim();
+  if (!isClinicalQuestionnaireKey(templateKey)) {
+    redirect("/admin/anamnese");
+  }
+  const payload = buildImportFormPayload(templateKey);
+  const created = await prisma.anamnesisForm.create({
+    data: {
+      title: payload.title,
+      description: payload.description,
+      questions: payload.questions as unknown as Prisma.InputJsonValue,
+      templateKey: payload.templateKey,
+      scoringConfig: payload.scoringConfig as unknown as Prisma.InputJsonValue,
+      shareScoreWithPatient: payload.shareScoreWithPatient,
+      active: true,
+    },
+    select: { id: true },
+  });
+  revalidatePath("/admin/anamnese");
+  revalidatePath("/conta/anamnese");
+  redirect(`/admin/anamnese?form=${created.id}&imported=${templateKey}`);
+}
+
+export async function toggleAnamnesisShareScoreAction(formData: FormData) {
+  await staff();
+  const id = String(formData.get("id") || "").trim();
+  const next = formData.get("shareScoreWithPatient") === "true";
+  if (!id) return;
+  await prisma.anamnesisForm.update({
+    where: { id },
+    data: { shareScoreWithPatient: next },
+  });
+  revalidatePath("/admin/anamnese");
+  revalidatePath("/conta/anamnese");
+}
+
+export async function toggleAnamnesisActiveAction(formData: FormData) {
+  await staff();
+  const id = String(formData.get("id") || "").trim();
+  const next = formData.get("active") === "true";
+  if (!id) return;
+  await prisma.anamnesisForm.update({
+    where: { id },
+    data: { active: next },
+  });
+  revalidatePath("/admin/anamnese");
+  revalidatePath("/conta/anamnese");
 }
 
 export async function saveFlowStructured(_prev: ActionState, formData: FormData): Promise<ActionState> {
