@@ -1,6 +1,13 @@
 import { notFound } from "next/navigation";
 import { AdminShell } from "@/components/admin-shell";
-import { prisma, formatWhen } from "@apnutri/db";
+import {
+  computeGoalStreak,
+  getLocalDateParts,
+  prisma,
+  formatWhen,
+  shiftYmd,
+  summarizeBehavioralDiary,
+} from "@apnutri/db";
 import { requireStaff } from "@/lib/session";
 import { ensureLabBiomarkersSeeded, normalizeOrderItems } from "@/lib/lab-exams";
 import {
@@ -24,7 +31,18 @@ export default async function PacientePage({ params }: { params: Promise<{ id: s
         notes: { orderBy: { createdAt: "desc" }, take: 15 },
         measurements: { orderBy: { recordedAt: "desc" }, take: 20 },
         energyCalculations: { orderBy: { createdAt: "desc" }, take: 8 },
-        goals: { orderBy: { createdAt: "desc" } },
+        goals: {
+          orderBy: { createdAt: "desc" },
+          include: {
+            checkIns: {
+              where: { completed: true },
+              select: { date: true },
+              orderBy: { date: "desc" },
+              take: 180,
+            },
+          },
+        },
+        reminders: { orderBy: [{ active: "desc" }, { createdAt: "desc" }] },
         mealPlans: {
           where: { isTemplate: false },
           orderBy: [{ isActive: "desc" }, { displayOrder: "asc" }, { updatedAt: "desc" }],
@@ -117,6 +135,10 @@ export default async function PacientePage({ params }: { params: Promise<{ id: s
       value: (m.skeletalMuscleKg ?? m.leanMassKg)!,
     }));
 
+  const todayYmd = getLocalDateParts(new Date(), user.timezone).ymd;
+  const last7Ymds = Array.from({ length: 7 }, (_, idx) => shiftYmd(todayYmd, -(6 - idx)));
+  const behavioralSummary = summarizeBehavioralDiary(user.foodLogs);
+
   return (
     <AdminShell>
       <PatientChartClient
@@ -126,6 +148,7 @@ export default async function PacientePage({ params }: { params: Promise<{ id: s
             name: user.name,
             email: user.email,
             phone: user.phone,
+            timezone: user.timezone || "America/Sao_Paulo",
             dateOfBirth: user.dateOfBirth ? user.dateOfBirth.toISOString().slice(0, 10) : null,
             ageYears,
             profile: user.profile
@@ -213,9 +236,42 @@ export default async function PacientePage({ params }: { params: Promise<{ id: s
             proteinG: l.proteinG,
             carbsG: l.carbsG,
             fatG: l.fatG,
+            hungerBefore: l.hungerBefore,
+            satietyAfter: l.satietyAfter,
+            mood: l.mood,
+            symptoms: l.symptoms,
+            adherence: l.adherence,
           })),
+          behavioralSummary,
           anamnesisAnswers: answers ? Object.entries(answers) : [],
-          goals: user.goals.map((g) => ({ id: g.id, title: g.title, target: g.target })),
+          goals: user.goals.map((g) => {
+            const completedSet = new Set(g.checkIns.map((c) => c.date));
+            const streak = computeGoalStreak([...completedSet], todayYmd);
+            return {
+              id: g.id,
+              title: g.title,
+              target: g.target,
+              status: g.status,
+              frequency: g.frequency,
+              icon: g.icon,
+              streak,
+              last7Days: last7Ymds.map((ymd) => ({ ymd, completed: completedSet.has(ymd) })),
+            };
+          }),
+          reminders: user.reminders.map((r) => ({
+            id: r.id,
+            patientId: r.patientId,
+            kind: r.kind,
+            label: r.label,
+            times: r.times,
+            intervalMin: r.intervalMin,
+            windowStart: r.windowStart,
+            windowEnd: r.windowEnd,
+            quietStart: r.quietStart,
+            quietEnd: r.quietEnd,
+            active: r.active,
+            lastSentAt: r.lastSentAt ? r.lastSentAt.toISOString() : null,
+          })),
           notes: user.notes.map((n) => ({
             id: n.id,
             body: n.body,

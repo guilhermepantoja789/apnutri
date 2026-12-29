@@ -17,6 +17,7 @@ import {
   formatWhen,
 } from "@apnutri/db";
 import { getConfigFromEnv, sendTemplate, sendText } from "@apnutri/whatsapp";
+import { dispatchPatientRemindersWithDeps } from "./patient-reminders";
 
 const connection = new IORedis(process.env.REDIS_URL || "redis://127.0.0.1:6379", {
   maxRetriesPerRequest: null,
@@ -142,6 +143,47 @@ async function reminders() {
     await pushUser(a.patientId, "Consulta em breve", `${a.type.name} · ${when}`);
     await prisma.appointment.update({ where: { id: a.id }, data: { reminder2hSentAt: new Date() } });
   }
+}
+
+async function dispatchPatientReminders(now = new Date()) {
+  await dispatchPatientRemindersWithDeps(now, {
+    findActiveReminders: () =>
+      prisma.patientReminder.findMany({
+        where: {
+          active: true,
+          patient: {
+            deletedAt: null,
+            pushSubscriptions: { some: {} },
+          },
+        },
+        include: {
+          patient: {
+            select: {
+              id: true,
+              name: true,
+              timezone: true,
+            },
+          },
+        },
+        take: 500,
+      }),
+    claimReminder: async (id, expectedLastSentAt, claimedAt) => {
+      const res = await prisma.patientReminder.updateMany({
+        where: {
+          id,
+          active: true,
+          lastSentAt: expectedLastSentAt,
+        },
+        data: {
+          lastSentAt: claimedAt,
+        },
+      });
+      return res.count;
+    },
+    sendPush: async (userId, title, body, url) => {
+      await pushUser(userId, title, body, url);
+    },
+  });
 }
 
 async function followups() {
@@ -607,6 +649,7 @@ async function tick() {
 
     try {
       await reminders();
+      await dispatchPatientReminders(new Date());
       await followups();
       await expireWaitlist();
       await purgeExpiredTokens();

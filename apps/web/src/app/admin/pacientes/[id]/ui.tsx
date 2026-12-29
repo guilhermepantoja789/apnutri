@@ -12,6 +12,8 @@ import {
   CalendarDays,
   CheckCircle2,
   Copy,
+  Flame,
+  HeartPulse,
   Layers,
   MessageCircle,
   PauseCircle,
@@ -62,6 +64,16 @@ import {
 } from "@/components/admin/patient-prescriptions";
 import type { VitrineQuickPickItem } from "@/components/admin/prescription-item-editor";
 import { ConsultationAudioTranscriber } from "@/components/admin/consultation-audio-transcriber";
+import { RemindersManager, type PatientReminderDto } from "@/components/patient/reminders-manager";
+import type { BehavioralDiarySummary, GoalStreakSummary } from "@apnutri/db";
+import {
+  FOOD_LOG_ADHERENCE_META,
+  FOOD_LOG_MOOD_META,
+  GOAL_FREQUENCY_OPTIONS,
+  GOAL_ICON_PRESETS,
+  type FoodLogAdherenceKey,
+  type FoodLogMoodKey,
+} from "@/lib/behavioral-diary";
 import {
   formatWeekdaysLabel,
   getComplementaryWeekdays,
@@ -102,6 +114,7 @@ export interface PatientChartData {
     name: string;
     email: string;
     phone: string | null;
+    timezone: string;
     dateOfBirth: string | null;
     ageYears: number;
     profile: {
@@ -172,9 +185,25 @@ export interface PatientChartData {
     proteinG: number;
     carbsG: number;
     fatG: number;
+    hungerBefore: number | null;
+    satietyAfter: number | null;
+    mood: FoodLogMoodKey | null;
+    symptoms: string[];
+    adherence: FoodLogAdherenceKey | null;
   }>;
+  behavioralSummary: BehavioralDiarySummary;
   anamnesisAnswers: Array<[string, string]>;
-  goals: Array<{ id: string; title: string; target: string | null }>;
+  goals: Array<{
+    id: string;
+    title: string;
+    target: string | null;
+    status: string;
+    frequency: string;
+    icon: string | null;
+    streak: GoalStreakSummary;
+    last7Days: Array<{ ymd: string; completed: boolean }>;
+  }>;
+  reminders: PatientReminderDto[];
   notes: Array<{ id: string; body: string; createdAtLabel: string }>;
   appointments: Array<{ id: string; when: string; typeName: string; status: string }>;
   followUps: Array<{ id: string; kind: string; status: string; answersText: string | null }>;
@@ -227,6 +256,7 @@ export function PatientChartClient({ data }: { data: PatientChartData }) {
   const [energyOpen, setEnergyOpen] = useState(false);
   const [measureOpen, setMeasureOpen] = useState(false);
   const [goalOpen, setGoalOpen] = useState(false);
+  const [goalIconInput, setGoalIconInput] = useState("");
   const [noteOpen, setNoteOpen] = useState(false);
 
   useEffect(() => {
@@ -1402,31 +1432,165 @@ export function PatientChartClient({ data }: { data: PatientChartData }) {
 
       {/* TAB: DIÁRIO */}
       {tab === "diario" && (
-        <div className="card space-y-3 p-5">
-          <h2 className="font-heading text-2xl">Diário Alimentar & Recordatório 24h</h2>
-          {data.foodLogs.length === 0 ? (
-            <p className="py-6 text-center text-sm text-[var(--muted)]">Paciente ainda não registrou no diário.</p>
-          ) : (
-            <div className="divide-y divide-[color-mix(in_oklab,var(--ink)_7%,transparent)]">
-              {data.foodLogs.map((l) => (
-                <div key={l.id} className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm">
-                  <div className="flex min-w-0 items-center gap-3">
-                    <FoodThumbnail src={l.imagePath} alt={l.name} category={l.category} size="sm" />
-                    <div className="min-w-0">
-                      <p className="truncate font-medium text-[var(--ink)]">{l.name}</p>
-                      <p className="text-xs text-[var(--muted)]">
-                        {l.mealName} · {Math.round(l.grams)}g · [{l.source}] · {l.loggedAtLabel}
-                      </p>
-                    </div>
-                  </div>
-                  <span className="shrink-0 text-xs tabular-nums text-[var(--muted)]">
-                    <strong className="text-[var(--ink)]">{Math.round(l.energyKcal)} kcal</strong> · P
-                    {Math.round(l.proteinG)} C{Math.round(l.carbsG)} G{Math.round(l.fatG)}
-                  </span>
-                </div>
-              ))}
+        <div className="space-y-5">
+          {/* Consolidated Behavioral Patterns Summary */}
+          <div className="card space-y-4 p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <HeartPulse className="h-5 w-5 text-[var(--brand)]" />
+                <h2 className="font-heading text-xl">Padrões Comportamentais</h2>
+              </div>
+              <span className="text-xs text-[var(--muted)]">
+                {data.behavioralSummary.behavioralEntries} de {data.behavioralSummary.totalEntries} registro(s) com sinais
+              </span>
             </div>
-          )}
+
+            {data.behavioralSummary.behavioralEntries === 0 ? (
+              <p className="text-xs text-[var(--muted)]">
+                Ainda não há sinais comportamentais (fome, saciedade, humor, sintomas ou aderência) registrados neste diário.
+              </p>
+            ) : (
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <div className="rounded-xl border border-[color-mix(in_oklab,var(--ink)_8%,transparent)] bg-[var(--paper)]/50 p-3">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--muted)]">Fome / Saciedade</p>
+                  <p className="mt-1 font-heading text-xl text-[var(--ink)] tabular-nums">
+                    {data.behavioralSummary.avgHungerBefore != null ? `${data.behavioralSummary.avgHungerBefore}/5` : "—"}
+                    <span className="mx-1.5 text-sm font-normal text-[var(--muted)]">→</span>
+                    {data.behavioralSummary.avgSatietyAfter != null ? `${data.behavioralSummary.avgSatietyAfter}/5` : "—"}
+                  </p>
+                  <p className="text-[11px] text-[var(--muted)]">Média antes → depois</p>
+                </div>
+
+                <div className="rounded-xl border border-[color-mix(in_oklab,var(--ink)_8%,transparent)] bg-[var(--paper)]/50 p-3">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--muted)]">Aderência</p>
+                  <p className="mt-1 font-heading text-xl text-[var(--ink)] tabular-nums">
+                    {data.behavioralSummary.adherenceCounts.onPlanPct != null
+                      ? `${data.behavioralSummary.adherenceCounts.onPlanPct}% no plano`
+                      : "—"}
+                  </p>
+                  <p className="text-[11px] text-[var(--muted)]">
+                    No plano: {data.behavioralSummary.adherenceCounts.ON_PLAN} · Parcial: {data.behavioralSummary.adherenceCounts.PARTIAL} · Fora: {data.behavioralSummary.adherenceCounts.OFF_PLAN}
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-[color-mix(in_oklab,var(--ink)_8%,transparent)] bg-[var(--paper)]/50 p-3">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--muted)]">Humor frequente</p>
+                  <div className="mt-1.5 flex flex-wrap gap-1">
+                    {data.behavioralSummary.moodCounts.length === 0 ? (
+                      <span className="text-xs text-[var(--muted)]">—</span>
+                    ) : (
+                      data.behavioralSummary.moodCounts.slice(0, 3).map((m) => {
+                        const meta = FOOD_LOG_MOOD_META[m.mood as FoodLogMoodKey];
+                        return (
+                          <span
+                            key={m.mood}
+                            className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                              meta?.badgeClass || "bg-white text-[var(--ink)]"
+                            }`}
+                          >
+                            {meta ? `${meta.emoji} ${meta.label}` : m.mood} ({m.count})
+                          </span>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-[color-mix(in_oklab,var(--ink)_8%,transparent)] bg-[var(--paper)]/50 p-3">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--muted)]">Sintomas relatados</p>
+                  <div className="mt-1.5 flex flex-wrap gap-1">
+                    {data.behavioralSummary.topSymptoms.length === 0 ? (
+                      <span className="text-xs text-[var(--muted)]">Nenhum</span>
+                    ) : (
+                      data.behavioralSummary.topSymptoms.slice(0, 4).map((s) => (
+                        <span
+                          key={s.symptom}
+                          className="inline-flex items-center rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-900"
+                        >
+                          {s.symptom} ({s.count})
+                        </span>
+                      ))
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="card space-y-3 p-5">
+            <h2 className="font-heading text-2xl">Diário Alimentar & Recordatório 24h</h2>
+            {data.foodLogs.length === 0 ? (
+              <p className="py-6 text-center text-sm text-[var(--muted)]">Paciente ainda não registrou no diário.</p>
+            ) : (
+              <div className="divide-y divide-[color-mix(in_oklab,var(--ink)_7%,transparent)]">
+                {data.foodLogs.map((l) => (
+                  <div key={l.id} className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm">
+                    <div className="flex min-w-0 flex-1 items-start gap-3">
+                      <FoodThumbnail src={l.imagePath} alt={l.name} category={l.category} size="sm" />
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate font-medium text-[var(--ink)]">{l.name}</p>
+                        <p className="text-xs text-[var(--muted)]">
+                          {l.mealName} · {Math.round(l.grams)}g · [{l.source}] · {l.loggedAtLabel}
+                        </p>
+                        {(l.hungerBefore != null ||
+                          l.satietyAfter != null ||
+                          l.mood ||
+                          l.adherence ||
+                          l.symptoms.length > 0) && (
+                          <div className="mt-1.5 flex flex-wrap gap-1">
+                            {l.adherence && FOOD_LOG_ADHERENCE_META[l.adherence] && (
+                              <span
+                                className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold ${FOOD_LOG_ADHERENCE_META[l.adherence].badgeClass}`}
+                              >
+                                {FOOD_LOG_ADHERENCE_META[l.adherence].label}
+                              </span>
+                            )}
+                            {l.mood && FOOD_LOG_MOOD_META[l.mood] && (
+                              <span
+                                className={`inline-flex items-center gap-0.5 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${FOOD_LOG_MOOD_META[l.mood].badgeClass}`}
+                              >
+                                {FOOD_LOG_MOOD_META[l.mood].emoji} {FOOD_LOG_MOOD_META[l.mood].label}
+                              </span>
+                            )}
+                            {l.hungerBefore != null && (
+                              <span className="inline-flex items-center rounded-full bg-[var(--paper)] px-2 py-0.5 text-[10px] font-medium text-[var(--muted)]">
+                                Fome {l.hungerBefore}/5
+                              </span>
+                            )}
+                            {l.satietyAfter != null && (
+                              <span className="inline-flex items-center rounded-full bg-[var(--paper)] px-2 py-0.5 text-[10px] font-medium text-[var(--muted)]">
+                                Saciedade {l.satietyAfter}/5
+                              </span>
+                            )}
+                            {l.symptoms.map((sym) => (
+                              <span
+                                key={sym}
+                                className="inline-flex items-center rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-medium text-amber-900"
+                              >
+                                {sym}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                    <span className="shrink-0 text-xs tabular-nums text-[var(--muted)]">
+                      <strong className="text-[var(--ink)]">{Math.round(l.energyKcal)} kcal</strong> · P
+                      {Math.round(l.proteinG)} C{Math.round(l.carbsG)} G{Math.round(l.fatG)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <RemindersManager
+            initialReminders={data.reminders}
+            timezone={patient.timezone}
+            patientId={patient.id}
+            title="Lembretes Push do Paciente (Água, Suplementos & Hábitos)"
+            subtitle={`Configure lembretes recorrentes no fuso do paciente (${patient.timezone}).`}
+          />
         </div>
       )}
 
@@ -1469,9 +1633,41 @@ export function PatientChartClient({ data }: { data: PatientChartData }) {
               ) : (
                 <ul className="space-y-2 text-sm">
                   {data.goals.map((g) => (
-                    <li key={g.id} className="rounded-xl border bg-white px-3.5 py-2.5">
-                      <p className="font-medium">{g.title}</p>
-                      {g.target && <p className="text-xs text-[var(--muted)]">Alvo: {g.target}</p>}
+                    <li key={g.id} className="space-y-2 rounded-xl border bg-white px-3.5 py-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <p className="font-medium">
+                            {g.icon ? `${g.icon} ` : ""}
+                            {g.title}
+                          </p>
+                          <p className="text-xs text-[var(--muted)]">
+                            {g.target ? `Alvo: ${g.target} · ` : ""}
+                            {g.frequency === "weekly" ? "Semanal" : g.frequency === "custom" ? "Personalizada" : "Diária"} ·{" "}
+                            {g.streak.last14DaysRate}% em 14d (recorde {g.streak.longestStreak}d)
+                          </p>
+                        </div>
+                        <span
+                          className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold tabular-nums ${
+                            g.streak.currentStreak > 0
+                              ? "border border-amber-200 bg-amber-50 text-amber-800"
+                              : "bg-[var(--paper)] text-[var(--muted)]"
+                          }`}
+                        >
+                          <Flame className="h-3 w-3" />
+                          {g.streak.currentStreak}d
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1" title="Últimos 7 dias">
+                        {g.last7Days.map((day) => (
+                          <span
+                            key={day.ymd}
+                            title={`${day.ymd}: ${day.completed ? "Concluído" : "Sem check-in"}`}
+                            className={`h-2 flex-1 rounded-xs ${
+                              day.completed ? "bg-[var(--brand)]" : "bg-[var(--paper)]"
+                            }`}
+                          />
+                        ))}
+                      </div>
                     </li>
                   ))}
                 </ul>
@@ -1983,7 +2179,14 @@ export function PatientChartClient({ data }: { data: PatientChartData }) {
 
       {/* MODAL: Nova Meta */}
       <ResponsiveDialog open={goalOpen} onClose={() => setGoalOpen(false)} size="sm" title="Adicionar meta">
-        <form action={saveGoal} onSubmit={() => setGoalOpen(false)} className="space-y-4">
+        <form
+          action={saveGoal}
+          onSubmit={() => {
+            setGoalOpen(false);
+            setGoalIconInput("");
+          }}
+          className="space-y-4"
+        >
           <input type="hidden" name="patientId" value={patient.id} />
           <FormField label="Meta" required>
             <input className="input" name="title" placeholder="Ex.: Beber 2,5L de água por dia" required />
@@ -1991,6 +2194,43 @@ export function PatientChartClient({ data }: { data: PatientChartData }) {
           <FormField label="Alvo" hint="Opcional">
             <input className="input" name="target" placeholder="Ex.: 7 dias seguidos" />
           </FormField>
+          <div className="grid grid-cols-2 gap-3">
+            <FormField label="Frequência">
+              <select className="input" name="frequency" defaultValue="daily">
+                {GOAL_FREQUENCY_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </FormField>
+            <FormField label="Ícone" hint="Opcional">
+              <input
+                className="input"
+                name="icon"
+                maxLength={16}
+                placeholder="💧"
+                value={goalIconInput}
+                onChange={(e) => setGoalIconInput(e.target.value)}
+              />
+            </FormField>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {GOAL_ICON_PRESETS.map((emoji) => (
+              <button
+                key={emoji}
+                type="button"
+                onClick={() => setGoalIconInput(emoji)}
+                className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border text-sm transition ${
+                  goalIconInput === emoji
+                    ? "border-[var(--brand)] bg-[color-mix(in_oklab,var(--brand)_12%,white)]"
+                    : "border-[color-mix(in_oklab,var(--ink)_10%,transparent)] bg-[var(--paper)]/60 hover:bg-[var(--paper)]"
+                }`}
+              >
+                {emoji}
+              </button>
+            ))}
+          </div>
           <div className="flex justify-end gap-2 pt-2">
             <button type="button" className="btn btn-ghost btn-sm" onClick={() => setGoalOpen(false)}>
               Cancelar
