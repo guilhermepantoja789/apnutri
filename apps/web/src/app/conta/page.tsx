@@ -19,6 +19,7 @@ import {
   ShoppingBag,
   Star,
   Ticket,
+  FlaskConical,
 } from "lucide-react";
 import { PatientShell } from "@/components/patient-shell";
 import { EnablePush } from "@/components/enable-push";
@@ -69,6 +70,8 @@ export default async function ContaHome() {
     vitrineHighlights,
     thread,
     pendingPixCount,
+    labExamsCount,
+    labOrdersCount,
   ] = await Promise.all([
       prisma.user.findUnique({
         where: { id: session.user.id },
@@ -169,6 +172,15 @@ export default async function ContaHome() {
           pixPayload: { not: null },
           status: { not: "CANCELLED" },
         },
+      }),
+      prisma.labExamRecord.count({
+        where: {
+          patientId: session.user.id,
+          releasedToPatient: true,
+        },
+      }),
+      prisma.labExamOrder.count({
+        where: { patientId: session.user.id },
       }),
     ]);
 
@@ -642,6 +654,29 @@ export default async function ContaHome() {
             </div>
           </div>
         </div>
+
+        {/* Lab Exams Quick Entry Card */}
+        <Link
+          href="/conta/exames"
+          className="card card-interactive group flex items-center justify-between gap-3 p-4 sm:px-5"
+        >
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-teal-50 text-teal-700">
+              <FlaskConical className="h-5 w-5" />
+            </div>
+            <div className="min-w-0">
+              <p className="font-heading text-base leading-snug text-[var(--ink)]">
+                Exames Laboratoriais
+              </p>
+              <p className="truncate text-xs text-[var(--muted)]">
+                {labOrdersCount > 0 || labExamsCount > 0
+                  ? `${labOrdersCount} pedido(s) em PDF · ${labExamsCount} exame(s) liberado(s)`
+                  : "Pedidos de exames em PDF, resultados e envio de laudos"}
+              </p>
+            </div>
+          </div>
+          <ChevronRight className="h-5 w-5 shrink-0 text-[var(--muted)] transition group-hover:translate-x-0.5" />
+        </Link>
 
         {/* Clinic Feed Highlight (showcasing real coverPath when available) */}
         {latestPost && latestKind && (
