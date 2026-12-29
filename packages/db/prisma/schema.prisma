@@ -423,23 +423,29 @@ model WaitlistEntry {
 }
 
 model AnamnesisForm {
-  id          String              @id @default(cuid())
-  title       String
-  description String?
-  questions   Json
-  active      Boolean             @default(true)
-  createdAt   DateTime            @default(now())
-  responses   AnamnesisResponse[]
+  id                    String              @id @default(cuid())
+  title                 String
+  description           String?
+  questions             Json
+  templateKey           String?
+  scoringConfig         Json?
+  shareScoreWithPatient Boolean             @default(false)
+  active                Boolean             @default(true)
+  createdAt             DateTime            @default(now())
+  responses             AnamnesisResponse[]
+
+  @@index([templateKey])
 }
 
 model AnamnesisResponse {
-  id          String        @id @default(cuid())
-  formId      String
-  form        AnamnesisForm @relation(fields: [formId], references: [id])
-  patientId   String
-  patient     User          @relation(fields: [patientId], references: [id], onDelete: Restrict)
-  answers     Json
-  submittedAt DateTime      @default(now())
+  id           String        @id @default(cuid())
+  formId       String
+  form         AnamnesisForm @relation(fields: [formId], references: [id])
+  patientId    String
+  patient      User          @relation(fields: [patientId], references: [id], onDelete: Restrict)
+  answers      Json
+  scoreSummary Json?
+  submittedAt  DateTime      @default(now())
 
   @@index([patientId, submittedAt])
 }

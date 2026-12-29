@@ -15,6 +15,10 @@ import {
   normalizeComposition,
   normalizeTemplateItems,
 } from "@/lib/prescriptions";
+import {
+  computeAnamnesisScoreSummary,
+  parseStoredScoreSummary,
+} from "@/lib/questionnaires";
 import { PatientChartClient } from "./ui";
 
 export default async function PacientePage({ params }: { params: Promise<{ id: string }> }) {
@@ -27,7 +31,20 @@ export default async function PacientePage({ params }: { params: Promise<{ id: s
       include: {
         profile: true,
         appointments: { include: { type: true }, orderBy: { start: "desc" }, take: 12 },
-        anamnesis: { orderBy: { submittedAt: "desc" }, take: 3 },
+        anamnesis: {
+          orderBy: { submittedAt: "desc" },
+          take: 30,
+          include: {
+            form: {
+              select: {
+                id: true,
+                title: true,
+                templateKey: true,
+                scoringConfig: true,
+              },
+            },
+          },
+        },
         notes: { orderBy: { createdAt: "desc" }, take: 15 },
         measurements: { orderBy: { recordedAt: "desc" }, take: 20 },
         energyCalculations: { orderBy: { createdAt: "desc" }, take: 8 },
@@ -110,7 +127,33 @@ export default async function PacientePage({ params }: { params: Promise<{ id: s
   ]);
 
   if (!user) notFound();
-  const answers = user.anamnesis[0]?.answers as Record<string, string> | undefined;
+  const latestCustomAnamnesis = user.anamnesis.find((a) => !a.form?.templateKey) || user.anamnesis[0];
+  const answers = latestCustomAnamnesis?.answers as Record<string, string> | undefined;
+  const questionnaireResponses = user.anamnesis.map((r) => {
+    const rawAnswers =
+      r.answers && typeof r.answers === "object" && !Array.isArray(r.answers)
+        ? Object.fromEntries(
+            Object.entries(r.answers as Record<string, unknown>).map(([k, v]) => [
+              k,
+              v === undefined || v === null ? "" : String(v),
+            ]),
+          )
+        : {};
+    const scoreSummary =
+      parseStoredScoreSummary(r.scoreSummary) ??
+      computeAnamnesisScoreSummary(r.form, rawAnswers);
+
+    return {
+      id: r.id,
+      formId: r.formId,
+      formTitle: r.form?.title || "Questionário",
+      templateKey: r.form?.templateKey || null,
+      submittedAt: r.submittedAt.toISOString(),
+      submittedAtLabel: r.submittedAt.toLocaleDateString("pt-BR"),
+      answers: rawAnswers,
+      scoreSummary,
+    };
+  });
   const ageYears = user.dateOfBirth
     ? Math.max(18, Math.floor((Date.now() - user.dateOfBirth.getTime()) / (365.25 * 86400_000)))
     : 30;
@@ -244,6 +287,7 @@ export default async function PacientePage({ params }: { params: Promise<{ id: s
           })),
           behavioralSummary,
           anamnesisAnswers: answers ? Object.entries(answers) : [],
+          questionnaireResponses,
           goals: user.goals.map((g) => {
             const completedSet = new Set(g.checkIns.map((c) => c.date));
             const streak = computeGoalStreak([...completedSet], todayYmd);
