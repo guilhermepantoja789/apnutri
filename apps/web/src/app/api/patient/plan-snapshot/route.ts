@@ -8,6 +8,7 @@ import {
 } from "@/lib/meal-plans";
 import { prisma } from "@apnutri/db";
 import { buildShoppingList, buildWeightedShoppingList, summarizeMealPlan } from "@apnutri/nutrition";
+import { toMealItemCalcInput } from "@/lib/equivalent-groups";
 import { cacheGetOrSet, planSnapshotCacheKey } from "@/lib/cache";
 import { computeWeakEtag, matchesIfNoneMatch } from "@/lib/image-delivery";
 
@@ -54,7 +55,7 @@ export async function GET(req: NextRequest) {
       const planEntries = activePlans.map((plan) => {
         const calcMeals = plan.meals.map((m) => ({
           name: m.name,
-          items: m.items.map((it) => ({ food: it.food, grams: it.grams })),
+          items: m.items.map((it) => toMealItemCalcInput(it)),
         }));
         const summary = summarizeMealPlan(calcMeals, undefined, {
           kcal: plan.targetKcal,

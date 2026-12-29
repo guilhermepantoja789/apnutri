@@ -16,12 +16,15 @@ import {
   Flame,
   CalendarDays,
   Layers,
+  ListChecks,
+  BookOpenText,
 } from "lucide-react";
 import { requestWakeLock, shareContent, vibrateLight, type WakeLockSentinel } from "@/lib/device";
 import { FoodThumbnail } from "@/components/food-thumbnail";
 import { FoodCollageStrip, MacroSplitBar } from "@/components/visual-rings";
 import { PdfActionButton } from "@/components/pdf-action-button";
 import { ResponsiveDialog } from "@/components/ui/responsive-dialog";
+import { formatPortionsLabel, type EquivalentGroupFoodExample } from "@/lib/equivalent-groups";
 import {
   formatQuantityPtBr,
   formatShoppingBreakdown,
@@ -61,10 +64,14 @@ export interface ViewerPlanVariant {
     kcal?: number;
     items: Array<{
       id: string;
-      foodId: string;
+      mode?: "QUANTITATIVE" | "EQUIVALENT_GROUP" | "QUALITATIVE";
+      foodId?: string | null;
       foodName: string;
       foodImagePath?: string | null;
       foodCategory?: string | null;
+      substitutionGroupName?: string | null;
+      equivalentOptions?: EquivalentGroupFoodExample[];
+      qualitativeText?: string | null;
       measureId?: string | null;
       measureLabel?: string | null;
       quantity: number;
@@ -180,7 +187,10 @@ export function PatientPlanViewer({
     vibrateLight([18, 36, 18]);
     try {
       const createdIds: string[] = [];
-      for (const it of meal.items) {
+      const quantitativeItems = meal.items.filter(
+        (it) => (!it.mode || it.mode === "QUANTITATIVE") && Boolean(it.foodId),
+      );
+      for (const it of quantitativeItems) {
         const res = await fetch("/api/diary", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -201,7 +211,11 @@ export function PatientPlanViewer({
       }
       setLoggedMealEntryIds((prev) => ({ ...prev, [meal.id]: createdIds }));
       setDoneMeals((prev) => ({ ...prev, [meal.id]: true }));
-      setToast(`"${meal.name}" registrada no Diário de hoje! Toque novamente para desfazer.`);
+      setToast(
+        quantitativeItems.length > 0
+          ? `"${meal.name}" registrada no Diário de hoje! Toque novamente para desfazer.`
+          : `"${meal.name}" marcada como concluída!`,
+      );
     } finally {
       setLoggingMealId(null);
     }
@@ -560,54 +574,134 @@ export function PatientPlanViewer({
                     </div>
 
                     <ul className="divide-y divide-[color-mix(in_oklab,var(--ink)_6%,transparent)] px-3.5 sm:px-4">
-                      {meal.items.map((it) => (
-                        <li key={it.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 py-3.5 text-sm">
-                          <div className="flex min-w-0 flex-1 basis-[210px] items-start gap-3 sm:items-center sm:gap-3.5">
-                            <FoodThumbnail
-                              src={it.foodImagePath}
-                              alt={it.foodName}
-                              category={it.foodCategory}
-                              size="md"
-                              priority={mealIdx === 0}
-                              zoomable
-                              caption={`${it.foodName} — ${
-                                it.measureLabel
-                                  ? `${formatQuantityPtBr(it.quantity)} × ${it.measureLabel} (${Math.round(it.grams)}g)`
-                                  : `${Math.round(it.grams)}g`
-                              }`}
-                            />
-                            <div className="min-w-0 flex-1">
-                              <p className="break-words [overflow-wrap:anywhere] font-semibold leading-snug text-[var(--ink)]">
-                                {it.foodName}
-                              </p>
-                              <p className="mt-0.5 break-words text-xs leading-snug text-[var(--muted)]">
-                                {it.measureLabel
-                                  ? `${formatQuantityPtBr(it.quantity)} × ${it.measureLabel} (${Math.round(it.grams)}g)`
-                                  : `${Math.round(it.grams)}g`}
-                                {typeof it.kcal === "number" && it.kcal > 0 ? ` · ${it.kcal} kcal` : ""}
-                              </p>
-                              {it.notes && (
-                                <p className="mt-0.5 whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-[11px] italic leading-relaxed text-[var(--muted)]">
-                                  {it.notes}
-                                </p>
+                      {meal.items.map((it) => {
+                        if (it.mode === "QUALITATIVE") {
+                          return (
+                            <li key={it.id} className="py-3.5 text-sm">
+                              <div className="flex items-start gap-3 rounded-2xl border border-[color-mix(in_oklab,var(--brand)_18%,transparent)] bg-[color-mix(in_oklab,var(--brand)_5%,var(--paper))] p-3">
+                                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-white text-[var(--brand)] shadow-2xs">
+                                  <BookOpenText className="h-4 w-4" />
+                                </span>
+                                <div className="min-w-0 flex-1">
+                                  <span className="inline-block rounded-full bg-white px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[var(--brand)]">
+                                    Orientação qualitativa
+                                  </span>
+                                  <p className="mt-1 whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-sm font-medium leading-relaxed text-[var(--ink)]">
+                                    {it.qualitativeText || it.foodName}
+                                  </p>
+                                  {it.notes && (
+                                    <p className="mt-1 whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-[11px] italic text-[var(--muted)]">
+                                      {it.notes}
+                                    </p>
+                                  )}
+                                </div>
+                              </div>
+                            </li>
+                          );
+                        }
+
+                        if (it.mode === "EQUIVALENT_GROUP") {
+                          const options = it.equivalentOptions || [];
+                          return (
+                            <li key={it.id} className="space-y-2.5 py-3.5 text-sm">
+                              <div className="flex items-start gap-3">
+                                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[color-mix(in_oklab,var(--brand)_12%,transparent)] text-[var(--brand)]">
+                                  <ListChecks className="h-5 w-5" />
+                                </span>
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span className="rounded-full bg-[color-mix(in_oklab,var(--brand)_12%,transparent)] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[var(--brand)]">
+                                      Lista de equivalentes
+                                    </span>
+                                    {typeof it.kcal === "number" && it.kcal > 0 && (
+                                      <span className="text-[11px] font-semibold tabular-nums text-[var(--muted)]">
+                                        ~{it.kcal} kcal
+                                      </span>
+                                    )}
+                                  </div>
+                                  <p className="mt-1 break-words font-semibold leading-snug text-[var(--ink)]">
+                                    {formatPortionsLabel(it.quantity)} de {it.substitutionGroupName || it.foodName}
+                                  </p>
+                                  {it.notes && (
+                                    <p className="mt-0.5 whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-[11px] italic leading-relaxed text-[var(--muted)]">
+                                      {it.notes}
+                                    </p>
+                                  )}
+                                </div>
+                              </div>
+                              {options.length > 0 && (
+                                <div className="rounded-2xl border border-[color-mix(in_oklab,var(--ink)_8%,transparent)] bg-[var(--paper)]/55 p-3">
+                                  <p className="mb-2 text-[10px] font-bold uppercase tracking-wider text-[var(--muted)]">
+                                    Escolha livremente (referência para 1 porção)
+                                  </p>
+                                  <div className="grid gap-1.5 sm:grid-cols-2">
+                                    {options.slice(0, 8).map((opt) => (
+                                      <div
+                                        key={opt.id}
+                                        className="flex items-center justify-between gap-2 rounded-xl bg-white px-2.5 py-1.5 text-xs"
+                                      >
+                                        <span className="truncate font-medium text-[var(--ink)]">{opt.name}</span>
+                                        <span className="shrink-0 text-[11px] tabular-nums text-[var(--muted)]">
+                                          {opt.measureLabel} ({opt.grams}g)
+                                        </span>
+                                      </div>
+                                    ))}
+                                  </div>
+                                </div>
                               )}
+                            </li>
+                          );
+                        }
+
+                        return (
+                          <li key={it.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 py-3.5 text-sm">
+                            <div className="flex min-w-0 flex-1 basis-[210px] items-start gap-3 sm:items-center sm:gap-3.5">
+                              <FoodThumbnail
+                                src={it.foodImagePath}
+                                alt={it.foodName}
+                                category={it.foodCategory}
+                                size="md"
+                                priority={mealIdx === 0}
+                                zoomable
+                                caption={`${it.foodName} — ${
+                                  it.measureLabel
+                                    ? `${formatQuantityPtBr(it.quantity)} × ${it.measureLabel} (${Math.round(it.grams)}g)`
+                                    : `${Math.round(it.grams)}g`
+                                }`}
+                              />
+                              <div className="min-w-0 flex-1">
+                                <p className="break-words [overflow-wrap:anywhere] font-semibold leading-snug text-[var(--ink)]">
+                                  {it.foodName}
+                                </p>
+                                <p className="mt-0.5 break-words text-xs leading-snug text-[var(--muted)]">
+                                  {it.measureLabel
+                                    ? `${formatQuantityPtBr(it.quantity)} × ${it.measureLabel} (${Math.round(it.grams)}g)`
+                                    : `${Math.round(it.grams)}g`}
+                                  {typeof it.kcal === "number" && it.kcal > 0 ? ` · ${it.kcal} kcal` : ""}
+                                </p>
+                                {it.notes && (
+                                  <p className="mt-0.5 whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-[11px] italic leading-relaxed text-[var(--muted)]">
+                                    {it.notes}
+                                  </p>
+                                )}
+                              </div>
                             </div>
-                          </div>
-                          {it.substitutions.length > 0 && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                vibrateLight(10);
-                                setSubItem(it);
-                              }}
-                              className="ml-auto inline-flex shrink-0 items-center gap-1 rounded-full border border-[color-mix(in_oklab,var(--brand)_22%,transparent)] bg-[color-mix(in_oklab,var(--brand)_8%,transparent)] px-3 py-1.5 text-xs font-semibold text-[var(--brand)] transition active:scale-95"
-                            >
-                              <ArrowLeftRight className="h-3 w-3" />
-                              Trocas ({it.substitutions.length})
-                            </button>
-                          )}
-                        </li>
-                      ))}
+                            {it.substitutions.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  vibrateLight(10);
+                                  setSubItem(it);
+                                }}
+                                className="ml-auto inline-flex shrink-0 items-center gap-1 rounded-full border border-[color-mix(in_oklab,var(--brand)_22%,transparent)] bg-[color-mix(in_oklab,var(--brand)_8%,transparent)] px-3 py-1.5 text-xs font-semibold text-[var(--brand)] transition active:scale-95"
+                              >
+                                <ArrowLeftRight className="h-3 w-3" />
+                                Trocas ({it.substitutions.length})
+                              </button>
+                            )}
+                          </li>
+                        );
+                      })}
                     </ul>
                     {meal.notes && (
                       <div className="border-t border-[color-mix(in_oklab,var(--ink)_6%,transparent)] bg-[var(--paper)]/35 px-3.5 py-2.5 whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-xs leading-relaxed text-[var(--muted)] sm:px-4">

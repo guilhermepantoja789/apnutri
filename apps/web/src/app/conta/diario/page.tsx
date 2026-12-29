@@ -9,6 +9,7 @@ import {
 import { getPlateAiQuotaStatus } from "@/lib/ai-plate-quota";
 import { prisma } from "@apnutri/db";
 import { summarizeMealPlan } from "@apnutri/nutrition";
+import { toMealItemCalcInput } from "@/lib/equivalent-groups";
 import { PatientDiaryClient, type DiaryPlanVariantTarget } from "./ui";
 
 export default async function DiarioPage() {
@@ -25,7 +26,7 @@ export default async function DiarioPage() {
   const planVariants: DiaryPlanVariantTarget[] = activePlans.map((p) => {
     const calcMeals = p.meals.map((m) => ({
       name: m.name,
-      items: m.items.map((it) => ({ food: it.food, grams: it.grams })),
+      items: m.items.map((it) => toMealItemCalcInput(it)),
     }));
     const computed = p.meals.length > 0 ? summarizeMealPlan(calcMeals).total : null;
     return {

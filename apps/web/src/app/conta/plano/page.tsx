@@ -15,6 +15,10 @@ import {
   nutrientsForGrams,
   summarizeMealPlan,
 } from "@apnutri/nutrition";
+import {
+  computeSubstitutionGroupPortionEstimate,
+  toMealItemCalcInput,
+} from "@/lib/equivalent-groups";
 import { PatientPlanViewer, type ShoppingGroup, type ViewerPlanVariant } from "./ui";
 
 export default async function PlanoPage() {
@@ -31,7 +35,7 @@ export default async function PlanoPage() {
   for (const plan of activePlans) {
     for (const m of plan.meals) {
       for (const it of m.items) {
-        if (!foodVisualById.has(it.foodId)) {
+        if (it.foodId && it.food && !foodVisualById.has(it.foodId)) {
           foodVisualById.set(it.foodId, {
             imagePath: it.food.imagePath || null,
             category: it.food.category || null,
@@ -60,7 +64,7 @@ export default async function PlanoPage() {
       plan.id,
       plan.meals.map((m) => ({
         name: m.name,
-        items: m.items.map((it) => ({ food: it.food, grams: it.grams })),
+        items: m.items.map((it) => toMealItemCalcInput(it)),
       })),
     ]),
   );
@@ -117,7 +121,20 @@ export default async function PlanoPage() {
         } | null)?.recipes) || [],
       meals: plan.meals.map((m) => {
         const mealKcal = Math.round(
-          m.items.reduce((acc, it) => acc + nutrientsForGrams(it.food, it.grams).energyKcal, 0),
+          m.items.reduce((acc, it) => {
+            if (it.mode === "QUALITATIVE") return acc;
+            if (it.mode === "EQUIVALENT_GROUP") {
+              if (it.estimatedKcal !== null && it.estimatedKcal !== undefined) {
+                return acc + it.estimatedKcal;
+              }
+              if (it.substitutionGroup) {
+                const opt = computeSubstitutionGroupPortionEstimate(it.substitutionGroup);
+                return acc + opt.portionEstimate.kcal * (it.quantity || 1);
+              }
+              return acc;
+            }
+            return it.food ? acc + nutrientsForGrams(it.food, it.grams).energyKcal : acc;
+          }, 0),
         );
         return {
           id: m.id,
@@ -125,28 +142,53 @@ export default async function PlanoPage() {
           time: m.time,
           notes: m.notes,
           kcal: mealKcal,
-          items: m.items.map((it) => ({
-            id: it.id,
-            foodId: it.foodId,
-            foodName: it.food.name,
-            foodImagePath: it.food.imagePath || null,
-            foodCategory: it.food.category || null,
-            measureId: it.measureId,
-            measureLabel: it.measure?.label || null,
-            quantity: it.quantity,
-            grams: it.grams,
-            kcal: Math.round(nutrientsForGrams(it.food, it.grams).energyKcal),
-            notes: it.notes,
-            substitutions: it.substitutions.map((s) => ({
-              id: s.id,
-              foodName: s.food.name,
-              foodImagePath: s.food.imagePath || null,
-              foodCategory: s.food.category || null,
-              measureLabel: s.measure?.label || null,
-              quantity: s.quantity,
-              grams: s.grams,
-            })),
-          })),
+          items: m.items.map((it) => {
+            const groupOpt =
+              it.mode === "EQUIVALENT_GROUP" && it.substitutionGroup
+                ? computeSubstitutionGroupPortionEstimate(it.substitutionGroup)
+                : null;
+            const itemKcal =
+              it.mode === "QUALITATIVE"
+                ? undefined
+                : it.mode === "EQUIVALENT_GROUP"
+                  ? Math.round(
+                      it.estimatedKcal ??
+                        (groupOpt ? groupOpt.portionEstimate.kcal * (it.quantity || 1) : 0),
+                    )
+                  : it.food
+                    ? Math.round(nutrientsForGrams(it.food, it.grams).energyKcal)
+                    : 0;
+            return {
+              id: it.id,
+              mode: it.mode,
+              foodId: it.foodId,
+              foodName:
+                it.food?.name ||
+                (it.mode === "EQUIVALENT_GROUP"
+                  ? it.substitutionGroup?.name || "Grupo de equivalentes"
+                  : it.qualitativeText || "Orientação qualitativa"),
+              foodImagePath: it.food?.imagePath || null,
+              foodCategory: it.food?.category || null,
+              substitutionGroupName: it.substitutionGroup?.name || null,
+              equivalentOptions: groupOpt ? groupOpt.examples : [],
+              qualitativeText: it.qualitativeText || null,
+              measureId: it.measureId,
+              measureLabel: it.measure?.label || null,
+              quantity: it.quantity,
+              grams: it.grams,
+              kcal: itemKcal,
+              notes: it.notes,
+              substitutions: it.substitutions.map((s) => ({
+                id: s.id,
+                foodName: s.food.name,
+                foodImagePath: s.food.imagePath || null,
+                foodCategory: s.food.category || null,
+                measureLabel: s.measure?.label || null,
+                quantity: s.quantity,
+                grams: s.grams,
+              })),
+            };
+          }),
         };
       }),
     };

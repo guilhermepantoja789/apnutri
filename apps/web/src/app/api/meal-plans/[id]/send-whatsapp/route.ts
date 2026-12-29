@@ -35,6 +35,18 @@ export async function POST(_req: NextRequest, context: { params: Promise<{ id: s
             orderBy: { sortOrder: "asc" },
             include: {
               food: true,
+              substitutionGroup: {
+                include: {
+                  foods: {
+                    where: { active: true, verified: true },
+                    orderBy: [{ priority: "desc" }, { name: "asc" }],
+                    take: 8,
+                    include: {
+                      measures: { orderBy: [{ isDefault: "desc" }, { grams: "asc" }] },
+                    },
+                  },
+                },
+              },
               measure: true,
               substitutions: { include: { food: true, measure: true } },
             },

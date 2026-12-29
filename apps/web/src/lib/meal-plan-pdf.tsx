@@ -2,6 +2,11 @@ import React from "react";
 import { Document, Page, Text, View, StyleSheet, renderToBuffer } from "@react-pdf/renderer";
 import { buildShoppingList, buildWeightedShoppingList, summarizeMealPlan } from "@apnutri/nutrition";
 import {
+  computeSubstitutionGroupPortionEstimate,
+  formatPortionsLabel,
+  toMealItemCalcInput,
+} from "@/lib/equivalent-groups";
+import {
   formatShoppingBreakdown,
   formatWeekdaysLabel,
   getPlanVariantDisplayName,
@@ -12,11 +17,18 @@ export interface PdfMealPlanMeal {
   time?: string | null;
   notes?: string | null;
   items: Array<{
+    mode?: "QUANTITATIVE" | "EQUIVALENT_GROUP" | "QUALITATIVE" | string | null;
     grams: number;
     quantity: number;
     notes?: string | null;
+    qualitativeText?: string | null;
+    estimatedKcal?: number | null;
+    estimatedProteinG?: number | null;
+    estimatedCarbsG?: number | null;
+    estimatedFatG?: number | null;
+    estimatedFiberG?: number | null;
     measure?: { label: string } | null;
-    food: {
+    food?: {
       id: string;
       name: string;
       category: string;
@@ -25,7 +37,24 @@ export interface PdfMealPlanMeal {
       carbsG: number;
       fatG: number;
       fiberG: number;
-    };
+    } | null;
+    substitutionGroup?: {
+      id: string;
+      slug: string;
+      name: string;
+      primaryMacro: string;
+      foods?: Array<{
+        id: string;
+        name: string;
+        category?: string | null;
+        energyKcal: number;
+        proteinG: number;
+        carbsG: number;
+        fatG: number;
+        fiberG: number;
+        measures?: Array<{ label: string; grams: number; isDefault?: boolean }>;
+      }>;
+    } | null;
     substitutions: Array<{
       grams: number;
       quantity: number;
@@ -171,13 +200,54 @@ function renderMealsSection(meals: PdfMealPlanMeal[], styles: ReturnType<typeof 
         {meal.time ? <Text style={styles.mealTime}>{meal.time}</Text> : null}
       </View>
       {meal.items.map((it, iIdx) => {
+        const mode = it.mode || "QUANTITATIVE";
+        if (mode === "QUALITATIVE") {
+          return (
+            <View key={iIdx} style={styles.itemRow}>
+              <Text style={styles.itemMain}>
+                • [Orientação] {it.qualitativeText || "Seguir orientação qualitativa"}
+                {it.notes ? ` (${it.notes})` : ""}
+              </Text>
+            </View>
+          );
+        }
+        if (mode === "EQUIVALENT_GROUP") {
+          const groupOpt = it.substitutionGroup
+            ? computeSubstitutionGroupPortionEstimate(it.substitutionGroup)
+            : null;
+          const groupName = it.substitutionGroup?.name || "Grupo de equivalentes";
+          const estKcal =
+            it.estimatedKcal !== null && it.estimatedKcal !== undefined
+              ? Math.round(it.estimatedKcal)
+              : groupOpt
+                ? Math.round(groupOpt.portionEstimate.kcal * (it.quantity || 1))
+                : null;
+          return (
+            <View key={iIdx} style={styles.itemRow}>
+              <Text style={styles.itemMain}>
+                • {formatPortionsLabel(it.quantity || 1)} de {groupName}
+                {estKcal ? ` (~${estKcal} kcal)` : ""}
+                {it.notes ? ` (${it.notes})` : ""}
+              </Text>
+              {groupOpt && groupOpt.examples.length > 0 ? (
+                <Text style={styles.itemSub}>
+                  Opções equivalentes (por porção):{" "}
+                  {groupOpt.examples
+                    .slice(0, 6)
+                    .map((ex) => `${ex.name} (${ex.measureLabel} / ${ex.grams}g)`)
+                    .join(" | ")}
+                </Text>
+              ) : null}
+            </View>
+          );
+        }
         const qtyText = it.measure
           ? `${it.quantity} × ${it.measure.label} (${Math.round(it.grams)}g)`
           : `${Math.round(it.grams)}g`;
         return (
           <View key={iIdx} style={styles.itemRow}>
             <Text style={styles.itemMain}>
-              • {it.food.name} — {qtyText}
+              • {it.food?.name || "Alimento"} — {qtyText}
               {it.notes ? ` (${it.notes})` : ""}
             </Text>
             {it.substitutions.length > 0 ? (
@@ -207,7 +277,7 @@ export async function renderMealPlanPdfBuffer(data: PdfMealPlanData): Promise<Bu
 
   const calcMeals = data.meals.map((m) => ({
     name: m.name,
-    items: m.items.map((it) => ({ food: it.food, grams: it.grams })),
+    items: m.items.map((it) => toMealItemCalcInput(it)),
   }));
   const summary = summarizeMealPlan(calcMeals);
   const shopping = buildShoppingList(calcMeals, 7);
@@ -323,7 +393,7 @@ export async function renderConsolidatedMealPlanPdfBuffer(data: PdfConsolidatedM
   const variantContexts = data.variants.map((v) => {
     const calcMeals = v.meals.map((m) => ({
       name: m.name,
-      items: m.items.map((it) => ({ food: it.food, grams: it.grams })),
+      items: m.items.map((it) => toMealItemCalcInput(it)),
     }));
     const summary = summarizeMealPlan(calcMeals);
     const displayName = getPlanVariantDisplayName(v);
