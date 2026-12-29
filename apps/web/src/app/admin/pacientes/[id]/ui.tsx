@@ -46,6 +46,12 @@ import { SimpleLineChart } from "@/components/evolution-charts";
 import { BioimpedanceTools, type ExtractedBiaData } from "@/components/bioimpedance-tools";
 import { BiaCompositionPanel } from "@/components/bia-composition-panel";
 import { FormField } from "@/components/admin/form-controls";
+import {
+  PatientLabExams,
+  type LabBiomarkerDto,
+  type LabExamOrderDto,
+  type LabExamRecordDto,
+} from "@/components/admin/patient-lab-exams";
 import { getMealPlanStatus, sortPatientMealPlans } from "@/lib/meal-plan-utils";
 
 export interface PatientMealPlanSummary {
@@ -148,9 +154,13 @@ export interface PatientChartData {
   notes: Array<{ id: string; body: string; createdAtLabel: string }>;
   appointments: Array<{ id: string; when: string; typeName: string; status: string }>;
   followUps: Array<{ id: string; kind: string; status: string; answersText: string | null }>;
+  staffName: string;
+  labBiomarkers: LabBiomarkerDto[];
+  labExamRecords: LabExamRecordDto[];
+  labExamOrders: LabExamOrderDto[];
 }
 
-type TabKey = "resumo" | "planos" | "energia" | "avaliacoes" | "diario" | "clinico" | "consultas";
+type TabKey = "resumo" | "planos" | "energia" | "avaliacoes" | "exames" | "diario" | "clinico" | "consultas";
 
 export function PatientChartClient({ data }: { data: PatientChartData }) {
   const router = useRouter();
@@ -439,6 +449,7 @@ export function PatientChartClient({ data }: { data: PatientChartData }) {
     { key: "planos", label: "Planos", count: mealPlans.length },
     { key: "energia", label: "Energia", count: data.energyCalculations.length },
     { key: "avaliacoes", label: "Avaliações & BIA", count: data.measurements.length },
+    { key: "exames", label: "Exames", count: data.labExamRecords.length },
     { key: "diario", label: "Diário", count: data.foodLogs.length },
     { key: "clinico", label: "Anamnese & Notas" },
     { key: "consultas", label: "Consultas", count: data.appointments.length },
@@ -1213,6 +1224,19 @@ export function PatientChartClient({ data }: { data: PatientChartData }) {
             </div>
           </div>
         </div>
+      )}
+
+      {/* TAB: EXAMES LABORATORIAIS */}
+      {tab === "exames" && (
+        <PatientLabExams
+          patientId={patient.id}
+          patientName={patient.name}
+          patientSex={patient.profile?.biologicalSex || null}
+          staffName={data.staffName}
+          biomarkers={data.labBiomarkers}
+          initialRecords={data.labExamRecords}
+          initialOrders={data.labExamOrders}
+        />
       )}
 
       {/* TAB: CONSULTAS */}

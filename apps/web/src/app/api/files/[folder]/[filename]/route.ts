@@ -135,6 +135,17 @@ async function patientOwnsFile(userId: string, folder: string, filename: string)
     });
     return Boolean(m);
   }
+  if (folder === "lab-exams") {
+    const exam = await prisma.labExamRecord.findFirst({
+      where: {
+        patientId: userId,
+        attachmentPath: { in: candidates },
+        OR: [{ releasedToPatient: true }, { uploadedByPatient: true }],
+      },
+      select: { id: true },
+    });
+    return Boolean(exam);
+  }
   if (folder === "meals") {
     const f = await prisma.foodLogEntry.findFirst({
       where: { patientId: userId, photoPath: { in: candidates } },

@@ -135,6 +135,13 @@ enum RecommendationCategory {
   OTHER
 }
 
+enum LabResultStatus {
+  LOW
+  OPTIMAL
+  NORMAL
+  HIGH
+}
+
 model User {
   id               String    @id
   name             String
@@ -183,6 +190,9 @@ model User {
   communityReactions      CommunityReaction[]
   recommendationItems     RecommendationItem[]
   recommendationBookmarks RecommendationBookmark[]
+  labExamRecords          LabExamRecord[]           @relation("PatientLabExamRecords")
+  labExamOrders           LabExamOrder[]            @relation("PatientLabExamOrders")
+  authoredLabExamOrders   LabExamOrder[]            @relation("AuthorLabExamOrders")
   consentRecords          ConsentRecord[]
   aiUsageLogs             AiUsageLog[]
 
@@ -1099,4 +1109,85 @@ model AiUsageLog {
 
   @@index([userId, feature, createdAt])
   @@index([feature, createdAt])
+}
+
+model LabBiomarker {
+  id           String          @id @default(cuid())
+  slug         String          @unique
+  name         String
+  acronym      String
+  unit         String
+  category     String
+  refMinMale   Float?
+  refMaxMale   Float?
+  refMinFemale Float?
+  refMaxFemale Float?
+  optMinMale   Float?
+  optMaxMale   Float?
+  optMinFemale Float?
+  optMaxFemale Float?
+  sortOrder    Int             @default(0)
+  active       Boolean         @default(true)
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+  results      LabExamResult[]
+
+  @@index([category, sortOrder])
+  @@index([active, sortOrder])
+}
+
+model LabExamRecord {
+  id                String          @id @default(cuid())
+  patientId         String
+  patient           User            @relation("PatientLabExamRecords", fields: [patientId], references: [id], onDelete: Restrict)
+  collectedAt       DateTime
+  labName           String?
+  attachmentPath    String?
+  notes             String?
+  releasedToPatient Boolean         @default(false)
+  uploadedByPatient Boolean         @default(false)
+  reviewedAt        DateTime?
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+  results           LabExamResult[]
+
+  @@index([patientId, collectedAt(sort: Desc)])
+  @@index([patientId, releasedToPatient])
+}
+
+model LabExamResult {
+  id          String          @id @default(cuid())
+  recordId    String
+  record      LabExamRecord   @relation(fields: [recordId], references: [id], onDelete: Cascade)
+  biomarkerId String
+  biomarker   LabBiomarker    @relation(fields: [biomarkerId], references: [id], onDelete: Restrict)
+  value       Float
+  unit        String
+  status      LabResultStatus
+  note        String?
+  createdAt   DateTime        @default(now())
+
+  @@unique([recordId, biomarkerId])
+  @@index([recordId])
+  @@index([biomarkerId])
+}
+
+model LabExamOrder {
+  id                 String    @id @default(cuid())
+  patientId          String
+  patient            User      @relation("PatientLabExamOrders", fields: [patientId], references: [id], onDelete: Restrict)
+  authorId           String
+  author             User      @relation("AuthorLabExamOrders", fields: [authorId], references: [id], onDelete: Restrict)
+  title              String
+  presetKey          String?
+  clinicalIndication String?
+  itemsJson          Json
+  professionalName   String?
+  professionalCrn    String?
+  issuedAt           DateTime  @default(now())
+  sentWhatsappAt     DateTime?
+  createdAt          DateTime  @default(now())
+
+  @@index([patientId, issuedAt(sort: Desc)])
+  @@index([authorId])
 }

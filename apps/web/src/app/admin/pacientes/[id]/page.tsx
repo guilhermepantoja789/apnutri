@@ -2,12 +2,14 @@ import { notFound } from "next/navigation";
 import { AdminShell } from "@/components/admin-shell";
 import { prisma, formatWhen } from "@apnutri/db";
 import { requireStaff } from "@/lib/session";
+import { ensureLabBiomarkersSeeded, normalizeOrderItems } from "@/lib/lab-exams";
 import { PatientChartClient } from "./ui";
 
 export default async function PacientePage({ params }: { params: Promise<{ id: string }> }) {
-  await requireStaff();
+  const staffSession = await requireStaff();
   const { id } = await params;
-  const [user, templates] = await Promise.all([
+  await ensureLabBiomarkersSeeded();
+  const [user, templates, labBiomarkers] = await Promise.all([
     prisma.user.findUnique({
       where: { id },
       include: {
@@ -28,6 +30,20 @@ export default async function PacientePage({ params }: { params: Promise<{ id: s
         },
         foodLogs: { include: { food: true }, orderBy: { loggedAt: "desc" }, take: 30 },
         followUps: { orderBy: { dueAt: "desc" }, take: 8 },
+        labExamRecords: {
+          orderBy: [{ collectedAt: "desc" }, { createdAt: "desc" }],
+          take: 60,
+          include: {
+            results: {
+              include: { biomarker: true },
+              orderBy: { biomarker: { sortOrder: "asc" } },
+            },
+          },
+        },
+        labExamOrders: {
+          orderBy: [{ issuedAt: "desc" }, { createdAt: "desc" }],
+          take: 40,
+        },
       },
     }),
     prisma.mealPlan.findMany({
@@ -35,6 +51,10 @@ export default async function PacientePage({ params }: { params: Promise<{ id: s
       include: { _count: { select: { meals: true } } },
       orderBy: { updatedAt: "desc" },
       take: 25,
+    }),
+    prisma.labBiomarker.findMany({
+      where: { active: true },
+      orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
     }),
   ]);
 
@@ -176,6 +196,72 @@ export default async function PacientePage({ params }: { params: Promise<{ id: s
             kind: f.kind,
             status: f.status,
             answersText: f.answers ? JSON.stringify(f.answers) : null,
+          })),
+          staffName: staffSession.user.name || "Nutricionista",
+          labBiomarkers: labBiomarkers.map((b) => ({
+            id: b.id,
+            slug: b.slug,
+            name: b.name,
+            acronym: b.acronym,
+            unit: b.unit,
+            category: b.category,
+            refMinMale: b.refMinMale,
+            refMaxMale: b.refMaxMale,
+            refMinFemale: b.refMinFemale,
+            refMaxFemale: b.refMaxFemale,
+            optMinMale: b.optMinMale,
+            optMaxMale: b.optMaxMale,
+            optMinFemale: b.optMinFemale,
+            optMaxFemale: b.optMaxFemale,
+            sortOrder: b.sortOrder,
+          })),
+          labExamRecords: user.labExamRecords.map((rec) => ({
+            id: rec.id,
+            collectedAt: rec.collectedAt.toISOString(),
+            collectedAtLabel: rec.collectedAt.toLocaleDateString("pt-BR"),
+            labName: rec.labName,
+            attachmentPath: rec.attachmentPath,
+            notes: rec.notes,
+            releasedToPatient: rec.releasedToPatient,
+            uploadedByPatient: rec.uploadedByPatient,
+            reviewedAt: rec.reviewedAt ? rec.reviewedAt.toISOString() : null,
+            results: rec.results.map((r) => ({
+              id: r.id,
+              biomarkerId: r.biomarkerId,
+              value: r.value,
+              unit: r.unit,
+              status: r.status,
+              note: r.note,
+              biomarker: {
+                id: r.biomarker.id,
+                slug: r.biomarker.slug,
+                name: r.biomarker.name,
+                acronym: r.biomarker.acronym,
+                unit: r.biomarker.unit,
+                category: r.biomarker.category,
+                refMinMale: r.biomarker.refMinMale,
+                refMaxMale: r.biomarker.refMaxMale,
+                refMinFemale: r.biomarker.refMinFemale,
+                refMaxFemale: r.biomarker.refMaxFemale,
+                optMinMale: r.biomarker.optMinMale,
+                optMaxMale: r.biomarker.optMaxMale,
+                optMinFemale: r.biomarker.optMinFemale,
+                optMaxFemale: r.biomarker.optMaxFemale,
+                sortOrder: r.biomarker.sortOrder,
+              },
+            })),
+          })),
+          labExamOrders: user.labExamOrders.map((o) => ({
+            id: o.id,
+            title: o.title,
+            presetKey: o.presetKey,
+            clinicalIndication: o.clinicalIndication,
+            items: normalizeOrderItems(o.itemsJson),
+            professionalName: o.professionalName,
+            professionalCrn: o.professionalCrn,
+            issuedAt: o.issuedAt.toISOString(),
+            issuedAtLabel: o.issuedAt.toLocaleDateString("pt-BR"),
+            sentWhatsappAtLabel: o.sentWhatsappAt ? o.sentWhatsappAt.toLocaleDateString("pt-BR") : null,
           })),
         }}
       />
