@@ -1,4 +1,4 @@
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { AdminShell } from "@/components/admin-shell";
 import {
   computeGoalStreak,
@@ -8,7 +8,9 @@ import {
   shiftYmd,
   summarizeBehavioralDiary,
 } from "@apnutri/db";
-import { requireStaff } from "@/lib/session";
+import { requireClinicalAccess } from "@/lib/session";
+import { canClinicalUserAccessPatient } from "@/lib/rbac";
+import { getSettings } from "@/lib/settings";
 import { ensureLabBiomarkersSeeded, normalizeOrderItems } from "@/lib/lab-exams";
 import {
   ensurePrescriptionTemplatesSeeded,
@@ -22,9 +24,13 @@ import {
 import { PatientChartClient } from "./ui";
 
 export default async function PacientePage({ params }: { params: Promise<{ id: string }> }) {
-  const staffSession = await requireStaff();
+  const staffSession = await requireClinicalAccess();
   const { id } = await params;
-  await Promise.all([ensureLabBiomarkersSeeded(), ensurePrescriptionTemplatesSeeded()]);
+  const [settings] = await Promise.all([
+    getSettings(),
+    ensureLabBiomarkersSeeded(),
+    ensurePrescriptionTemplatesSeeded(),
+  ]);
   const [user, templates, labBiomarkers, prescriptionTemplates, vitrineItems] = await Promise.all([
     prisma.user.findUnique({
       where: { id },
@@ -127,6 +133,16 @@ export default async function PacientePage({ params }: { params: Promise<{ id: s
   ]);
 
   if (!user) notFound();
+  if (
+    !canClinicalUserAccessPatient({
+      actorId: staffSession.user.id,
+      actorRole: staffSession.role,
+      primaryNutritionistId: user.profile?.primaryNutritionistId ?? null,
+      sharePatientsAcrossClinic: Boolean(settings.integrations.sharePatientsAcrossClinic),
+    })
+  ) {
+    redirect("/admin/pacientes?erro=restrito");
+  }
   const latestCustomAnamnesis = user.anamnesis.find((a) => !a.form?.templateKey) || user.anamnesis[0];
   const answers = latestCustomAnamnesis?.answers as Record<string, string> | undefined;
   const questionnaireResponses = user.anamnesis.map((r) => {

@@ -8,6 +8,7 @@ import {
   getAvailableSlots,
   isSlotAvailable,
   isSlotBlockingStatus,
+  listActiveProfessionals,
   newTxid,
   PaymentStatus,
   Prisma,
@@ -32,22 +33,47 @@ import { revalidatePath } from "next/cache";
 export async function bookAppointment(formData: FormData) {
   const session = await requirePatient();
   const typeId = String(formData.get("typeId"));
+  const requestedNutritionistId = String(formData.get("nutritionistId") || "").trim() || null;
   const start = new Date(String(formData.get("start")));
-  const type = await prisma.appointmentType.findUnique({ where: { id: typeId } });
+  const [type, activeProfessionals] = await Promise.all([
+    prisma.appointmentType.findUnique({ where: { id: typeId } }),
+    listActiveProfessionals(),
+  ]);
   if (!type) throw new Error("Tipo inválido");
-  const slots = await getAvailableSlots({ typeId, from: new Date(), days: 16 });
+
+  const resolvedProfessional =
+    (requestedNutritionistId
+      ? activeProfessionals.find((p) => p.id === requestedNutritionistId)
+      : activeProfessionals[0]) || null;
+  if (requestedNutritionistId && !resolvedProfessional) {
+    throw new Error("Profissional selecionado inválido");
+  }
+  const nutritionistId = resolvedProfessional?.id ?? null;
+  const includeUnassignedFallback = activeProfessionals.length <= 1;
+
+  const slots = await getAvailableSlots({
+    typeId,
+    from: new Date(),
+    days: 16,
+    nutritionistId,
+    includeUnassignedFallback,
+  });
   if (!slots.some((s) => s.start.getTime() === start.getTime())) throw new Error("Horário indisponível");
   const end = new Date(start.getTime() + type.durationMin * 60_000);
   const isPaidType = type.priceCents > 0;
 
   const appt = await prisma.$transaction(async (tx) => {
     if (!isPaidType) {
-      const available = await isSlotAvailable({ start, end }, tx);
+      const available = await isSlotAvailable(
+        { start, end, nutritionistId, includeUnassignedFallback },
+        tx,
+      );
       if (!available) throw new Error("Horário recém-reservado por outro paciente. Escolha outro horário.");
     }
-    return tx.appointment.create({
+    const created = await tx.appointment.create({
       data: {
         patientId: session.user.id,
+        nutritionistId,
         typeId,
         start,
         end,
@@ -57,6 +83,23 @@ export async function bookAppointment(formData: FormData) {
         paymentStatus: isPaidType ? PaymentStatus.PENDING : PaymentStatus.WAIVED,
       },
     });
+    if (nutritionistId) {
+      const existingProfile = await tx.patientProfile.findUnique({
+        where: { userId: session.user.id },
+        select: { primaryNutritionistId: true },
+      });
+      if (!existingProfile) {
+        await tx.patientProfile.create({
+          data: { userId: session.user.id, primaryNutritionistId: nutritionistId },
+        });
+      } else if (!existingProfile.primaryNutritionistId) {
+        await tx.patientProfile.update({
+          where: { userId: session.user.id },
+          data: { primaryNutritionistId: nutritionistId },
+        });
+      }
+    }
+    return created;
   });
 
   if (!isPaidType) {
@@ -103,6 +146,7 @@ export async function startAdvancePixPayment(formData: FormData) {
     start: appt.start,
     end: appt.end,
     excludeAppointmentId: appt.id,
+    nutritionistId: appt.nutritionistId,
   });
   if (!available) {
     redirect(`/conta/consultas?erro=ocupado&tipo=${appt.typeId}`);
@@ -137,8 +181,18 @@ export async function startAdvancePixPayment(formData: FormData) {
 
 export async function joinWaitlist(formData: FormData) {
   const session = await requirePatient();
+  const requestedNutritionistId = String(formData.get("nutritionistId") || "").trim() || null;
+  const activeProfessionals = await listActiveProfessionals();
+  const resolved =
+    (requestedNutritionistId
+      ? activeProfessionals.find((p) => p.id === requestedNutritionistId)
+      : activeProfessionals[0]) || null;
   await prisma.waitlistEntry.create({
-    data: { patientId: session.user.id, typeId: String(formData.get("typeId")) },
+    data: {
+      patientId: session.user.id,
+      nutritionistId: resolved?.id ?? null,
+      typeId: String(formData.get("typeId")),
+    },
   });
   revalidatePath("/conta/agenda");
   redirect("/conta/espera");
@@ -158,7 +212,9 @@ export async function cancelAppointment(formData: FormData) {
     await calendarQueue().add("upsert", { appointmentId: id }).catch(() => null);
   }
   if (wasBlocking) {
-    await waitlistQueue().add("offer", { typeId: appt.typeId }).catch(() => null);
+    await waitlistQueue()
+      .add("offer", { typeId: appt.typeId, nutritionistId: appt.nutritionistId })
+      .catch(() => null);
   }
   await emitWebhookEvent("appointment.cancelled", { appointmentId: id, patientId: session.user.id });
   revalidatePath("/conta/consultas");

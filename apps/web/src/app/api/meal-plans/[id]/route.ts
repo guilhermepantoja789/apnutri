@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedApiUser } from "@/lib/session";
-import { isStaffRole } from "@/lib/admin-labels";
+import { isSecretaryRole, isStaffRole } from "@/lib/admin-labels";
 import { prisma } from "@apnutri/db";
 import { emitWebhookEvent } from "@/lib/webhooks";
 import { revalidateMealPlanPaths } from "@/lib/meal-plan-revalidation";
@@ -131,6 +131,9 @@ const PatchPlanSchema = z.discriminatedUnion("action", [
 export async function GET(_req: NextRequest, context: { params: Promise<{ id: string }> }) {
   const auth = await getAuthenticatedApiUser();
   if (!auth) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
+  if (isSecretaryRole(auth.user.role)) {
+    return NextResponse.json({ error: "Acesso restrito à equipe clínica" }, { status: 403 });
+  }
   const { id } = await context.params;
   const plan = await prisma.mealPlan.findUnique({
     where: { id },

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { PatientReminderKind, prisma } from "@apnutri/db";
 import { getAuthenticatedApiUser } from "@/lib/session";
-import { isStaffRole } from "@/lib/admin-labels";
+import { isSecretaryRole, isStaffRole } from "@/lib/admin-labels";
 import { normalizeReminderTimes, UpdateReminderSchema } from "@/lib/behavioral-diary";
 
 export async function PATCH(
@@ -11,6 +11,9 @@ export async function PATCH(
   const auth = await getAuthenticatedApiUser();
   if (!auth) {
     return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
+  }
+  if (isSecretaryRole(auth.user.role)) {
+    return NextResponse.json({ error: "Acesso restrito à equipe clínica" }, { status: 403 });
   }
 
   const { id } = await context.params;
@@ -75,6 +78,9 @@ export async function DELETE(
   const auth = await getAuthenticatedApiUser();
   if (!auth) {
     return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
+  }
+  if (isSecretaryRole(auth.user.role)) {
+    return NextResponse.json({ error: "Acesso restrito à equipe clínica" }, { status: 403 });
   }
 
   const { id } = await context.params;

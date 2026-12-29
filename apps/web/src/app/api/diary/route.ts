@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedApiUser } from "@/lib/session";
+import { isSecretaryRole } from "@/lib/rbac";
 import { learnFromUserDiaryFeedback } from "@/lib/ai-food-evolution";
 import { getPlateAiQuotaStatus } from "@/lib/ai-plate-quota";
 import { deletePatientFoodLogs } from "@/lib/diary-deletion";
@@ -42,6 +43,9 @@ const LogSchema = z.object({
 export async function GET(req: NextRequest) {
   const auth = await getAuthenticatedApiUser();
   if (!auth) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
+  if (isSecretaryRole(auth.user.role)) {
+    return NextResponse.json({ error: "Acesso restrito à equipe clínica" }, { status: 403 });
+  }
 
   const dateParam = req.nextUrl.searchParams.get("date");
   const base = dateParam ? new Date(`${dateParam}T00:00:00`) : new Date();
@@ -69,6 +73,9 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const auth = await getAuthenticatedApiUser();
   if (!auth) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
+  if (isSecretaryRole(auth.user.role)) {
+    return NextResponse.json({ error: "Acesso restrito à equipe clínica" }, { status: 403 });
+  }
 
   const parsed = LogSchema.safeParse(await req.json());
   if (!parsed.success) {
@@ -141,6 +148,9 @@ export async function POST(req: NextRequest) {
 export async function PATCH(req: NextRequest) {
   const auth = await getAuthenticatedApiUser();
   if (!auth) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
+  if (isSecretaryRole(auth.user.role)) {
+    return NextResponse.json({ error: "Acesso restrito à equipe clínica" }, { status: 403 });
+  }
 
   const parsed = UpdateLogSchema.safeParse(await req.json());
   if (!parsed.success) {
@@ -268,6 +278,9 @@ export async function PATCH(req: NextRequest) {
 export async function DELETE(req: NextRequest) {
   const auth = await getAuthenticatedApiUser();
   if (!auth) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
+  if (isSecretaryRole(auth.user.role)) {
+    return NextResponse.json({ error: "Acesso restrito à equipe clínica" }, { status: 403 });
+  }
 
   const params = req.nextUrl.searchParams;
   let body: Partial<{

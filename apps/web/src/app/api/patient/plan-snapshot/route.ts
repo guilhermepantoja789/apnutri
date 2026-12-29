@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedApiUser } from "@/lib/session";
+import { isSecretaryRole } from "@/lib/rbac";
 import {
   computePlanVariantWeights,
   getActiveMealPlans,
@@ -23,6 +24,9 @@ import { computeWeakEtag, matchesIfNoneMatch } from "@/lib/image-delivery";
 export async function GET(req: NextRequest) {
   const auth = await getAuthenticatedApiUser();
   if (!auth) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
+  if (isSecretaryRole(auth.user.role)) {
+    return NextResponse.json({ error: "Acesso restrito à equipe clínica" }, { status: 403 });
+  }
 
   const updatedAfterRaw = req.nextUrl.searchParams.get("updatedAfter")?.trim();
   const updatedAfterDate = updatedAfterRaw ? new Date(updatedAfterRaw) : null;

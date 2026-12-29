@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma, type LabResultStatus } from "@apnutri/db";
 import { classifyBiomarkerValue } from "@apnutri/nutrition";
 import { getAuthenticatedApiUser } from "@/lib/session";
-import { isStaffRole } from "@/lib/admin-labels";
+import { isSecretaryRole, isStaffRole } from "@/lib/admin-labels";
 import { getClientIp, rateLimit } from "@/lib/rate-limit";
 import { deleteUploadFile, saveUpload } from "@/lib/uploads";
 import {
@@ -20,6 +20,9 @@ export async function GET(req: NextRequest) {
   const auth = await getAuthenticatedApiUser();
   if (!auth) {
     return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
+  }
+  if (isSecretaryRole(auth.user.role)) {
+    return NextResponse.json({ error: "Acesso restrito à equipe clínica" }, { status: 403 });
   }
 
   const isStaff = isStaffRole(auth.user.role);
@@ -99,6 +102,9 @@ export async function POST(req: NextRequest) {
   const auth = await getAuthenticatedApiUser();
   if (!auth) {
     return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
+  }
+  if (isSecretaryRole(auth.user.role)) {
+    return NextResponse.json({ error: "Acesso restrito à equipe clínica" }, { status: 403 });
   }
 
   if (!(await rateLimit(`lab-exams:${auth.user.id}`, 30, 60))) {

@@ -4,7 +4,7 @@ import { createHmac, randomBytes } from "crypto";
 import { hashIp, prisma, Role } from "@apnutri/db";
 import { digitsPhone } from "@/lib/utils";
 import { auth } from "@/lib/auth";
-import { isStaffRole } from "@/lib/admin-labels";
+import { isBackofficeRole } from "@/lib/admin-labels";
 import { getClientIp, rateLimit } from "@/lib/rate-limit";
 
 function signBetterAuthCookieValue(token: string, secret: string): string {
@@ -65,8 +65,8 @@ export async function POST(req: NextRequest) {
     if (user.deletedAt) {
       return NextResponse.json({ error: "Conta desativada." }, { status: 403 });
     }
-    // Never allow staff or 2FA-enabled accounts to bypass password + TOTP via WhatsApp OTP
-    if (isStaffRole(user.role) || user.twoFactorEnabled) {
+    // Never allow backoffice or 2FA-enabled accounts to bypass password + TOTP via WhatsApp OTP
+    if (isBackofficeRole(user.role) || user.twoFactorEnabled) {
       return NextResponse.json(
         { error: "Contas com 2FA ou equipe clínica devem entrar com e-mail, senha e código autenticador." },
         { status: 403 },
@@ -79,7 +79,7 @@ export async function POST(req: NextRequest) {
       if (existingEmail.deletedAt) {
         return NextResponse.json({ error: "Conta desativada." }, { status: 403 });
       }
-      if (isStaffRole(existingEmail.role) || existingEmail.twoFactorEnabled) {
+      if (isBackofficeRole(existingEmail.role) || existingEmail.twoFactorEnabled) {
         return NextResponse.json(
           { error: "Contas com 2FA ou equipe clínica devem entrar com e-mail e senha." },
           { status: 403 },

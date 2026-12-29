@@ -2,7 +2,7 @@ import { createReadStream } from "fs";
 import { Readable } from "stream";
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedApiUser } from "@/lib/session";
-import { isStaffRole } from "@/lib/admin-labels";
+import { isSecretaryRole, isStaffRole } from "@/lib/admin-labels";
 import { prisma } from "@apnutri/db";
 import { getSettings } from "@/lib/settings";
 import { getOrRenderConsolidatedMealPlanPdf, getOrRenderMealPlanPdf } from "@/lib/pdf-cache";
@@ -18,6 +18,9 @@ function extractRecipes(recipesJson: unknown): PdfMealPlanRecipe[] {
 export async function GET(req: NextRequest, context: { params: Promise<{ id: string }> }) {
   const auth = await getAuthenticatedApiUser();
   if (!auth) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
+  if (isSecretaryRole(auth.user.role)) {
+    return NextResponse.json({ error: "Acesso restrito à equipe clínica" }, { status: 403 });
+  }
 
   if (!(await rateLimit(`pdf:${auth.user.id}`, 20, 60))) {
     return NextResponse.json({ error: "Muitas gerações de PDF. Aguarde alguns segundos." }, { status: 429 });

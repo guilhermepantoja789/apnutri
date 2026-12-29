@@ -3,6 +3,7 @@ import { Readable } from "stream";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@apnutri/db";
 import { getAuthenticatedApiUser } from "@/lib/session";
+import { isSecretaryRole } from "@/lib/rbac";
 import { getSettings } from "@/lib/settings";
 import { getClientIp, rateLimit } from "@/lib/rate-limit";
 import { getOrRenderPrescriptionPdf } from "@/lib/prescription-pdf";
@@ -19,6 +20,9 @@ export async function GET(
   const auth = await getAuthenticatedApiUser();
   if (!auth) {
     return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
+  }
+  if (isSecretaryRole(auth.user.role)) {
+    return NextResponse.json({ error: "Acesso restrito à equipe clínica" }, { status: 403 });
   }
 
   if (!(await rateLimit(`pdf:${auth.user.id}`, 20, 60))) {

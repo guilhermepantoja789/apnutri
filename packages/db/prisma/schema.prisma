@@ -10,6 +10,7 @@ datasource db {
 enum Role {
   ADMIN
   NUTRITIONIST
+  SECRETARY
   PATIENT
 }
 
@@ -196,9 +197,14 @@ model User {
   sessions                Session[]
   accounts                Account[]
   twoFactors              TwoFactor[]
-  profile                 PatientProfile?
-  appointments            Appointment[]
-  waitlist                WaitlistEntry[]
+  profile                 PatientProfile?           @relation("UserPatientProfile")
+  managedPatients         PatientProfile[]          @relation("PrimaryNutritionistPatients")
+  availabilityRules       AvailabilityRule[]        @relation("NutritionistAvailabilityRules")
+  blockedSlots            BlockedSlot[]             @relation("NutritionistBlockedSlots")
+  appointments            Appointment[]             @relation("PatientAppointments")
+  professionalAppointments Appointment[]            @relation("NutritionistAppointments")
+  waitlist                WaitlistEntry[]           @relation("PatientWaitlist")
+  professionalWaitlist    WaitlistEntry[]           @relation("NutritionistWaitlist")
   anamnesis               AnamnesisResponse[]
   notes                   ClinicalNote[]            @relation("PatientNotes")
   authoredNotes           ClinicalNote[]            @relation("AuthorNotes")
@@ -207,7 +213,8 @@ model User {
   goals                   Goal[]
   goalCheckIns            GoalCheckIn[]
   reminders               PatientReminder[]
-  mealPlans               MealPlan[]
+  mealPlans               MealPlan[]                @relation("PatientMealPlans")
+  authoredMealPlans       MealPlan[]                @relation("NutritionistMealPlans")
   followUps               FollowUp[]
   flowSessions            FlowSession[]
   pushSubscriptions       PushSubscription[]
@@ -307,24 +314,28 @@ model TwoFactor {
 }
 
 model PatientProfile {
-  id                   String         @id @default(cuid())
-  userId               String         @unique
-  user                 User           @relation(fields: [userId], references: [id], onDelete: Cascade)
-  biologicalSex        BiologicalSex?
-  activityLevel        String?        @default("moderate")
-  occupation           String?
-  region               String?
-  emergencyName        String?
-  emergencyPhone       String?
-  allergies            String?
-  restrictions         String?
-  adminNotes           String?
-  communityOptIn       Boolean        @default(false)
-  communityAlias       String?
-  withingsUserId       String?
-  withingsAccessToken  String?
-  withingsRefreshToken String?
-  withingsTokenExpiry  DateTime?
+  id                    String         @id @default(cuid())
+  userId                String         @unique
+  user                  User           @relation("UserPatientProfile", fields: [userId], references: [id], onDelete: Cascade)
+  primaryNutritionistId String?
+  primaryNutritionist   User?          @relation("PrimaryNutritionistPatients", fields: [primaryNutritionistId], references: [id], onDelete: SetNull)
+  biologicalSex         BiologicalSex?
+  activityLevel         String?        @default("moderate")
+  occupation            String?
+  region                String?
+  emergencyName         String?
+  emergencyPhone        String?
+  allergies             String?
+  restrictions          String?
+  adminNotes            String?
+  communityOptIn        Boolean        @default(false)
+  communityAlias        String?
+  withingsUserId        String?
+  withingsAccessToken   String?
+  withingsRefreshToken  String?
+  withingsTokenExpiry   DateTime?
+
+  @@index([primaryNutritionistId])
 }
 
 model AppointmentType {
@@ -344,28 +355,39 @@ model AppointmentType {
 }
 
 model AvailabilityRule {
-  id       String @id @default(cuid())
-  weekday  Int
-  startMin Int
-  endMin   Int
+  id             String  @id @default(cuid())
+  nutritionistId String?
+  nutritionist   User?   @relation("NutritionistAvailabilityRules", fields: [nutritionistId], references: [id], onDelete: SetNull)
+  weekday        Int
+  startMin       Int
+  endMin         Int
+
+  @@index([nutritionistId])
+  @@index([nutritionistId, weekday])
 }
 
 model BlockedSlot {
-  id            String   @id @default(cuid())
-  start         DateTime
-  end           DateTime
-  reason        String?
-  googleEventId String?  @unique
-  source        String   @default("manual")
+  id             String   @id @default(cuid())
+  nutritionistId String?
+  nutritionist   User?    @relation("NutritionistBlockedSlots", fields: [nutritionistId], references: [id], onDelete: SetNull)
+  start          DateTime
+  end            DateTime
+  reason         String?
+  googleEventId  String?  @unique
+  source         String   @default("manual")
 
   @@index([start, end])
   @@index([source])
+  @@index([nutritionistId])
+  @@index([nutritionistId, start, end])
 }
 
 model Appointment {
   id                 String            @id @default(cuid())
   patientId          String
-  patient            User              @relation(fields: [patientId], references: [id], onDelete: Restrict)
+  patient            User              @relation("PatientAppointments", fields: [patientId], references: [id], onDelete: Restrict)
+  nutritionistId     String?
+  nutritionist       User?             @relation("NutritionistAppointments", fields: [nutritionistId], references: [id], onDelete: SetNull)
   typeId             String
   type               AppointmentType   @relation(fields: [typeId], references: [id])
   start              DateTime
@@ -393,6 +415,8 @@ model Appointment {
   @@index([start, end])
   @@index([patientId, start])
   @@index([status])
+  @@index([nutritionistId])
+  @@index([nutritionistId, start, end])
 }
 
 model PaymentProof {
@@ -412,7 +436,9 @@ model PaymentProof {
 model WaitlistEntry {
   id                 String          @id @default(cuid())
   patientId          String
-  patient            User            @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  patient            User            @relation("PatientWaitlist", fields: [patientId], references: [id], onDelete: Cascade)
+  nutritionistId     String?
+  nutritionist       User?           @relation("NutritionistWaitlist", fields: [nutritionistId], references: [id], onDelete: SetNull)
   typeId             String
   type               AppointmentType @relation(fields: [typeId], references: [id])
   notes              String?
@@ -426,6 +452,8 @@ model WaitlistEntry {
 
   @@index([status, offerExpiresAt])
   @@index([typeId, status, createdAt])
+  @@index([nutritionistId])
+  @@index([nutritionistId, status, createdAt])
 }
 
 model AnamnesisForm {
@@ -686,7 +714,9 @@ model FoodAlias {
 model MealPlan {
   id             String             @id @default(cuid())
   patientId      String?
-  patient        User?              @relation(fields: [patientId], references: [id], onDelete: Restrict)
+  patient        User?              @relation("PatientMealPlans", fields: [patientId], references: [id], onDelete: Restrict)
+  nutritionistId String?
+  nutritionist   User?              @relation("NutritionistMealPlans", fields: [nutritionistId], references: [id], onDelete: SetNull)
   calculationId  String?
   calculation    EnergyCalculation? @relation(fields: [calculationId], references: [id], onDelete: SetNull)
   title          String
@@ -715,6 +745,8 @@ model MealPlan {
   @@index([patientId, isActive])
   @@index([patientId, isActive, displayOrder])
   @@index([isTemplate])
+  @@index([nutritionistId])
+  @@index([nutritionistId, createdAt])
 }
 
 model Meal {

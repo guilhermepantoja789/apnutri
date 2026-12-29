@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedApiUser } from "@/lib/session";
+import { isSecretaryRole } from "@/lib/rbac";
 import { AI_MEAL_PLAN_REQUIRED_MESSAGE, hasAssignedMealPlan } from "@/lib/ai-access";
 import { optimizeImageForAiVision, resolvePlateItemNutrition } from "@/lib/ai-food-evolution";
 import {
@@ -18,6 +19,9 @@ const ALLOWED_PHOTO_EXT = new Set(["jpg", "jpeg", "png", "webp"]);
 export async function GET() {
   const auth = await getAuthenticatedApiUser();
   if (!auth) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
+  if (isSecretaryRole(auth.user.role)) {
+    return NextResponse.json({ error: "Acesso restrito à equipe clínica" }, { status: 403 });
+  }
 
   const quota = await getPlateAiQuotaStatus(auth.user.id);
   return NextResponse.json({ quota });
@@ -26,6 +30,9 @@ export async function GET() {
 export async function POST(req: NextRequest) {
   const auth = await getAuthenticatedApiUser();
   if (!auth) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
+  if (isSecretaryRole(auth.user.role)) {
+    return NextResponse.json({ error: "Acesso restrito à equipe clínica" }, { status: 403 });
+  }
 
   if (!(await rateLimit(`diary:photo:${auth.user.id}`, 15, 600))) {
     return NextResponse.json({ error: "Limite de análises atingido. Aguarde alguns minutos." }, { status: 429 });
