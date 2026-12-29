@@ -65,6 +65,7 @@ export type IntegrationsSettings = {
   googleCalendarConnected: boolean;
   whatsappConnected: boolean;
   aiPlateDailyLimit?: number;
+  sharePatientsAcrossClinic?: boolean;
 };
 
 export const getSettings = cache(async () => {

@@ -1,4 +1,4 @@
-import { AppointmentStatus } from "@prisma/client";
+import { AppointmentStatus, Role } from "@prisma/client";
 import { prisma } from "./client";
 
 const TZ = process.env.TZ || "America/Sao_Paulo";
@@ -81,18 +81,75 @@ export function isSlotBlockingStatus(status: AppointmentStatus): boolean {
   return SLOT_BLOCKING_STATUSES.includes(status);
 }
 
+export interface ActiveProfessional {
+  id: string;
+  name: string;
+  email: string;
+  role: Role;
+}
+
+type ProfessionalLookupDb = Pick<typeof prisma, "user">;
+
+export async function listActiveProfessionals(
+  db: ProfessionalLookupDb = prisma,
+): Promise<ActiveProfessional[]> {
+  return db.user.findMany({
+    where: {
+      deletedAt: null,
+      role: { in: [Role.ADMIN, Role.NUTRITIONIST] },
+    },
+    select: {
+      id: true,
+      name: true,
+      email: true,
+      role: true,
+    },
+    orderBy: [{ createdAt: "asc" }],
+  });
+}
+
+export async function resolveDefaultNutritionistId(
+  db: ProfessionalLookupDb = prisma,
+): Promise<string | null> {
+  const professionals = await listActiveProfessionals(db);
+  return professionals[0]?.id ?? null;
+}
+
+function buildNutritionistFilter(
+  nutritionistId?: string | null,
+  includeUnassignedFallback = false,
+): { nutritionistId: string } | { OR: Array<{ nutritionistId: string | null }> } | Record<string, never> {
+  if (!nutritionistId) return {};
+  if (includeUnassignedFallback) {
+    return { OR: [{ nutritionistId }, { nutritionistId: null }] };
+  }
+  return { nutritionistId };
+}
+
 type SchedulingDb = Pick<typeof prisma, "appointment" | "blockedSlot">;
 
 export async function isSlotAvailable(
-  opts: { start: Date; end: Date; excludeAppointmentId?: string },
+  opts: {
+    start: Date;
+    end: Date;
+    excludeAppointmentId?: string;
+    nutritionistId?: string | null;
+    includeUnassignedFallback?: boolean;
+  },
   db: SchedulingDb = prisma,
 ): Promise<boolean> {
+  const ownerFilter = buildNutritionistFilter(
+    opts.nutritionistId,
+    Boolean(opts.includeUnassignedFallback),
+  );
+
   const [busy, blocked] = await Promise.all([
     db.appointment.findFirst({
       where: {
         start: { lt: opts.end },
         end: { gt: opts.start },
         status: { in: SLOT_BLOCKING_STATUSES },
+        ...ownerFilter,
         ...(opts.excludeAppointmentId ? { id: { not: opts.excludeAppointmentId } } : {}),
       },
       select: { id: true },
@@ -101,6 +158,7 @@ export async function isSlotAvailable(
       where: {
         start: { lt: opts.end },
         end: { gt: opts.start },
+        ...ownerFilter,
       },
       select: { id: true },
     }),
@@ -108,37 +166,62 @@ export async function isSlotAvailable(
   return !busy && !blocked;
 }
 
-export type Slot = { start: Date; end: Date; label: string };
+export type Slot = { start: Date; end: Date; label: string; nutritionistId?: string | null };
 
-export async function getAvailableSlots(opts: {
-  typeId: string;
-  from: Date;
-  days?: number;
-  excludeAppointmentId?: string;
-}) {
-  const type = await prisma.appointmentType.findUnique({ where: { id: opts.typeId } });
+type AvailableSlotsDb = Pick<
+  typeof prisma,
+  "appointmentType" | "availabilityRule" | "appointment" | "blockedSlot"
+>;
+
+export async function getAvailableSlots(
+  opts: {
+    typeId: string;
+    from: Date;
+    days?: number;
+    excludeAppointmentId?: string;
+    nutritionistId?: string | null;
+    includeUnassignedFallback?: boolean;
+    now?: Date;
+  },
+  db: AvailableSlotsDb = prisma,
+) {
+  const type = await db.appointmentType.findUnique({ where: { id: opts.typeId } });
   if (!type || !type.active || type.durationMin <= 0) return [] as Slot[];
   const stepMin = type.durationMin + Math.max(0, type.bufferMin);
   if (stepMin <= 0) return [] as Slot[];
 
   const days = Math.min(90, Math.max(1, Math.floor(opts.days ?? 14)));
   const to = new Date(opts.from.getTime() + days * 86400000);
-  const rules = await prisma.availabilityRule.findMany();
-  const busy = await prisma.appointment.findMany({
-    where: {
-      start: { lt: to },
-      end: { gt: opts.from },
-      status: { in: SLOT_BLOCKING_STATUSES },
-      ...(opts.excludeAppointmentId ? { id: { not: opts.excludeAppointmentId } } : {}),
-    },
-    select: { start: true, end: true },
-  });
-  const blocked = await prisma.blockedSlot.findMany({
-    where: { start: { lt: to }, end: { gt: opts.from } },
-  });
+  const ownerFilter = buildNutritionistFilter(
+    opts.nutritionistId,
+    Boolean(opts.includeUnassignedFallback),
+  );
+
+  const [rules, busy, blocked] = await Promise.all([
+    db.availabilityRule.findMany({
+      where: ownerFilter,
+    }),
+    db.appointment.findMany({
+      where: {
+        start: { lt: to },
+        end: { gt: opts.from },
+        status: { in: SLOT_BLOCKING_STATUSES },
+        ...ownerFilter,
+        ...(opts.excludeAppointmentId ? { id: { not: opts.excludeAppointmentId } } : {}),
+      },
+      select: { start: true, end: true },
+    }),
+    db.blockedSlot.findMany({
+      where: {
+        start: { lt: to },
+        end: { gt: opts.from },
+        ...ownerFilter,
+      },
+    }),
+  ]);
 
   const slots: Slot[] = [];
-  const now = new Date();
+  const now = opts.now ?? new Date();
 
   for (let d = 0; d < days; d++) {
     const day = new Date(opts.from.getTime() + d * 86400000);
@@ -157,6 +240,7 @@ export async function getAvailableSlots(opts: {
             start,
             end,
             label: `${ymd} ${minutesToLabel(t)}`,
+            nutritionistId: opts.nutritionistId ?? null,
           });
         }
       }
@@ -165,8 +249,19 @@ export async function getAvailableSlots(opts: {
   return slots;
 }
 
-export async function listOpenDays(typeId: string, days = 14) {
-  const slots = await getAvailableSlots({ typeId, from: new Date(), days });
+export async function listOpenDays(
+  typeId: string,
+  days = 14,
+  nutritionistId?: string | null,
+  includeUnassignedFallback = false,
+) {
+  const slots = await getAvailableSlots({
+    typeId,
+    from: new Date(),
+    days,
+    nutritionistId,
+    includeUnassignedFallback,
+  });
   const map = new Map<string, number>();
   for (const s of slots) {
     const day = s.label.slice(0, 10);

@@ -211,18 +211,29 @@ async function expireWaitlist() {
   });
   for (const e of expired) {
     await prisma.waitlistEntry.update({ where: { id: e.id }, data: { status: WaitlistStatus.EXPIRED } });
-    await offerWaitlist(e.typeId);
+    await offerWaitlist(e.typeId, e.nutritionistId);
   }
 }
 
-async function offerWaitlist(typeId: string) {
+async function offerWaitlist(typeId: string, nutritionistId?: string | null) {
   const entry = await prisma.waitlistEntry.findFirst({
-    where: { typeId, status: WaitlistStatus.ACTIVE, patient: { deletedAt: null } },
+    where: {
+      typeId,
+      ...(nutritionistId ? { OR: [{ nutritionistId }, { nutritionistId: null }] } : {}),
+      status: WaitlistStatus.ACTIVE,
+      patient: { deletedAt: null },
+    },
     include: { patient: true, type: true },
     orderBy: { createdAt: "asc" },
   });
   if (!entry) return;
-  const slots = await getAvailableSlots({ typeId, from: new Date(), days: 14 });
+  const targetNutritionistId = entry.nutritionistId ?? nutritionistId ?? null;
+  const slots = await getAvailableSlots({
+    typeId,
+    from: new Date(),
+    days: 14,
+    nutritionistId: targetNutritionistId,
+  });
   const slot = slots[0];
   if (!slot) return;
   await prisma.waitlistEntry.update({
@@ -373,38 +384,11 @@ function createGoogleOAuthClient(conn: { id: string; accessToken: string; refres
 
 async function pullGoogle() {
   if (Date.now() - lastGooglePullAt < GOOGLE_PULL_INTERVAL_MS) return;
-  const conn = await prisma.googleCalendarConnection.findFirst();
-  if (!conn) return;
-  const client = createGoogleOAuthClient(conn);
-  if (!client) return;
+  const connections = await prisma.googleCalendarConnection.findMany({
+    where: { user: { deletedAt: null } },
+  });
+  if (connections.length === 0) return;
   lastGooglePullAt = Date.now();
-  const calendar = googleCalendar({ version: "v3", auth: client });
-  const timeMin = new Date().toISOString();
-  const timeMax = new Date(Date.now() + 60 * 86400000).toISOString();
-
-  const items: Array<{
-    id?: string | null;
-    status?: string | null;
-    summary?: string | null;
-    start?: { dateTime?: string | null; date?: string | null };
-    end?: { dateTime?: string | null; date?: string | null };
-  }> = [];
-  let pageToken: string | undefined;
-  let pages = 0;
-  do {
-    const res = await calendar.events.list({
-      calendarId: conn.calendarId,
-      timeMin,
-      timeMax,
-      singleEvents: true,
-      orderBy: "startTime",
-      maxResults: 250,
-      ...(pageToken ? { pageToken } : {}),
-    });
-    if (res.data.items) items.push(...res.data.items);
-    pageToken = res.data.nextPageToken || undefined;
-    pages++;
-  } while (pageToken && pages < 10);
 
   const ourIds = new Set(
     (await prisma.appointment.findMany({ where: { googleEventId: { not: null } }, select: { googleEventId: true } })).map(
@@ -412,34 +396,70 @@ async function pullGoogle() {
     ),
   );
 
-  const validSlots: Array<{ start: Date; end: Date; reason: string; googleEventId: string }> = [];
-  for (const ev of items) {
-    if (!ev.id || ourIds.has(ev.id) || ev.status === "cancelled") continue;
-    const start = ev.start?.dateTime ? new Date(ev.start.dateTime) : ev.start?.date ? new Date(`${ev.start.date}T00:00:00`) : null;
-    const end = ev.end?.dateTime ? new Date(ev.end.dateTime) : ev.end?.date ? new Date(`${ev.end.date}T23:59:59`) : null;
-    if (!start || !end) continue;
-    validSlots.push({ start, end, reason: ev.summary || "Google Calendar", googleEventId: ev.id });
-  }
+  for (const conn of connections) {
+    const client = createGoogleOAuthClient(conn);
+    if (!client) continue;
+    const calendar = googleCalendar({ version: "v3", auth: client });
+    const timeMin = new Date().toISOString();
+    const timeMax = new Date(Date.now() + 60 * 86400000).toISOString();
 
-  await prisma.$transaction(async (tx) => {
-    await tx.blockedSlot.deleteMany({ where: { source: "google" } });
-    if (validSlots.length > 0) {
-      await tx.blockedSlot.createMany({
-        data: validSlots.map((s) => ({ ...s, source: "google" })),
-        skipDuplicates: true,
+    const items: Array<{
+      id?: string | null;
+      status?: string | null;
+      summary?: string | null;
+      start?: { dateTime?: string | null; date?: string | null };
+      end?: { dateTime?: string | null; date?: string | null };
+    }> = [];
+    let pageToken: string | undefined;
+    let pages = 0;
+    do {
+      const res = await calendar.events.list({
+        calendarId: conn.calendarId,
+        timeMin,
+        timeMax,
+        singleEvents: true,
+        orderBy: "startTime",
+        maxResults: 250,
+        ...(pageToken ? { pageToken } : {}),
       });
+      if (res.data.items) items.push(...res.data.items);
+      pageToken = res.data.nextPageToken || undefined;
+      pages++;
+    } while (pageToken && pages < 10);
+
+    const validSlots: Array<{ start: Date; end: Date; reason: string; googleEventId: string }> = [];
+    for (const ev of items) {
+      if (!ev.id || ourIds.has(ev.id) || ev.status === "cancelled") continue;
+      const start = ev.start?.dateTime ? new Date(ev.start.dateTime) : ev.start?.date ? new Date(`${ev.start.date}T00:00:00`) : null;
+      const end = ev.end?.dateTime ? new Date(ev.end.dateTime) : ev.end?.date ? new Date(`${ev.end.date}T23:59:59`) : null;
+      if (!start || !end) continue;
+      validSlots.push({ start, end, reason: ev.summary || "Google Calendar", googleEventId: ev.id });
     }
-  });
+
+    await prisma.$transaction(async (tx) => {
+      await tx.blockedSlot.deleteMany({ where: { source: "google", nutritionistId: conn.userId } });
+      if (validSlots.length > 0) {
+        await tx.blockedSlot.createMany({
+          data: validSlots.map((s) => ({ ...s, source: "google", nutritionistId: conn.userId })),
+          skipDuplicates: true,
+        });
+      }
+    });
+  }
 }
 
 async function upsertGoogleEvent(appointmentId: string) {
-  const conn = await prisma.googleCalendarConnection.findFirst();
-  if (!conn) return;
   const appt = await prisma.appointment.findUnique({
     where: { id: appointmentId },
     include: { patient: true, type: true },
   });
   if (!appt) return;
+
+  const conn =
+    (appt.nutritionistId
+      ? await prisma.googleCalendarConnection.findUnique({ where: { userId: appt.nutritionistId } })
+      : null) || (await prisma.googleCalendarConnection.findFirst());
+  if (!conn) return;
   const client = createGoogleOAuthClient(conn);
   if (!client) return;
   const calendar = googleCalendar({ version: "v3", auth: client });
@@ -583,7 +603,7 @@ const workers = [
     concurrency: boundedConcurrency("WORKER_CONCURRENCY_CALENDAR", 2, 4),
     lockDuration: WORKER_LOCK_DURATION_MS,
   }),
-  new Worker("waitlist", async (job) => offerWaitlist(job.data.typeId), {
+  new Worker("waitlist", async (job) => offerWaitlist(job.data.typeId, job.data.nutritionistId), {
     connection,
     concurrency: boundedConcurrency("WORKER_CONCURRENCY_WAITLIST", 2, 4),
     lockDuration: WORKER_LOCK_DURATION_MS,

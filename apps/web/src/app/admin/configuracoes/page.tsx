@@ -1,7 +1,7 @@
 import { prisma } from "@apnutri/db";
 import { AdminShell } from "@/components/admin-shell";
 import { InlineNotice, PageHeader } from "@/components/admin/ui";
-import { requireStaff } from "@/lib/session";
+import { requireReceptionAccess } from "@/lib/session";
 import SegurancaClient from "./ui";
 
 export const dynamic = "force-dynamic";
@@ -11,7 +11,7 @@ export default async function ConfigPage({
 }: {
   searchParams: Promise<{ require2fa?: string }>;
 }) {
-  const session = await requireStaff({ allowWithout2fa: true });
+  const session = await requireReceptionAccess({ allowWithout2fa: true });
   const [user, params] = await Promise.all([
     prisma.user.findUnique({
       where: { id: session.user.id },

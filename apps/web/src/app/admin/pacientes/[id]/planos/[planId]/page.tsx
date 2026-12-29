@@ -1,10 +1,12 @@
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { AdminShell } from "@/components/admin-shell";
 import { MealPlanBuilder } from "@/components/meal-plan-builder";
 import { computeSubstitutionGroupPortionEstimate } from "@/lib/equivalent-groups";
 import { prisma } from "@apnutri/db";
-import { requireStaff } from "@/lib/session";
+import { requireClinicalAccess } from "@/lib/session";
+import { canClinicalUserAccessPatient } from "@/lib/rbac";
+import { getSettings } from "@/lib/settings";
 
 function computeAgeYears(dateOfBirth: Date | null | undefined): number | null {
   if (!dateOfBirth) return null;
@@ -22,10 +24,10 @@ export default async function PatientMealPlanBuilderPage({
 }: {
   params: Promise<{ id: string; planId: string }>;
 }) {
-  await requireStaff();
+  const staffSession = await requireClinicalAccess();
   const { id, planId } = await params;
 
-  const [plan, templates, rawGroups] = await Promise.all([
+  const [plan, templates, rawGroups, settings] = await Promise.all([
     prisma.mealPlan.findUnique({
       where: { id: planId },
       include: {
@@ -87,9 +89,21 @@ export default async function PatientMealPlanBuilderPage({
         },
       },
     }),
+    getSettings(),
   ]);
 
   if (!plan) notFound();
+  if (
+    plan.patient &&
+    !canClinicalUserAccessPatient({
+      actorId: staffSession.user.id,
+      actorRole: staffSession.role,
+      primaryNutritionistId: plan.patient.profile?.primaryNutritionistId ?? null,
+      sharePatientsAcrossClinic: Boolean(settings.integrations.sharePatientsAcrossClinic),
+    })
+  ) {
+    redirect("/admin/pacientes?erro=restrito");
+  }
   const latestCalc = plan.patient?.energyCalculations[0] || null;
   const substitutionGroups = rawGroups.map((g) => computeSubstitutionGroupPortionEstimate(g));
 

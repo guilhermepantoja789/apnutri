@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { hashIp, prisma, seedLabBiomarkers } from "@apnutri/db";
 import type { LabExamOrderItem } from "@apnutri/nutrition";
-import { isStaffRole, type AppRole } from "./admin-labels";
+import { isSecretaryRole, isStaffRole, type AppRole } from "./admin-labels";
 import { MAX_UPLOAD_BYTES } from "./uploads";
 
 export const LAB_EXAM_UPLOAD_FOLDER = "lab-exams";
@@ -97,6 +97,7 @@ export interface LabAuthActor {
 
 export function canAccessPatientLabData(actor: LabAuthActor, patientId: string): boolean {
   if (isStaffRole(actor.role)) return true;
+  if (isSecretaryRole(actor.role)) return false;
   return actor.id === patientId;
 }
 
@@ -105,6 +106,7 @@ export function canAccessLabExamRecord(
   record: { patientId: string; releasedToPatient: boolean; uploadedByPatient: boolean },
 ): boolean {
   if (isStaffRole(actor.role)) return true;
+  if (isSecretaryRole(actor.role)) return false;
   if (actor.id !== record.patientId) return false;
   return Boolean(record.releasedToPatient || record.uploadedByPatient);
 }
@@ -114,6 +116,7 @@ export function canAccessLabExamOrder(
   order: { patientId: string },
 ): boolean {
   if (isStaffRole(actor.role)) return true;
+  if (isSecretaryRole(actor.role)) return false;
   return actor.id === order.patientId;
 }
 

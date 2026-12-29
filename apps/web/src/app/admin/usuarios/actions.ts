@@ -15,7 +15,7 @@ const createUserSchema = z.object({
   email: z.string().trim().toLowerCase().email("Informe um e-mail válido."),
   phone: z.string().trim().optional(),
   password: z.string().min(8, "A senha deve ter pelo menos 8 caracteres."),
-  role: z.enum(["ADMIN", "NUTRITIONIST", "PATIENT"]),
+  role: z.enum(["ADMIN", "NUTRITIONIST", "SECRETARY", "PATIENT"]),
   emailVerified: z.boolean(),
 });
 
@@ -171,7 +171,7 @@ export async function updateUserRole(_prev: ActionState, formData: FormData): Pr
   const userId = String(formData.get("userId") || "");
   const nextRole = String(formData.get("role") || "") as AppRole;
 
-  if (!["ADMIN", "NUTRITIONIST", "PATIENT"].includes(nextRole)) {
+  if (!["ADMIN", "NUTRITIONIST", "SECRETARY", "PATIENT"].includes(nextRole)) {
     return { ok: false, message: "Papel inválido." };
   }
 

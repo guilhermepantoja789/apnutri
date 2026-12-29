@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedApiUser } from "@/lib/session";
-import { isStaffRole } from "@/lib/admin-labels";
+import { isSecretaryRole, isStaffRole } from "@/lib/admin-labels";
 import { DirectMessageType, prisma, ThreadMode } from "@apnutri/db";
 import { saveUpload } from "@/lib/uploads";
 import { sendPushToUser } from "@/lib/push";
@@ -40,6 +40,9 @@ const MESSAGE_SELECT = {
 export async function GET(req: NextRequest) {
   const auth = await getAuthenticatedApiUser();
   if (!auth) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
+  if (isSecretaryRole(auth.user.role)) {
+    return NextResponse.json({ error: "Acesso restrito à equipe clínica" }, { status: 403 });
+  }
 
   const isStaff = isStaffRole(auth.user.role);
   const searchParams = req.nextUrl.searchParams;
@@ -141,6 +144,9 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const auth = await getAuthenticatedApiUser();
   if (!auth) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
+  if (isSecretaryRole(auth.user.role)) {
+    return NextResponse.json({ error: "Acesso restrito à equipe clínica" }, { status: 403 });
+  }
 
   if (!(await rateLimit(`messages:${auth.user.id}`, 40, 60))) {
     return NextResponse.json({ error: "Muitas mensagens enviadas. Aguarde um momento." }, { status: 429 });

@@ -1,13 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
 import { computeGoalStreak, getLocalDateParts, prisma } from "@apnutri/db";
 import { getAuthenticatedApiUser } from "@/lib/session";
-import { isStaffRole } from "@/lib/admin-labels";
+import { isSecretaryRole, isStaffRole } from "@/lib/admin-labels";
 import { HabitCheckInSchema } from "@/lib/behavioral-diary";
 
 export async function POST(req: NextRequest) {
   const auth = await getAuthenticatedApiUser();
   if (!auth) {
     return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
+  }
+  if (isSecretaryRole(auth.user.role)) {
+    return NextResponse.json({ error: "Acesso restrito à equipe clínica" }, { status: 403 });
   }
 
   let body: unknown;

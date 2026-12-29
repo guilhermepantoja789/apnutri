@@ -19,7 +19,7 @@ export default async function AdminUsuariosPage({
   const trimmedQ = q.trim();
 
   const where: Record<string, unknown> = {};
-  if (role === "ADMIN" || role === "NUTRITIONIST" || role === "PATIENT") where.role = role;
+  if (role === "ADMIN" || role === "NUTRITIONIST" || role === "SECRETARY" || role === "PATIENT") where.role = role;
   if (status === "active") where.deletedAt = null;
   else if (status === "disabled") where.deletedAt = { not: null };
 
@@ -31,7 +31,7 @@ export default async function AdminUsuariosPage({
     ];
   }
 
-  const [users, totalUsers, adminsCount, nutritionistsCount, activePatientsCount, disabledCount, with2faCount] =
+  const [users, totalUsers, adminsCount, nutritionistsCount, secretariesCount, activePatientsCount, disabledCount, with2faCount] =
     await Promise.all([
       prisma.user.findMany({
         where,
@@ -51,22 +51,33 @@ export default async function AdminUsuariosPage({
       prisma.user.count(),
       prisma.user.count({ where: { role: "ADMIN", deletedAt: null } }),
       prisma.user.count({ where: { role: "NUTRITIONIST", deletedAt: null } }),
+      prisma.user.count({ where: { role: "SECRETARY", deletedAt: null } }),
       prisma.user.count({ where: { role: "PATIENT", deletedAt: null } }),
       prisma.user.count({ where: { deletedAt: { not: null } } }),
       prisma.user.count({ where: { deletedAt: null, twoFactorEnabled: true } }),
     ]);
 
   const defaultOpenModal =
-    newParam === "1" || newParam === "patient" || newParam === "nutritionist" || newParam === "admin";
+    newParam === "1" ||
+    newParam === "patient" ||
+    newParam === "nutritionist" ||
+    newParam === "secretary" ||
+    newParam === "admin";
   const defaultModalRole: AppRole =
-    newParam === "admin" ? "ADMIN" : newParam === "nutritionist" ? "NUTRITIONIST" : "PATIENT";
+    newParam === "admin"
+      ? "ADMIN"
+      : newParam === "nutritionist"
+        ? "NUTRITIONIST"
+        : newParam === "secretary"
+          ? "SECRETARY"
+          : "PATIENT";
   const hasFilters = Boolean(trimmedQ || role !== "all" || status !== "active");
 
   return (
     <AdminShell>
       <PageHeader
         title="Gestão de Usuários"
-        description="Gerencie contas de administradores, nutricionistas e pacientes, permissões, segurança (senha, sessões, 2FA) e dependências vinculadas."
+        description="Gerencie contas de administradores, nutricionistas, secretárias e pacientes, permissões, segurança (senha, sessões, 2FA) e dependências vinculadas."
         breadcrumbs={[{ label: "Painel", href: "/admin" }, { label: "Usuários" }]}
         actions={<CreateUserModal defaultOpen={defaultOpenModal} defaultRole={defaultModalRole} />}
       />
@@ -81,7 +92,7 @@ export default async function AdminUsuariosPage({
       <div className="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
         <StatCard label="Total de contas" value={totalUsers} icon={<Users className="h-4 w-4" />} />
         <StatCard label="Administradores" value={adminsCount} hint="Ativos" icon={<Shield className="h-4 w-4" />} tone="brand" />
-        <StatCard label="Nutricionistas" value={nutritionistsCount} hint="Ativos" icon={<Stethoscope className="h-4 w-4" />} />
+        <StatCard label="Nutricionistas" value={nutritionistsCount} hint={`${secretariesCount} secretária(s)`} icon={<Stethoscope className="h-4 w-4" />} />
         <StatCard label="Pacientes ativos" value={activePatientsCount} icon={<UserRound className="h-4 w-4" />} />
         <StatCard
           label="Desativados"
@@ -108,6 +119,7 @@ export default async function AdminUsuariosPage({
           <option value="all">Todos os papéis</option>
           <option value="ADMIN">Administradores</option>
           <option value="NUTRITIONIST">Nutricionistas</option>
+          <option value="SECRETARY">Secretárias</option>
           <option value="PATIENT">Pacientes</option>
         </select>
         <select name="status" defaultValue={status} className="input">
@@ -157,7 +169,9 @@ export default async function AdminUsuariosPage({
                             ? "bg-[var(--brand)] text-white"
                             : u.role === "NUTRITIONIST"
                               ? "bg-emerald-700 text-white"
-                              : "bg-[color-mix(in_oklab,var(--accent)_18%,transparent)] text-[var(--accent)]"
+                              : u.role === "SECRETARY"
+                                ? "bg-amber-600 text-white"
+                                : "bg-[color-mix(in_oklab,var(--accent)_18%,transparent)] text-[var(--accent)]"
                       }`}
                     >
                       {getInitials(u.name)}
@@ -239,7 +253,9 @@ export default async function AdminUsuariosPage({
                                   ? "bg-[var(--brand)] text-white"
                                   : u.role === "NUTRITIONIST"
                                     ? "bg-emerald-700 text-white"
-                                    : "bg-[color-mix(in_oklab,var(--accent)_18%,transparent)] text-[var(--accent)]"
+                                    : u.role === "SECRETARY"
+                                      ? "bg-amber-600 text-white"
+                                      : "bg-[color-mix(in_oklab,var(--accent)_18%,transparent)] text-[var(--accent)]"
                             }`}
                           >
                             {getInitials(u.name)}

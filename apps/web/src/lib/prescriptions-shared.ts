@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { isStaffRole, type AppRole } from "./admin-labels";
+import { isSecretaryRole, isStaffRole, type AppRole } from "./admin-labels";
 
 export type PrescriptionItemTypeKey = "SUPPLEMENT" | "COMPOUNDED" | "PHYTOTHERAPIC" | "OTHER";
 
@@ -433,5 +433,6 @@ export function canAccessPrescription(
   prescription: { patientId: string },
 ): boolean {
   if (isStaffRole(actor.role)) return true;
+  if (isSecretaryRole(actor.role)) return false;
   return actor.id === prescription.patientId;
 }

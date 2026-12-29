@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { Prisma, prisma } from "@apnutri/db";
 import { getAuthenticatedApiUser } from "@/lib/session";
-import { isStaffRole } from "@/lib/admin-labels";
+import { isSecretaryRole, isStaffRole } from "@/lib/admin-labels";
 import { getClientIp } from "@/lib/rate-limit";
 import {
   computeValidUntilDate,
@@ -87,6 +87,9 @@ export async function GET(req: NextRequest) {
   const auth = await getAuthenticatedApiUser();
   if (!auth) {
     return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
+  }
+  if (isSecretaryRole(auth.user.role)) {
+    return NextResponse.json({ error: "Acesso restrito à equipe clínica" }, { status: 403 });
   }
 
   const isStaff = isStaffRole(auth.user.role);

@@ -4,6 +4,7 @@ import {
   isSlotAvailable,
   isSlotBlockingStatus,
   listOpenDays,
+  resolveDefaultNutritionistId,
   formatWhen,
   formatBRL,
   buildPixPayload,
@@ -95,7 +96,11 @@ async function runAction(
       return { data, extraMessages };
     }
     data.typeId = typeId;
-    const days = await listOpenDays(typeId, 14);
+    const nutritionistId =
+      (typeof data.nutritionistId === "string" && data.nutritionistId) ||
+      (await resolveDefaultNutritionistId());
+    data.nutritionistId = nutritionistId;
+    const days = await listOpenDays(typeId, 14, nutritionistId);
     if (!days.length) {
       extraMessages.push({
         type: "buttons",
@@ -116,7 +121,10 @@ async function runAction(
     const typeId = String(data.typeId || "");
     const day = String(data.day || data.lastChoiceId || "");
     data.day = day;
-    const slots = (await getAvailableSlots({ typeId, from: new Date(), days: 16 })).filter((s) =>
+    const nutritionistId =
+      (typeof data.nutritionistId === "string" && data.nutritionistId) ||
+      (await resolveDefaultNutritionistId());
+    const slots = (await getAvailableSlots({ typeId, from: new Date(), days: 16, nutritionistId })).filter((s) =>
       s.label.startsWith(day),
     );
     extraMessages.push({
@@ -142,8 +150,11 @@ async function runAction(
       extraMessages.push({ type: "text", text: "Não consegui confirmar esse horário. Tente de novo." });
       return { data, extraMessages };
     }
+    const nutritionistId =
+      (typeof data.nutritionistId === "string" && data.nutritionistId) ||
+      (await resolveDefaultNutritionistId());
     const end = new Date(start.getTime() + type.durationMin * 60_000);
-    const available = await isSlotAvailable({ start, end });
+    const available = await isSlotAvailable({ start, end, nutritionistId });
     if (!available) {
       extraMessages.push({ type: "text", text: "Esse horário acabou de ser ocupado. Escolha outro." });
       return { data, extraMessages };
@@ -153,6 +164,7 @@ async function runAction(
     const appt = await prisma.appointment.create({
       data: {
         patientId: user.id,
+        nutritionistId,
         typeId: type.id,
         start,
         end,
@@ -223,6 +235,7 @@ async function runAction(
       start: appt.start,
       end: appt.end,
       excludeAppointmentId: appt.id,
+      nutritionistId: appt.nutritionistId,
     });
     if (!available) {
       extraMessages.push({
@@ -300,7 +313,7 @@ async function runAction(
       await calendarQueue().add("upsert", { appointmentId: id }).catch(() => null);
     }
     if (wasBlocking) {
-      await waitlistQueue().add("offer", { typeId: appt.typeId }).catch(() => null);
+      await waitlistQueue().add("offer", { typeId: appt.typeId, nutritionistId: appt.nutritionistId }).catch(() => null);
     }
     extraMessages.push({ type: "text", text: "Consulta cancelada." });
   }
@@ -392,6 +405,7 @@ async function runAction(
       start: appt.start,
       end: appt.end,
       excludeAppointmentId: appt.id,
+      nutritionistId: appt.nutritionistId,
     });
     if (!available) {
       extraMessages.push({
@@ -436,8 +450,11 @@ async function runAction(
       extraMessages.push({ type: "text", text: "Tipo de consulta indisponível." });
       return { data, extraMessages };
     }
+    const nutritionistId =
+      (typeof data.nutritionistId === "string" && data.nutritionistId) ||
+      (await resolveDefaultNutritionistId());
     await prisma.waitlistEntry.create({
-      data: { patientId: user.id, typeId: type.id, status: "ACTIVE" },
+      data: { patientId: user.id, nutritionistId, typeId: type.id, status: "ACTIVE" },
     });
     extraMessages.push({ type: "text", text: "Você está na lista de espera. Eu aviso quando abrir vaga." });
     await sendPushToUser(user.id, "Lista de espera", "Você entrou na lista de espera da Apnutri.", "/conta/espera");
